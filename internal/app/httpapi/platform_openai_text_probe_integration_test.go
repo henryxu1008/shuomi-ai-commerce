@@ -24,6 +24,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	"github.com/stretchr/testify/require"
 )
@@ -170,7 +171,7 @@ func TestOpenAIPlatformTextSelfVerificationSignedHTTP(t *testing.T) {
 	var sends, secretReads atomic.Int64
 	touching := make(chan struct{})
 	unblock := make(chan struct{})
-	sim := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	sim := httptest.NewTLSServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		sends.Add(1)
 		var p map[string]any
 		if e := json.NewDecoder(r.Body).Decode(&p); e != nil {

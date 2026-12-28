@@ -20,6 +20,7 @@ import (
 	invitationmail "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/mail"
 	memberstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/organization/membership"
 	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 
 	"github.com/google/uuid"
 	"github.com/sirupsen/logrus"
@@ -74,7 +75,7 @@ func newMembershipFixture(t *testing.T) *membershipFixture {
 		t.Cleanup(func() { require.NoError(t, platformdatabase.Close(pool)) })
 	}
 	fixture := &membershipFixture{roles: map[string]string{"member": "listingkit_viewer"}, users: map[string]map[string]any{}}
-	fixture.provider = httptest.NewServer(http.HandlerFunc(fixture.handleProvider))
+	fixture.provider = httptest.NewServer(httpfixture.AfterUpload(fixture.handleProvider))
 	t.Cleanup(fixture.provider.Close)
 	cfg := &config.Config{Workbench: config.WorkbenchConfig{Enabled: true}, ListingKit: config.ListingKitConfig{Zitadel: config.ListingKitZitadelConfig{IssuerURL: fixture.provider.URL, AuthorizationAPIURL: fixture.provider.URL, ClientID: "membership-fixture", ClientSecret: "synthetic-client-secret", ProjectID: "project"}}}
 	logger := logrus.New()

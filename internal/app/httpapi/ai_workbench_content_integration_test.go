@@ -31,6 +31,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einorouter"
 	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
@@ -356,7 +357,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	var projectReads atomic.Int32
 	var goal atomic.Value
 	goal.Store("original project goal")
-	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	provider := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		planningCalls.Add(1)
 		var wire struct {
 			Messages []struct {
@@ -447,7 +448,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	var releaseRoute, startRoute sync.Once
 	runStoreRoute := os.Getenv("CODEX_STORE_QUERY_FIXTURE") == "1" && !fullRuntime && !managedCompatible && !own && !scheduled
 	if runStoreRoute {
-		routeProvider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		routeProvider := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, _ *http.Request) {
 			storeRouteCalls.Add(1)
 			startRoute.Do(func() { close(routeStarted) })
 			<-routeRelease
@@ -805,6 +806,34 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		require.JSONEq(t, string(rejected), string(start(rejectedKey, input)))
 		require.JSONEq(t, string(rejected), string(call("POST", path+"/"+rejectedKey+"/recover-generation", "", nil, 200)))
 		key := uuid.NewString()
+		// A hidden conversation and an absent generation must not be
+		// interchangeable. Neither check can authorize a new key or dispatch.
+		recoverPath := path + "/" + key + "/recover-generation"
+		checkHidden := func(url string, status int) {
+			t.Helper()
+			raw := call("POST", url, "", nil, status)
+			require.NotContains(t, string(raw), `"missing"`)
+			require.NotContains(t, string(raw), `"generationKey"`)
+		}
+		checkHidden(workbenchChatBase+"/"+uuid.NewString()+"/skill-authoring/"+key+"/recover-generation", 404)
+		f.grants.revoked.Store(true)
+		checkHidden(recoverPath, 403)
+		f.grants.revoked.Store(false)
+		archived := true
+		hidden, err := app.store.SetMetadata(actor, owner, created.Conversation.ID, created.Conversation.MetadataRevision, aiworkbench.MetadataChange{Archived: &archived})
+		require.NoError(t, err)
+		checkHidden(recoverPath, 404)
+		checkHidden(path+"/"+rejectedKey+"/recover-generation", 404)
+		archived = false
+		_, err = app.store.SetMetadata(actor, owner, hidden.ID, hidden.MetadataRevision, aiworkbench.MetadataChange{Archived: &archived})
+		require.NoError(t, err)
+		for range 2 {
+			require.JSONEq(t, `{"missing":true,"generationKey":"`+key+`"}`, string(call("POST", recoverPath, "", nil, 200)))
+		}
+		_, err = app.store.AuthoringDraft(actor, owner, created.Conversation.ID, key)
+		require.ErrorIs(t, err, aiworkbench.ErrNotFound)
+		require.Equal(t, baseline, calls.Load())
+		require.Equal(t, ledger, snapshotOwnedChannelPointLedger(t, f.owner))
 		wire, err := json.Marshal(input)
 		require.NoError(t, err)
 		type response struct {
@@ -824,7 +853,9 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			require.NoError(t, result.err)
 			require.Equal(t, 200, result.status, string(result.body))
 		}
-		require.Contains(t, string(start(key, input)), `"state":"COMPLETE"`)
+		complete := start(key, input)
+		require.Contains(t, string(complete), `"state":"COMPLETE"`)
+		require.JSONEq(t, string(complete), string(call("POST", recoverPath, "", nil, 200)))
 		require.EqualValues(t, baseline+1, calls.Load(), "same-key requests share the original dispatch")
 		purpose := authoredTarget(input.SkillVersion)
 		history := path + "?purpose=" + purpose

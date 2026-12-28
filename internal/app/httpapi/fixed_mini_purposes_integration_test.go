@@ -19,6 +19,7 @@ import (
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	aistore "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/store"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	routestore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/routeconfig"
@@ -74,7 +75,7 @@ func selectProductTitleHTTP(t *testing.T, service *d.SharedModelService, org str
 		require.Len(t, out.View.Rows, 1)
 		require.Equal(t, purpose, out.View.Rows[0].Purpose)
 		if purpose == d.ProductTitlePurpose {
-			require.True(t, out.View.Rows[0].SeparateTitleSettings)
+			require.NotNil(t, out.View.Rows[0].SeparateTitleSettings)
 			require.Nil(t, out.View.Rows[0].Current)
 		}
 		for _, opt := range out.View.Options {
@@ -129,6 +130,118 @@ func selectProductTitleHTTP(t *testing.T, service *d.SharedModelService, org str
 	require.Equal(t, 404, request("GET", base+"/receipts/unified", "other", "", "").Code)
 }
 
+// The same original platform registration, public observations and durable
+// billing ledger back both the authorization test and the business fixture.
+func verifyPlatformCommerceFixture(t *testing.T, f responsesFixture, cfg qualified.TextTestConfig, ledger *aistore.GormInvocationRecorder, model, snapshot, conn, token string, docs http.RoundTripper) {
+	t.Helper()
+	ctx, op := t.Context(), cfg.Operator
+	auth := func(context.Context) bool { return true }
+	answer := `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture bin","description":"","brand":null,"attributes":[],"questions":[],"variants":[{"attributes":[{"name":"Color","value":"Red"}],"evidence":"Red R stock 0","sku":"R","priceSuggestion":null,"stockSuggestion":{"quantity":0,"evidence":"stock 0"}},{"attributes":[{"name":"Color","value":"Blue"}],"evidence":"Blue B","sku":"B","priceSuggestion":null,"stockSuggestion":null}]}}}`
+	channel, expectedReads, expectedCost := cred.OfficialOpenAIChannel, 1, 35
+	if cfg.Accounts[0].Provider == "bailian" {
+		channel, expectedReads, expectedCost = providerpreset.PlatformBailianTextSetup, 0, 36
+	}
+	reads, generated := 0, 0
+	probe := platformProbeRoundTrip(func(req *http.Request) (*http.Response, error) {
+		require.Equal(t, "Bearer "+token, req.Header.Get("Authorization"))
+		if channel == providerpreset.PlatformBailianTextSetup {
+			require.Equal(t, "/compatible-mode/v1/chat/completions", req.URL.Path)
+			generated++
+			body := fmt.Sprintf(`{"object":"chat.completion","model":%q,"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":%q}}],"usage":{"prompt_tokens":24,"completion_tokens":6,"total_tokens":30}}`, model, answer)
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+		}
+		require.Equal(t, "api.openai.com", req.URL.Host)
+		var wire map[string]json.RawMessage
+		require.NoError(t, json.NewDecoder(req.Body).Decode(&wire))
+		require.JSONEq(t, ai.CommerceDecisionFormatV2, string(wire["text"]))
+		require.NotContains(t, wire, "tools")
+		var body string
+		switch req.URL.Path {
+		case "/v1/responses/input_tokens":
+			reads++
+			body = `{"object":"response.input_tokens","input_tokens":24}`
+		case "/v1/responses":
+			generated++
+			require.Equal(t, "256", string(wire["max_output_tokens"]))
+			pending, found, err := ledger.FindPlatformVerificationInvocation(ctx, op.Organization, op.Member, req.Header.Get("X-Client-Request-Id"), "")
+			require.NoError(t, err)
+			require.True(t, found)
+			require.Equal(t, ai.ModelPlatformVerification, pending.BillingMode)
+			require.EqualValues(t, 24, pending.PlatformVerification.TextTest.InputCount)
+			require.Nil(t, pending.PlatformVerification.TextTest.Owned)
+			require.NotNil(t, pending.PlatformVerification.TextTest.PlatformCommerce)
+
+			body = fmt.Sprintf(`{"id":"resp_fixture","object":"response","model":%q,"status":"completed","service_tier":"default","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":24,"input_tokens_details":{"cached_tokens":2},"output_tokens":6,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":30}}`, snapshot, answer)
+		default:
+			t.Fatalf("unexpected test destination %s", req.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	public := platformProbeRoundTrip(func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() == "https://help.aliyun.com/zh/model-studio/text-generation-model.md" {
+			require.Empty(t, req.Header.Get("Authorization"))
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/markdown"}}, Body: io.NopCloser(strings.NewReader("## 文本生成\n"))}, nil
+		}
+		response, err := docs.RoundTrip(req)
+		require.NoError(t, err)
+		raw, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		body := string(raw)
+		if strings.HasSuffix(req.URL.Path, "/"+model+".md") {
+			body = strings.Replace(body, "- Output modalities: text\n", "- Output modalities: text\n- 400,000 context window\n- Maximum input tokens: 272,000\n- 128,000 max output tokens\n", 1) + "\n## Supported features\n\n- structured_outputs\n"
+		}
+		response.Body = io.NopCloser(strings.NewReader(body))
+		return response, nil
+	})
+	restart := func() {
+		var err error
+		f.platform.TextTests, err = qualified.NewTextTests(cfg, ledger, f.channels, probe, public)
+		require.NoError(t, err)
+		require.NoError(t, f.platform.TextTests.EnableOwnedCommerceActionTests(op.Project))
+	}
+	restart()
+	detail, err := f.platform.AccountAbilities(ctx, op, conn, model, false, auth)
+	require.NoError(t, err)
+	require.True(t, detail.TextVerified)
+	require.True(t, detail.CommerceActionTestEnabled)
+	require.False(t, detail.CommerceActionCurrent)
+	const action = ai.CommerceActionTestAbilityV2
+	offer := func(key string) *qualified.FixedMiniInput {
+		v, err := f.platform.TestAccountAbility(ctx, op, conn, model, key, action, false, nil, auth, false)
+		require.NoError(t, err)
+		require.NotNil(t, v.Offer, "%+v", v)
+		require.Equal(t, detail.ModelVersion, v.ModelVersion)
+		return &qualified.FixedMiniInput{PlatformOpenAITextProbeInput: qualified.PlatformOpenAITextProbeInput{Model: model, ModelVersion: v.ModelVersion, CredentialRevision: v.CredentialRevision, OfferID: v.Offer.ID}, QuoteToken: v.Offer.QuoteToken}
+	}
+	key1, key2 := uuid.NewString(), uuid.NewString()
+	cmd, duplicate := offer(key1), offer(key2)
+	_, err = f.platform.TestAccountAbility(ctx, op, conn, model, key1, action, false, cmd, func(context.Context) bool { return false }, false)
+	require.ErrorIs(t, err, qualified.ErrModelQueryForbidden)
+	require.Zero(t, reads)
+	v, err := f.platform.TestAccountAbility(ctx, op, conn, model, key1, action, false, cmd, auth, false)
+	require.NoError(t, err)
+	require.Equal(t, "verified", v.Status, "%+v", v)
+	require.EqualValues(t, expectedCost, v.CostMicros)
+	skipped, err := f.platform.TestAccountAbility(ctx, op, conn, model, key2, action, false, duplicate, auth, false)
+	require.NoError(t, err)
+	require.Equal(t, "already-verified", skipped.Reason)
+	restart()
+	replay, err := f.platform.TestAccountAbility(ctx, op, conn, model, key1, action, true, nil, auth, false)
+	require.NoError(t, err)
+	require.Equal(t, v, replay)
+	skipped, err = f.platform.TestAccountAbility(ctx, op, conn, model, uuid.NewString(), action, false, nil, auth, false)
+	require.NoError(t, err)
+	require.Equal(t, "already-verified", skipped.Reason)
+	detail, err = f.platform.AccountAbilities(ctx, op, conn, model, false, auth)
+	require.NoError(t, err)
+	require.True(t, detail.TextVerified)
+	require.True(t, detail.CommerceActionCurrent)
+	require.Equal(t, expectedReads, reads)
+	require.Equal(t, 1, generated)
+	f.platform.Catalog.RefreshCommerceDocuments(ctx, channel, model, auth)
+}
+
 func TestFixedMiniEnterprisePurposes(t *testing.T) {
 	ctx, now := context.Background(), time.Now().UTC().Truncate(time.Second)
 	f := newResponsesFixture(t)
@@ -146,7 +259,7 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 	catalog := f.platform.Catalog
 	catalog.Managed.Catalog, catalog.Catalog = c, c
 	catalog.PurposeEnabled = func(string, ai.Operation) bool { return true }
-	catalog.ExplicitTitleOrganization = org
+	catalog.ExplicitTitleOrganizations = []string{org}
 	catalog.TitleMaximumTokens, catalog.TitleMaximumCostMicros, catalog.TitleCurrency = 40960, 61440, "USD"
 	choices, err := f.service.TextChoices(ctx, org)
 	require.NoError(t, err)
@@ -302,7 +415,7 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		require.Len(t, view.Rows, 1)
 		row := view.Rows[0]
 		require.Equal(t, specified, row.Specified)
-		require.False(t, row.SeparateTitleSettings)
+		require.Nil(t, row.SeparateTitleSettings)
 		require.NotNil(t, row.Default)
 		require.Equal(t, owned.Reference(), row.Default.Reference)
 		require.NotNil(t, row.Current)
@@ -524,6 +637,11 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		require.NoError(t, f.platform.RefreshEnterprisePrices(ctx))
 		_, e = repo.Current(ctx, d.PlatformChannelScope(bid))
 		require.ErrorIs(t, e, d.ErrNotFound)
+		// Keep a second tab's valid offer for the later key-rotation check.
+		oldKey := uuid.NewString()
+		old, err := f.platform.PlatformTextTest(ctx, op, bid, model, oldKey, false, nil, auth)
+		require.NoError(t, err)
+		require.NotNil(t, old.Offer)
 		test("automatic")
 		get := func() d.Revision {
 			r, e := repo.Current(ctx, d.PlatformChannelScope(bid))
@@ -554,9 +672,12 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		}
 		granted, e := grant(org)
 		require.NoError(t, e)
-		test("automatic")
+		again, err := f.platform.PlatformTextTest(ctx, op, bid, model, uuid.NewString(), false, nil, auth)
+		require.NoError(t, err)
+		require.Equal(t, "already-verified", again.Reason)
+		require.Nil(t, again.Offer)
 		require.Equal(t, granted.ID, get().ID)
-		require.Equal(t, 3, sends)
+		require.Equal(t, 2, sends)
 		choose(string(chat))
 		choose(d.ProductTitlePurpose)
 		checkStoreIntent(t)
@@ -571,7 +692,7 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 			profiles = append(profiles, route.Profile)
 		}
 		require.True(t, sameMiniTextAllocationRoute(profiles[0], profiles[1]))
-		t.Run("plain ledger", func(t *testing.T) { exercisePlainProvider(t, resolver, model) })
+		t.Run("plain ledger", func(t *testing.T) { exercisePlainProvider(t, resolver, model, nil) })
 		for _, op := range []ai.Operation{research, selection} {
 			q, _, e := f.service.ReadModelPurpose(ctx, org, op, "")
 			require.NoError(t, e)
@@ -604,10 +725,6 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		require.NotEqual(t, profiles[2].CostPricingVersion, fresh.Profile.CostPricingVersion)
 		require.Equal(t, profiles[2].OfficialTariff, fresh.Profile.OfficialTariff)
 		t.Run("rotate", func(t *testing.T) {
-			oldKey := uuid.NewString()
-			old, err := f.platform.PlatformTextTest(ctx, op, bid, model, oldKey, false, nil, auth)
-			require.NoError(t, err)
-			require.NotNil(t, old.Offer)
 			rotated, err := active.Publish(ctx, cred.PlatformOwner, op.Actor, bid, uuid.NewString(), cred.ManagementInput{Action: "set-key", ExpectedRevision: old.CredentialRevision, APIKey: "synthetic-rotated-bailian"})
 			require.NoError(t, err)
 			in.ExpectedConnectionRevision = rotated.Connection.Revision
@@ -634,14 +751,14 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 				return res
 			}
 			require.Equal(t, "account-changed", submit(oldKey, old).Reason)
-			require.Equal(t, 3, sends)
+			require.Equal(t, 2, sends)
 			_, err = resolver.Resolve(ctx, plainReplyRoute(org))
 			require.Error(t, err, "a quote alone must not reauthorize enterprise usage")
 			res := submit(key, next)
 			require.Equal(t, "verified", res.Status)
 			require.Equal(t, "automatic", res.EnterprisePrice)
 			require.Equal(t, "verified", submit(key, next).Status)
-			require.Equal(t, 4, sends)
+			require.Equal(t, 3, sends)
 			rates, err := f.prices.Current(ctx)
 			require.NoError(t, err)
 			row := rates.Payload.PlatformPrices.Automatic[0]
@@ -652,6 +769,24 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 			nowReady, err := resolver.Resolve(ctx, plainReplyRoute(org))
 			require.NoError(t, err)
 			require.NotEqual(t, fresh.Profile.CredentialVersion, nowReady.Profile.CredentialVersion)
+			original := f.platform.TextTests
+			defer func() { f.platform.TextTests = original }()
+			verifyPlatformCommerceFixture(t, f, cfg, ledger, model, "", bid, "synthetic-rotated-bailian", docs)
+			choose(string(ai.OperationCommerceGoalDecision))
+			purpose := string(ai.OperationCommerceGoalDecision)
+			route, _, err := f.service.CommerceDecisionRoute(ctx, org)
+			require.NoError(t, err, "%+v", route)
+			require.True(t, route.Text.BoundedCommerceAction())
+			require.Equal(t, nowReady.Profile.OfficialTariff, route.Text.OfficialTariff)
+			require.EqualValues(t, 7000000, route.Text.CommerceUSDExchange())
+			require.EqualValues(t, 142858, route.Text.InputMicrosPerMillion)
+			policy, err := (qualified.SharedTextReader{Service: f.service}).ReadPolicy(ctx, governed.RouteKey{OrganizationID: org, Operation: ai.OperationCommerceGoalDecision})
+			require.NoError(t, err)
+			require.Equal(t, *route.Text, policy.Profile)
+			view, err := f.service.ModelPurposes(ctx, org, purpose)
+			require.NoError(t, err)
+			_, err = f.service.ChooseModelPurpose(ctx, org, "admin", uuid.NewString(), d.ModelPurposeInput{Purpose: purpose, ExpectedRevision: view.Revision, Clear: true}, allow)
+			require.NoError(t, err)
 		})
 		catalog.Now = func() time.Time { return now.Add(2 * time.Hour) }
 		_, e = resolver.Resolve(ctx, plainReplyRoute(org))
@@ -778,7 +913,68 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 			profiles = append(profiles, route.Profile)
 		}
 		require.True(t, sameMiniTextAllocationRoute(profiles[0], profiles[1]))
-		t.Run("cached ledger", func(t *testing.T) { exercisePlainProvider(t, resolver, model) })
+		t.Run("platform commerce receipt and selected route", func(t *testing.T) {
+			original := f.platform.TextTests
+			defer func() { f.platform.TextTests = original }()
+			verifyPlatformCommerceFixture(t, f, cfg, ledger, model, snapshot, conn, "fixture-platform-key", docs)
+			require.Equal(t, granted.ID, get().ID)
+			choose(string(ai.OperationCommerceGoalDecision))
+			route, version, err := f.service.CommerceDecisionRoute(ctx, org)
+			require.NoError(t, err, "%+v", route)
+			require.Equal(t, ref, route.Reference)
+			require.Equal(t, cred.PlatformOwner, route.CredentialOwner)
+			require.Equal(t, profiles[0].OfficialTariff, route.Text.OfficialTariff)
+			require.Equal(t, profiles[0].PlatformTextLimits, route.Text.PlatformTextLimits)
+			require.Equal(t, model, route.Text.ModelID)
+			require.Equal(t, snapshot, route.Text.OfficialTariff.Model)
+			require.Equal(t, snapshot, route.Text.OwnedCommerceAction.Capacity.Snapshot)
+			require.Equal(t, ref.Version, route.Text.OwnedCommerceAction.ModelVersion)
+			require.True(t, route.Text.CountedCommerceAction())
+			policy, err := (qualified.SharedTextReader{Service: f.service}).ReadPolicy(ctx, governed.RouteKey{OrganizationID: org, Operation: ai.OperationCommerceGoalDecision})
+			require.NoError(t, err)
+			require.Equal(t, version, policy.Profile.RoutingPolicyVersion)
+			require.Equal(t, ai.ModelPlatformPoints, policy.Profile.BillingMode)
+			require.Equal(t, org, policy.PlatformTextOrganization)
+			require.Equal(t, cred.PlatformOwner, policy.CredentialOwner)
+			view, err := f.service.ModelPurposes(ctx, org, string(ai.OperationCommerceGoalDecision))
+			require.NoError(t, err)
+			_, err = f.service.ChooseModelPurpose(ctx, org, "admin", uuid.NewString(), d.ModelPurposeInput{Purpose: string(ai.OperationCommerceGoalDecision), ExpectedRevision: view.Revision, Clear: true}, allow)
+			require.NoError(t, err)
+		})
+		t.Run("cached ledger", func(t *testing.T) {
+			// Isolate the existing ordinary probes without changing the model,
+			// the automatic price, or the underlying purpose authorization.
+			current := *f.platform
+			next := cfg
+			next.Version = "new-probe-policy"
+			check := func(records *aistore.GormInvocationRecorder, verified bool) {
+				t.Helper()
+				tests, err := qualified.NewTextTests(next, records, f.channels, send, docs)
+				require.NoError(t, err)
+				current.TextTests = tests
+				detail, err := current.AccountAbilities(ctx, op, conn, model, false, auth)
+				require.NoError(t, err)
+				require.True(t, detail.Text)
+				require.Equal(t, verified, detail.TextVerified)
+				quote, err := current.PlatformTextTest(ctx, op, conn, model, uuid.NewString(), false, nil, auth)
+				require.NoError(t, err)
+				if verified {
+					require.Nil(t, quote.Offer)
+					require.Equal(t, "already-verified", quote.Reason)
+				} else {
+					require.NotNil(t, quote.Offer)
+				}
+			}
+			check(ledger, false)
+			exercisePlainProvider(t, resolver, model, func(db *gorm.DB, usage ai.InvocationRecord) {
+				// The HTTP fixture uses a separate disposable ledger. Query that
+				// exact row, without copying a reply or manufacturing a test.
+				require.NoError(t, db.Exec("ALTER TABLE ai_invocations ADD COLUMN settlement_due_at timestamptz, ADD COLUMN shared_dispatch_account text, ADD COLUMN shared_usage_observed_at timestamptz").Error)
+				require.Contains(t, []ai.CacheStatus{ai.CacheStatusNotApplicable, ai.CacheStatusMiss}, usage.CacheStatus)
+				check(aistore.NewGormInvocationRecorder(db), true)
+			})
+			require.Equal(t, 2, sends)
+		})
 		for _, op := range []ai.Operation{research, selection} {
 			q, _, e := f.service.ReadModelPurpose(ctx, org, op, "")
 			require.NoError(t, e)

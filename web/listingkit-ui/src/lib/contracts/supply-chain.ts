@@ -3,6 +3,7 @@ import {shopifyMediaConfirmInput,shopifyMediaConfirmSchema,shopifyMediaPreviewIn
 import {amazonListingActions,amazonListingRequest,amazonListingResponse,matchesAmazonListingResponse,type AmazonListingRoute} from "./amazon-listing";
 import {sheinSalesRequestSchema,sheinSalesBindingSchema} from "./shein-sales-mapping";
 import {aiPointUnit,positiveMicropoints} from "./ai-points";
+import {executionModelSchema} from "./model-route-pricing";
 import * as plans from "./upload-plan";
 import {SHOPIFY_MAX_DRAFT_IMAGES,shopifyCurrency,shopifyDraft,shopifyPrice,initialStockInput,stockCheck,stockLocation,stockLine,stockQuantity,stockHash} from "./shopify-model";
 import { sourceProductInputsSchema } from "./source-materials";
@@ -90,7 +91,7 @@ export const targetInputSchema=z.union([shopifyTargetInputSchema,shopifyRulesQue
 const officialMerchantSchema=z.object({organization_id:text(128),store_id:collectionID,site:z.literal("shein-us"),store_version:revision,connection_revision:revision,application_revision:text(128),application_id:text(128),application_type:applicationModeSchema,supplier_identity_hash:z.string().regex(/^[0-9a-f]{64}$/),service_expires_at:time});
 const localMerchantSchema=officialMerchantSchema.extend({platform:z.literal("shein"),connection_revision:z.literal(0),application_id:z.literal(""),application_revision:z.literal(""),application_type:z.literal("self_operated"),service_expires_at:z.literal("0001-01-01T00:00:00Z")}).strict();
 const merchantSchema=z.union([officialMerchantSchema,localMerchantSchema]);
-export const preparationSchema=z.object({id:collectionID,sourceBatchId:collectionID,sourceRevision:revision,name:text(200),count:integer,revision,createdAt:time});
+export const preparationSchema=z.object({id:collectionID,sourceBatchId:collectionID,sourceRevision:revision,name:text(200),count:integer,revision,createdAt:time,product:plans.listingProductSchema.optional()});
 const sourceSchema=z.object({id:collectionID,preparationId:collectionID,collectionItemId:collectionID,collectionRevision:revision,source:collectionItemSchema.shape.source});
 export const COMPLETION_MAX_BYTES=64*1024;
 export const completionInputSchema=z.object({sourceId:collectionID,expectedRevision:integer,content:completionContentSchema}).strict().refine(value=>completionPayloadBytes(value)<=COMPLETION_MAX_BYTES,"候选内容超过64KiB保存上限");
@@ -153,7 +154,7 @@ export type ColorSplitPlan=z.infer<typeof colorSplitPlanSchema>;
 export type ColorSplitReceipt=z.infer<typeof colorSplitReceiptSchema>;
 export function matchesColorSplitReceipt(value:unknown,plan:unknown){const v=colorSplitReceiptSchema.safeParse(value),p=colorSplitPlanSchema.safeParse(plan);return !!(v.success&&p.success&&v.data.familyId===p.data.familyId&&v.data.records.every(r=>r.revision===1&&p.data.groups.some(g=>g.input.targetId===r.targetId&&JSON.stringify(g.input)===JSON.stringify(r.input))));}
 
-export const transferInputSchema=z.object({batchId:collectionID,expectedRevision:revision,itemIds:z.array(collectionID).max(1000).optional()}).strict();
+export const transferInputSchema=z.object({batchId:collectionID,expectedRevision:revision,itemIds:z.array(collectionID).min(1).max(1000).optional()}).strict();
 export const transferReceiptSchema=z.object({preparation:preparationSchema,replayed:z.boolean()});
 const sourceSelectionShape=z.object({itemId:collectionID,originalPublicationId:text(128).min(1),originalSnapshotVersion:version,effectiveCatalogVersion:version,applyReceiptId:collectionID.optional(),targetPlatform:z.enum(["shein","temu","tiktokshop","walmart","product"])}).strict();
 function isOriginalSelection(v:z.infer<typeof sourceSelectionShape>){
@@ -198,7 +199,19 @@ export const preparationPageSchema=page(preparationSchema);
 export const sourcePageSchema=page(sourceSchema);
 export const operationItemPageSchema=page(operationItemSchema);
 export const stageSchema=z.enum(["all","waiting","missing","ready","review","uploaded"]);
-export const stagePageSchema=z.object({items:z.array(z.object({sourceId:collectionID,stage:stageSchema.exclude(["all"]),operationId:collectionID.optional(),review:operationItemSchema.optional()})).max(100),total:integer,batchTotal:integer,counts:z.object({all:integer,waiting:integer,missing:integer,ready:integer,review:integer,uploaded:integer}),nextCursor:collectionID.optional()}).refine(v=>v.counts.all===v.batchTotal&&v.counts.waiting+v.counts.missing+v.counts.ready+v.counts.review+v.counts.uploaded===v.batchTotal&&v.total<=v.batchTotal&&v.items.every(i=>!i.review||i.review.sourceId===i.sourceId));
+const sourceSummarySchema=z.object({source:sourceSchema,title:text(2000),sku:text(200).optional(),thumbnail:text(2048).optional()});
+export type SupplySourceSummary=z.infer<typeof sourceSummarySchema>;
+export function sourceVersion({source}:Pick<SupplySourceSummary,"source">){
+ return JSON.stringify([source.id,source.preparationId,source.collectionItemId,source.collectionRevision,source.source.publicationId,source.source.productKey,source.source.version]);
+}
+const stageItemSchema=z.object({
+ sourceId:collectionID,stage:stageSchema.exclude(["all"]),operationId:collectionID.optional(),review:operationItemSchema.optional(),
+ summary:sourceSummarySchema.nullable(),
+}).refine(i=>(!i.review||i.review.sourceId===i.sourceId)&&(!i.summary||i.summary.source.id===i.sourceId));
+export const stagePageSchema=z.object({
+ items:z.array(stageItemSchema).max(100),
+ total:integer,batchTotal:integer,counts:z.object({all:integer,waiting:integer,missing:integer,ready:integer,review:integer,uploaded:integer}),nextCursor:collectionID.optional(),
+}).refine(v=>v.counts.all===v.batchTotal&&v.counts.waiting+v.counts.missing+v.counts.ready+v.counts.review+v.counts.uploaded===v.batchTotal&&v.total<=v.batchTotal&&new Set(v.items.map(i=>i.sourceId)).size===v.items.length);
 export const operationPageSchema=page(operationSchema);
 const shopifyAdminUrl = z.string().regex(/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.myshopify\.com\/admin\/products\/[1-9][0-9]{0,19}$/);
 export const publicationSchema=z.object({shopifyInventory:stockCheck.optional(),shopify: shopifyProductObservation.optional(), shopifyStatus: shopifyProductObservation.optional(), shopifyAdminUrl: shopifyAdminUrl.optional(),
@@ -269,7 +282,7 @@ const walmartReviewRoutes=[["GET","walmart-rule-catalog"],["POST","capture-walma
 type WalmartReviewRoute=(typeof walmartReviewRoutes)[number][1];
 export const supplyWalmartReview=(route:SupplyRoute)=>walmartReviewRoutes.some(([,kind])=>kind===route);
 export type SupplyRoute=(typeof walmartReviewRoutes)[number][1]|AmazonListingRoute|"walmart-copy-draft"|"save-walmart-copy-draft"|"walmart-copy-draft-command"|"shopify-history"|"walmart-text-preview"|"shopify-channel-delivery"|"shopify-channel-preview"|"shopify-channel-confirm"|"shopify-channel-result"|"shopify-draft-media-preview"|"shopify-draft-media-confirm"|"local-context"|"shein-sales-mapping-preview"|"color-split-list"|"color-split-preview"|"create-color-split"|"color-split-command"|"color-split-family"|plans.UploadPlanRoute|"cockpit-metrics"|"walmart-feed-metrics"|"tiktok-publish-metrics"|"shein-publish-metrics"|"temu-create-metrics"|"submission-overview-metrics"|"product-inputs"|"shein-status"|"shein-shelf-prepare"|"shein-shelf-confirm"|"shein-shelf-result"|MaterialsRoute|"shein-completion-preview"|"completion-history"|"completion-history-detail"|"item-completion-drafts"|"completion-draft"|"completion-drafts"|"completion-command"|"save-completion-draft"|"upload-attempt"|"resolve-upload"|"stages"|"optimization-options"|"publication"|"publication-status"|"preparation"|"operations"|"list"|"transfer"|"transfer-read"|"sources"|"source"|"target"|"save-target"|"rules"|"target-command"|"record"|"approve"|"inventory"|"create-operation"|"operation-key"|"operation"|"operation-items"|"ensure"|"cancel";
-export const supplyRouteMethods:ReadonlyArray<readonly["GET"|"POST",SupplyRoute]>=[["GET","shopify-history"],["GET","walmart-text-preview"],["GET","walmart-copy-draft"],["POST","save-walmart-copy-draft"],["GET","walmart-copy-draft-command"],...walmartReviewRoutes,...amazonListingActions.map(action=>["POST",`amazon-${action}`] as const),["GET","local-context"],["POST","shopify-draft-media-preview"],["POST","shopify-channel-delivery"],["POST","shopify-channel-preview"],["POST","shopify-channel-confirm"],["POST","shopify-channel-result"],["POST","shopify-draft-media-confirm"],["POST","shein-sales-mapping-preview"],["GET","color-split-list"],["POST","color-split-preview"],["POST","create-color-split"],["GET","color-split-command"],["GET","color-split-family"],...plans.uploadPlanRoutes,...materialsRouteMethods,["GET","cockpit-metrics"],["GET","walmart-feed-metrics"],["GET","tiktok-publish-metrics"],["GET","shein-publish-metrics"],["GET","temu-create-metrics"],["GET","submission-overview-metrics"],["GET","product-inputs"],["POST","shein-status"],["POST","shein-shelf-prepare"],["POST","shein-shelf-confirm"],["POST","shein-shelf-result"],["POST","shein-completion-preview"],["GET","completion-history"],["GET","completion-history-detail"],["GET","item-completion-drafts"],["POST","save-completion-draft"],["GET","completion-draft"],["GET","completion-drafts"],["GET","completion-command"],["GET","upload-attempt"],["POST","resolve-upload"],["GET","stages"],["GET","optimization-options"],["GET","publication"],["GET","publication-status"],["GET","preparation"],["GET","operations"],["GET","list"],["POST","transfer"],["GET","transfer-read"],["GET","sources"],["GET","source"],["GET","target"],["POST","save-target"],["POST","rules"],["GET","target-command"],["GET","record"],["POST","approve"],["POST","inventory"],["POST","create-operation"],["GET","operation-key"],["GET","operation"],["GET","operation-items"],["POST","ensure"],["POST","cancel"]];
+export const supplyRouteMethods:ReadonlyArray<readonly["GET"|"POST",SupplyRoute]>=[["GET","shopify-history"],["GET","walmart-text-preview"],["GET","walmart-copy-draft"],["POST","save-walmart-copy-draft"],["GET","walmart-copy-draft-command"],...walmartReviewRoutes,...amazonListingActions.map(action=>["POST",`amazon-${action}`] as const),["GET","local-context"],["POST","shopify-draft-media-preview"],["POST","shopify-channel-delivery"],["POST","shopify-channel-preview"],["POST","shopify-channel-confirm"],["POST","shopify-channel-result"],["POST","shopify-draft-media-confirm"],["POST","shein-sales-mapping-preview"],["GET","color-split-list"],["POST","color-split-preview"],["POST","create-color-split"],["GET","color-split-command"],["GET","color-split-family"],...plans.uploadPlanRoutes,...materialsRouteMethods,["POST","cockpit-metrics"],["GET","walmart-feed-metrics"],["GET","tiktok-publish-metrics"],["GET","shein-publish-metrics"],["GET","temu-create-metrics"],["POST","submission-overview-metrics"],["GET","product-inputs"],["POST","shein-status"],["POST","shein-shelf-prepare"],["POST","shein-shelf-confirm"],["POST","shein-shelf-result"],["POST","shein-completion-preview"],["GET","completion-history"],["GET","completion-history-detail"],["GET","item-completion-drafts"],["POST","save-completion-draft"],["GET","completion-draft"],["GET","completion-drafts"],["GET","completion-command"],["GET","upload-attempt"],["POST","resolve-upload"],["GET","stages"],["GET","optimization-options"],["GET","publication"],["GET","publication-status"],["GET","preparation"],["GET","operations"],["GET","list"],["POST","transfer"],["GET","transfer-read"],["GET","sources"],["GET","source"],["GET","target"],["POST","save-target"],["POST","rules"],["GET","target-command"],["GET","record"],["POST","approve"],["POST","inventory"],["POST","create-operation"],["GET","operation-key"],["GET","operation"],["GET","operation-items"],["POST","ensure"],["POST","cancel"]];
 export function supplyPath(method:string,p:string[]):SupplyRoute|null{
  if(p[0]==="local-platform-drafts") {
   if(method==="GET" && p.length===2 && p[1]==="context")return "local-context";
@@ -298,8 +311,7 @@ export function supplyPath(method:string,p:string[]):SupplyRoute|null{
  if(p.length===6&&p[1]==="sources"&&isAcquisitionUUID(p[2]!)&&p[3]==="stores"&&isAcquisitionUUID(p[4]!)&&p[5]==="color-splits")return "color-split-list";
  if(p.length===3&&p[1]==="shein-color-split-commands"&&isAcquisitionUUID(p[2]!))return "color-split-command";
  if(p.length===5&&p[1]==="sources"&&isAcquisitionUUID(p[2]!)&&p[3]==="color-splits"&&isAcquisitionUUID(p[4]!))return "color-split-family";
-  if(p.length===2 && p[1]==="cockpit-metrics")return "cockpit-metrics";
-  if(p.length===2 && (p[1]==="walmart-feed-metrics" || p[1]==="tiktok-publish-metrics" || p[1]==="shein-publish-metrics" || p[1]==="temu-create-metrics" || p[1]==="submission-overview-metrics"))return p[1];
+  if(p.length===2 && (p[1]==="walmart-feed-metrics" || p[1]==="tiktok-publish-metrics" || p[1]==="shein-publish-metrics" || p[1]==="temu-create-metrics"))return p[1];
   if(p.length===4&&p[1]==="sources"&&isAcquisitionUUID(p[2]!)&&p[3]==="product-inputs")return "product-inputs";
   if(p.length===7&&p[1]==="sources"&&isAcquisitionUUID(p[2]!)&&p[3]==="publications"&&isAcquisitionUUID(p[4]!)&&p[5]==="status"&&isAcquisitionUUID(p[6]!))return "publication-status";
   if(p.length===6&&p[1]==="sources"&&isAcquisitionUUID(p[2]!)&&p[3]==="publications"&&isAcquisitionUUID(p[4]!)&&p[5]==="status")return "publication-status";
@@ -326,6 +338,7 @@ export function supplyPath(method:string,p:string[]):SupplyRoute|null{
   if(p.length===5 && p[1]==="sources" && isAcquisitionUUID(p[2]!) && isAcquisitionUUID(p[4]!))return p[3]==="targets"?"target":p[3]==="publications"?"publication":null;
  }
  if(method==="POST"){
+  if(p.length===2 && (p[1]==="cockpit-metrics" || p[1]==="submission-overview-metrics"))return p[1];
   if(p.length===3&&p[1]==="shopify-channel")return p[2]==="delivery"?"shopify-channel-delivery":p[2]==="preview"?"shopify-channel-preview":p[2]==="confirm"?"shopify-channel-confirm":p[2]==="result"?"shopify-channel-result":null;
   if(p.length===2&&p[1]==="shopify-draft-media-preview")return "shopify-draft-media-preview";
   if(p.length===2&&p[1]==="shopify-draft-media-confirm")return "shopify-draft-media-confirm";
@@ -498,7 +511,7 @@ export function parseSupplyResponse(route:SupplyRoute,payload:unknown,expected?:
 
 export type SupplyPublication=z.infer<typeof publicationSchema>;
 
-const optimizationChoiceSchema=z.object({unitVersion:aiPointUnit,agentId:z.literal("product.title.agent"),modeRevision:z.union([z.literal("0"),version]),executionMode:z.enum(["default","auto_approve","read_only","full_access"]),templateId:collectionID,revision:version,name:text(512),quoteHash:z.string().regex(/^[a-f0-9]{64}$/),maximumCostMicros:integer,currency:text(16),maximumPoints:positiveMicropoints,priceVersion:text(128).min(1)});
+const optimizationChoiceSchema=z.object({modelId:executionModelSchema.shape.modelId,billingMode:z.literal("platform_points"),unitVersion:aiPointUnit,agentId:z.literal("product.title.agent"),modeRevision:z.union([z.literal("0"),version]),executionMode:z.enum(["default","auto_approve","read_only","full_access"]),templateId:collectionID,revision:version,name:text(512),quoteHash:z.string().regex(/^[a-f0-9]{64}$/),maximumCostMicros:integer,currency:text(16),maximumPoints:positiveMicropoints,priceVersion:text(128).min(1)});
 export const optimizationOptionsSchema=z.object({titles:z.array(optimizationChoiceSchema).max(100),reason:text(512).optional(),imageReason:text(512).optional(),nextCursor:collectionID.optional()});
 export type SupplyOptimizationChoice=z.infer<typeof optimizationChoiceSchema>;
 export type SupplyOptimizationOptions=z.infer<typeof optimizationOptionsSchema>;

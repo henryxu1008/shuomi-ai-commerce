@@ -14,6 +14,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	"gorm.io/gorm"
+	"slices"
 	"strings"
 	"time"
 )
@@ -158,33 +159,105 @@ func (a *Authorizer) LockStores(ctx context.Context, tx *gorm.DB, scope c.Scope,
 	}
 	return storeError(r.LockRead(ctx, scope.OrganizationID, ids))
 }
-func (a *Authorizer) ListStores(ctx context.Context, scope c.Scope) ([]c.StoreReference, error) {
+func storeReference(s *storecenter.Store) c.StoreReference {
+	return c.StoreReference{ID: s.ID(), Name: s.Name(), Platform: string(s.Platform()), Region: s.Region(), Status: string(s.RecordStatus())}
+}
+
+func (a *Authorizer) GetStore(ctx context.Context, scope c.Scope, id string) (c.StoreReference, error) {
+	if !c.UUID(id) {
+		return c.StoreReference{}, c.ErrInvalid
+	}
 	r, err := a.stores(ctx, scope, a.records)
 	if err != nil {
-		return nil, err
+		return c.StoreReference{}, err
 	}
-	result := []c.StoreReference{}
-	for page := 1; page <= 5; page++ {
-		list, err := r.List(ctx, scope.OrganizationID, storecenter.StoreListQuery{Page: page, PageSize: 100})
+	s, err := r.Get(ctx, scope.OrganizationID, id)
+	if err != nil {
+		return c.StoreReference{}, storeError(err)
+	}
+	if s == nil || s.OrganizationID() != scope.OrganizationID || s.ID() != id {
+		return c.StoreReference{}, c.ErrUnavailable
+	}
+	return storeReference(s), nil
+}
+
+func (a *Authorizer) StorePage(ctx context.Context, scope c.Scope, page int) ([]c.StoreReference, int, error) {
+	if page < 1 || page > 10000 {
+		return nil, 0, c.ErrInvalid
+	}
+	refs, total, err := a.directory(ctx, scope, page)
+	if err != nil {
+		return nil, 0, err
+	}
+	next := 0
+	if int64(page*100) < total {
+		if page == 10000 {
+			return nil, 0, c.ErrInvalid
+		}
+		next = page + 1
+	}
+	return refs, next, nil
+}
+func storeReferences(list storecenter.StorePage, organization string) ([]c.StoreReference, error) {
+	if list.Total < 0 || len(list.Stores) > 100 || int64(len(list.Stores)) > list.Total {
+		return nil, c.ErrUnavailable
+	}
+	refs := make([]c.StoreReference, 0, len(list.Stores))
+	for _, s := range list.Stores {
+		if s.OrganizationID() != organization {
+			return nil, c.ErrUnavailable
+		}
+		refs = append(refs, storeReference(&s))
+	}
+	return refs, nil
+}
+func (a *Authorizer) ListStores(ctx context.Context, scope c.Scope) ([]c.StoreReference, error) {
+	refs, _, err := a.directory(ctx, scope, 0)
+	return refs, err
+}
+
+// A zero page requests the complete, bounded directory. Re-read the same range
+// under fresh membership so grants, order and display fields cannot silently drift.
+func (a *Authorizer) directory(ctx context.Context, scope c.Scope, page int) ([]c.StoreReference, int64, error) {
+	read := func() ([]c.StoreReference, int64, error) {
+		r, err := a.stores(ctx, scope, a.records)
 		if err != nil {
-			return nil, storeError(err)
+			return nil, 0, err
 		}
-		if list.Total > 500 || list.Total < 0 {
-			return nil, c.ErrInvalid
-		}
-		for _, s := range list.Stores {
-			result = append(result, c.StoreReference{ID: s.ID(), Name: s.Name(), Platform: string(s.Platform()), Region: s.Region(), Status: string(s.RecordStatus())})
-		}
-		if int64(page*100) >= list.Total {
-			break
+		var total int64
+		result := []c.StoreReference{}
+		for current := max(1, page); ; current++ {
+			list, err := r.List(ctx, scope.OrganizationID, storecenter.StoreListQuery{Page: current, PageSize: 100})
+			if err != nil {
+				return nil, 0, storeError(err)
+			}
+			if page == 0 && list.Total > 500 {
+				return nil, 0, c.ErrInvalid
+			}
+			if current > 1 && page == 0 && list.Total != total {
+				return nil, 0, c.ErrUnavailable
+			}
+			total = list.Total
+			refs, err := storeReferences(list, scope.OrganizationID)
+			if err != nil || int64(len(refs)) != min(100, max(0, total-int64((current-1)*100))) {
+				return nil, 0, c.ErrUnavailable
+			}
+			result = append(result, refs...)
+			if page != 0 || int64(current*100) >= total {
+				return result, total, nil
+			}
 		}
 	}
-	ids := make([]string, len(result))
-	for i, s := range result {
-		ids[i] = s.ID
+	refs, total, err := read()
+	if err != nil {
+		return nil, 0, err
 	}
-	if err := a.ReadStores(ctx, scope, ids); err != nil {
-		return nil, err
+	fresh, count, err := read()
+	if err != nil {
+		return nil, 0, err
 	}
-	return result, nil
+	if total != count || !slices.Equal(refs, fresh) {
+		return nil, 0, c.ErrForbidden
+	}
+	return refs, total, nil
 }

@@ -123,7 +123,8 @@ func (f *semiOrderFixture) Open(ctx context.Context, s o.Scope, store string, k 
 	}
 	return f.access.Authorize(ctx, storecenter.ObservationSubject{OrganizationID: s.OrganizationID, ActorID: s.ActorID, MemberID: s.MemberID, Purpose: purpose, Sync: write}, store, expected)
 }
-func (f *semiOrderFixture) ListStores(ctx context.Context, s o.Scope, k o.Kind, platform string) ([]string, error) {
+func (f *semiOrderFixture) ListStores(ctx context.Context, s o.Scope, k o.Kind, filter o.DirectoryFilter) ([]string, error) {
+	platform := filter.Platform
 	if err := f.Authorize(ctx, s, k, false); err != nil {
 		return nil, err
 	}
@@ -132,6 +133,9 @@ func (f *semiOrderFixture) ListStores(ctx context.Context, s o.Scope, k o.Kind, 
 	}
 	out := []string{}
 	for id := range f.materials {
+		if filter.StoreID != "" && filter.StoreID != id {
+			continue
+		}
 		out = append(out, id)
 	}
 	sort.Strings(out)

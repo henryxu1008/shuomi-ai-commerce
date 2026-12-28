@@ -321,9 +321,13 @@ func TestSavedTemuCreationBindingUsesOnlyLocalFacts(t *testing.T) {
 			require.True(t, binding.ValidTemuApplication())
 			require.Equal(t, tc.partition, binding.IdentityPartition)
 			require.Equal(t, tc.mode, binding.MerchantMode)
+			stage := subject
+			stage.Purpose = storecenter.ProductPurposeListingTarget
+			require.True(t, a.SavedTargetMerchantCurrent(context.Background(), stage, binding))
 			reader.material.Connection.MerchantIdentityHash = strings.Repeat("a", 64)
 			_, err = a.ReadSavedTemuCreationBinding(context.Background(), subject, "store-a")
 			require.ErrorIs(t, err, ErrProductAccessChanged)
+			require.False(t, a.SavedTargetMerchantCurrent(context.Background(), stage, binding))
 			require.Zero(t, provider.identityReads)
 			require.Zero(t, provider.metadataReads)
 		})

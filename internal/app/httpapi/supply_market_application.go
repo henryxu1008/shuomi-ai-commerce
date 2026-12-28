@@ -16,6 +16,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	imagestore "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/store"
 	configstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agentconfig"
+	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
 	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
 	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
 	collectionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/collection"
@@ -73,30 +74,16 @@ func (s supplyMarketModule) Register(r *modulecontract.Registry) error {
 	return nil
 }
 
-// Collection, Supply Market and POD are supplied by this composition; all
-// other caller positions keep their declaration in collectionAcquisitionOptions.
-func supplyMarketCollectionFeatures(listing []bool, pod bool) ([]bool, error) {
-	if len(listing) > collectionAcquisitionCapabilityCount-3 {
-		return nil, supplymarket.ErrUnavailable
-	}
-	features := []bool{len(listing) > 0 && listing[0], true, pod}
-	if len(listing) > 1 {
-		features = append(features, listing[1:]...)
-	}
-	return features, nil
-}
-
-func buildSupplyMarketModule(ctx context.Context, db *gorm.DB, d SupplyMarketDependencies, p *PODDependencies, deps routeAuthDependencies, a *authz.ListingKitAuthorizer, cfg *config.Config, listing ...bool) (supplyMarketModule, error) {
+func buildSupplyMarketModule(ctx context.Context, db *gorm.DB, d SupplyMarketDependencies, p *PODDependencies, deps routeAuthDependencies, a *authz.ListingKitAuthorizer, cfg *config.Config, capability acquisitionstore.RuntimeCapabilities) (supplyMarketModule, error) {
 	var empty supplyMarketModule
 	resolver, ok := deps.organizationResolver.(*workbenchcontext.Resolver)
 	if !ok || resolver == nil || db == nil || d.Storage == nil || a == nil || cfg == nil || cfg.ListingKit.Zitadel.TenantDirectoryToken == "" {
 		return empty, supplymarket.ErrUnavailable
 	}
-	features, e := supplyMarketCollectionFeatures(listing, p != nil)
-	if e != nil {
-		return empty, e
+	if !capability.SupplyMarket || capability.POD != (p != nil) || capability.PODCatalog != (d.CatalogProtection != nil) {
+		return empty, supplymarket.ErrUnavailable
 	}
-	collections, e := buildProductCollectionService(ctx, db, deps, a, features...)
+	collections, e := buildProductCollectionService(ctx, db, deps, a, capability)
 	if e != nil {
 		return empty, e
 	}

@@ -26,6 +26,7 @@ import (
 	sourceSchema "github.com/henryxu1008/shuomi-ai-commerce/internal/app/schema/sourceaccountregistry"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	referralStore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/referral"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -47,7 +48,7 @@ type referralProviderFixture struct {
 func newReferralProviderFixture(t *testing.T) *referralProviderFixture {
 	t.Helper()
 	f := &referralProviderFixture{users: map[string]map[string]any{}}
-	f.api = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	f.api = httptest.NewTLSServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
@@ -97,7 +98,7 @@ func newReferralProviderFixture(t *testing.T) *referralProviderFixture {
 		email := u["email"].(map[string]any)["email"]
 		_ = json.NewEncoder(w).Encode(map[string]any{"user": map[string]any{"userId": id, "details": map[string]string{"resourceOwner": "fixture-signup"}, "human": map[string]any{"email": map[string]any{"email": email, "isVerified": f.verified}}}})
 	}))
-	f.identity = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	f.identity = httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/.well-known/openid-configuration":

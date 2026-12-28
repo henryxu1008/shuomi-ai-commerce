@@ -133,6 +133,18 @@ func TestStorageCapacityCannotAdmitAnAbsentCommercialBundle(t *testing.T) {
 	}
 }
 
+func TestReferralStartupRejectsInsufficientRemainingBudget(t *testing.T) {
+	cfg := currentApplicationTestConfig()
+	cfg.Referrals.Issuer = cfg.ListingKit.Zitadel.IssuerURL
+	cfg.Referrals.Prepared = &config.ReferralSecrets{HTTPClient: &http.Client{}}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	_, err := buildReferralHTTPModule(ctx, &gorm.DB{}, cfg, nil)
+	if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+		t.Fatalf("expected early refusal before database access, got %v (parent %v)", err, ctx.Err())
+	}
+}
+
 func TestCurrentApplicationReferralRouteAdmission(t *testing.T) {
 	routes := make([]httproute.Descriptor, 0)
 	for _, r := range currentWorkbenchApplicationRoutes {

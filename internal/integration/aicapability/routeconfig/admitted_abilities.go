@@ -88,7 +88,7 @@ func (s *PlatformChannels) imageCandidates(ctx context.Context, org, kind, bindi
 				if e != nil || t.registration != reg.Revision || !reg.Matches(t.meta) || !owned && !p.cfg.unifiedAccount(t.meta, time.Now()) {
 					continue
 				}
-				proof, e := p.abilityProof(ctx, t, nil)
+				proof, testedVersion, e := s.mediaProof(ctx, t, nil)
 				if e != nil {
 					return nil, e
 				}
@@ -141,10 +141,10 @@ func (s *PlatformChannels) imageCandidates(ctx context.Context, org, kind, bindi
 						continue
 					}
 				}
-				if fresh, err := p.abilityProof(ctx, t, &rate); err != nil || fresh != proof {
+				if fresh, err := s.abilityProof(ctx, t, &rate); err != nil || fresh != proof {
 					continue
 				}
-				identity, _ := json.Marshal([]any{owner, conn, t.registration, t.version, t.meta.Reference, t.meta.EndpointDigest, t.source, g, proof, rate.Source, rate.Price, rate.ImageMicros, rate.EnterpriseMaxInput})
+				identity, _ := json.Marshal([]any{owner, conn, t.registration, testedVersion, t.meta.Reference, t.meta.EndpointDigest, t.source, g, proof, rate.Source, rate.Price, rate.ImageMicros, rate.EnterpriseMaxInput})
 				revision := ai.ScopedCommandID("media-", "account-ability-v1", org, kind, string(identity))
 				out = append(out, admittedAbility{Target: t, Rate: rate, Name: reg.Name, Version: revision, Proof: proof, Owner: owner, Grant: g, Registration: reg})
 				if binding != "" {

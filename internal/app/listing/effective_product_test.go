@@ -3,6 +3,8 @@ package listingapp
 import (
 	"context"
 	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
@@ -65,12 +67,28 @@ func TestEffectiveProductRequiresExactOriginalOwnerAndAppliedTitleOnlyReceipt(t 
 	require.NoError(t, err)
 	require.Equal(t, &AdoptedSourceContent{ApplyReceiptID: id, PublicationID: applied.PublicationID, Version: 2, Title: "Reviewed title"}, content)
 
+	// A draft reader must resolve the current approved version without a release window.
+	ctx = authidentity.WithAuthenticatedIdentity(ctx, authidentity.AuthenticatedIdentity{
+		TenantID: scope.OrganizationID, EffectiveOrganizationID: scope.OrganizationID, UserID: scope.ActorID,
+		EffectiveMemberID: scope.MemberID, TokenExpiresAt: time.Now().Add(time.Minute),
+	})
+	app := &Application{Sources: upload.dependencies.Sources.(*preparation.SourceSelector), Products: reader, ReadShopifyDraftContent: reader.AdoptedContent}
+	detail, err := app.Source(ctx, records.saved.Source.ID)
+	require.NoError(t, err)
+	require.Equal(t, content, detail.Adopted)
+	require.Equal(t, original.Snapshot, detail.Product, "the source still identifies the original")
+	require.False(t, detail.ContentChanged)
+
 	_, err = reader.AdoptedContent(ctx, collection.Scope{OrganizationID: scope.OrganizationID, ActorID: "other-actor", MemberID: scope.MemberID}, original)
 	require.ErrorIs(t, err, record.ErrNotReady)
 	_, err = reader.ReadEffectiveTargetProduct(ctx, selected, 2, "")
 	require.ErrorIs(t, err, record.ErrNotReady)
 	reviewOwner.record.State = "accepted"
 	reviewOwner.record.Receipt = nil
+	detail, err = app.Source(ctx, records.saved.Source.ID)
+	require.NoError(t, err)
+	require.Nil(t, detail.Adopted)
+	require.True(t, detail.ContentChanged)
 	_, err = reader.ReadEffectiveTargetProduct(ctx, selected, 2, id)
 	require.ErrorIs(t, err, record.ErrNotReady)
 	reviewOwner.record.State = "applied"

@@ -137,7 +137,14 @@ func GalleryAlternativeMatches(parent, child RunProjection, slot string) bool {
 // A closed image task can legitimately contain rejected slots. The Chat
 // selection and comparison flow is narrower: require a complete set.
 func CompleteGalleryStage(p RunProjection) bool {
-	if p.Plan.Set == nil || p.Plan.Set.Gallery == nil || p.Plan.Set.Gallery.Redo != nil || p.Run.Status != RunStatusAwaitingFinalApproval ||
+	return p.Run.Status == RunStatusAwaitingFinalApproval && GalleryStageHasCompleteResults(p)
+}
+
+// GalleryStageHasCompleteResults also lets the approval reader check the
+// original evidence after completion. New selections still require CompleteGalleryStage.
+func GalleryStageHasCompleteResults(p RunProjection) bool {
+	if p.Plan.Set == nil || p.Plan.Set.Gallery == nil || p.Plan.Set.Gallery.Redo != nil ||
+		(p.Run.Status != RunStatusAwaitingFinalApproval && p.Run.Status != RunStatusCompleted) ||
 		p.PendingCommand != nil || p.Run.ImageAdmission == nil || p.Run.ImageAdmission.Command.ConfirmActionID != p.Plan.Set.Gallery.action() {
 		return false
 	}

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -33,6 +34,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/analysis"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/goalread"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/selection"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"
@@ -41,6 +43,7 @@ import (
 type dynamicGoalTenant struct {
 	org, actor, member, model, project, connection string
 	protocolAbility                                string
+	withTextTests                                  bool
 }
 
 // Only the deliberately synthetic project publication in this test permits
@@ -89,8 +92,9 @@ func (d duplicateDynamicGoalClaim) ClaimCommerceGoalInvocation(ctx context.Conte
 // governed strict action test and immutable PostgreSQL receipt, and existing
 // purpose selection; no old planning/content anchor is used.
 type dynamicDocumentWitness struct {
-	reads                atomic.Int32
-	unavailable, changed atomic.Bool
+	reads                               atomic.Int32
+	unavailable, changed, movedSnapshot atomic.Bool
+	protocolOnly                        atomic.Bool
 }
 
 func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenants []dynamicGoalTenant, witness ...*dynamicDocumentWitness) (*d.SharedModelService, *witnessGoalSecrets, func(), func()) {
@@ -143,14 +147,26 @@ func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenant
 				if len(witness) == 1 && witness[0].changed.Load() {
 					body += "\nVendor card changed.\n"
 				}
-				body = strings.ReplaceAll(body, "- Default snapshot: `"+tenant.model+"`", "- Default snapshot: `"+tenant.model+"-2026-01-01`")
-				body = strings.Replace(body, "- Output modalities: text\n", "- Output modalities: text\n- 400,000 context window\n- Maximum input tokens: 272,000\n- 128,000 max output tokens\n", 1) + "\n## Supported features\n\n- structured_outputs\n"
+				snapshot := tenant.model + "-2026-01-01"
+				if len(witness) == 1 && witness[0].movedSnapshot.Load() {
+					snapshot = tenant.model + "-2026-03-01"
+				}
+				body = strings.ReplaceAll(body, "- Default snapshot: `"+tenant.model+"`", "- Default snapshot: `"+snapshot+"`")
+				if len(witness) != 1 || !witness[0].protocolOnly.Load() {
+					body = strings.Replace(body, "- Output modalities: text\n", "- Output modalities: text\n- 400,000 context window\n- Maximum input tokens: 272,000\n- 128,000 max output tokens\n", 1)
+				}
+				body += "\n## Supported features\n\n- structured_outputs\n"
 				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/markdown"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 			}
 		}
 		body := officialPricingFixture(t, proxy)
 		rows := ""
+		priced := map[string]bool{}
 		for _, tenant := range tenants {
+			if priced[tenant.model] {
+				continue
+			}
+			priced[tenant.model] = true
 			rows += "| " + tenant.model + " | $1 | $2 | $0.1 |\n"
 		}
 		body = strings.Replace(body, "| future-openai | $1 | $2 | $0.1 |", strings.TrimSpace(rows), 1)
@@ -218,7 +234,17 @@ func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenant
 			require.NoError(t, json.Unmarshal([]byte(request(200, x.org, "POST", path+"/text-test", key, map[string]any{"expectedMemberId": x.member, "ability": ability, "model": x.model, "credentialRevision": "1", "modelVersion": offer.ModelVersion, "offerId": offer.Offer.ID, "quoteToken": offer.Offer.QuoteToken})), &v))
 			require.Equal(t, expected, v.Result.Status)
 		}
-		qualify(ai.CommerceActionTestAbility, "verified")
+		protocolOnly := len(witness) == 1 && witness[0].protocolOnly.Load()
+		if protocolOnly {
+			require.Equal(t, ai.CommerceActionTestAbilityV2, x.protocolAbility)
+			qualify(x.protocolAbility, "verified")
+			witness[0].protocolOnly.Store(false)
+			platform.TextTests, err = q.NewOwnedCommerceActionTests(platform.ProjectID, ledger, keys, probe, docs)
+			require.NoError(t, err)
+			shared.RefreshCommerceDocuments(t.Context(), cred.OfficialOpenAIChannel, x.model, func(context.Context) bool { return true })
+		} else {
+			qualify(ai.CommerceActionTestAbility, "verified")
+		}
 		view := pr("GET", purposePath+"/options/"+purpose, x.org, "", "")
 		require.Equal(t, 200, view.Code, view.Body.String())
 		var options struct{ View d.ModelPurposeView }
@@ -242,7 +268,7 @@ func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenant
 		}{d.ModelPurposeInput{ExpectedRevision: options.View.Revision, Purpose: purpose, Reference: &o.Reference, Quote: o.Quote}, "member-a"})
 		saved := pr("POST", purposePath+"/select", x.org, uuid.NewString(), string(body))
 		require.Equal(t, 200, saved.Code, saved.Body.String())
-		if x.protocolAbility == ai.CommerceActionTestAbilityV2 {
+		if x.protocolAbility == ai.CommerceActionTestAbilityV2 && !protocolOnly {
 			old, revision, e := service.ReadModelPurpose(t.Context(), x.org, ai.OperationCommerceGoalDecision, "")
 			require.NoError(t, e)
 			require.True(t, old.Ready)
@@ -260,6 +286,8 @@ func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenant
 			require.Equal(t, old.BoundEvidenceVersion, still.BoundEvidenceVersion)
 			invalidUpgrade.Store(false)
 			qualify(ai.CommerceActionTestAbilityV2, "verified")
+			again := request(200, x.org, "GET", path+"/text-test?ability="+ai.CommerceActionTestAbilityV2+"&offerKey="+uuid.NewString()+"&model="+x.model, "", nil)
+			require.Contains(t, again, "already-verified")
 			upgraded, after, e := service.ReadModelPurpose(t.Context(), x.org, ai.OperationCommerceGoalDecision, "")
 			require.NoError(t, e)
 			require.True(t, upgraded.Ready)
@@ -272,6 +300,21 @@ func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenant
 	}
 	resetDocuments := func() {
 		var e error
+		if len(tenants) == 1 && tenants[0].withTextTests {
+			// Mirror the retained overlap of enterprise text and strict actions. The
+			// fixed platform grant only supplies the admitted enterprise, never usage.
+			now := time.Now().UTC()
+			conn := ai.ScopedCommandID("uc-", "create-channel-v1", cred.PlatformOwner, "maintainer", uuid.NewString())
+			platform.FixedMiniPurposes = &q.FixedMiniPurposes{OrganizationID: tenants[0].org, ConnectionID: conn, CredentialRevision: 1, PriceID: "fixture-price"}
+			cfg := q.TextTestConfig{Operator: q.PlatformOpenAITextProbeOperator{Organization: platform.MaintainerOrganization, Project: platform.ProjectID, Actor: "maintainer", Member: "maintainer-member"},
+				Version: "retained-text", Source: "official-public-v1", From: now.Add(-time.Minute), Until: now.Add(time.Hour),
+				EnterpriseRates: true, OwnedText: true, UnifiedText: true, OpenAIEnterpriseText: true, BailianEnterpriseText: true,
+				Accounts: []q.TextTestAccount{{ConnectionID: conn, Provider: "openai", CredentialRevision: 1}}}
+			platform.TextTests, e = q.NewTextTests(cfg, ledger, keys, probe, docs)
+			require.NoError(t, e)
+			require.NoError(t, platform.TextTests.EnableOwnedCommerceActionTests(platform.ProjectID))
+			return
+		}
 		platform.TextTests, e = q.NewOwnedCommerceActionTests(platform.ProjectID, ledger, keys, probe, docs)
 		require.NoError(t, e)
 	}
@@ -335,7 +378,7 @@ func TestDynamicOwnedCommerceActionChat(t *testing.T) {
 			// origin; test never connects to an upstream model endpoint.
 			var wireMu sync.Mutex
 			var lastCount map[string]json.RawMessage
-			loop := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			loop := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				var wire map[string]json.RawMessage
 				if json.NewDecoder(r.Body).Decode(&wire) != nil {
 					t.Error("invalid wire")

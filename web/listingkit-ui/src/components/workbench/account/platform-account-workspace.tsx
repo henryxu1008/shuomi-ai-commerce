@@ -2,7 +2,7 @@
 
 import {useId,useRef,useState,type ReactNode,type RefObject} from "react";
 import Link from "next/link";
-import {ArrowRight, Box, Check, ChevronDown, Plus, Search, Settings2, SlidersHorizontal, TestTube2, Unplug, X} from "lucide-react";
+import {ArrowLeft, ArrowRight, Box, Check, ChevronDown, Plus, Search, Settings2, TestTube2, Unplug, X} from "lucide-react";
 import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
 import {AccountDialog} from "./account-dialog";
@@ -103,7 +103,12 @@ export function PlatformAccountWorkspace({channels,current,models,category="all"
   "查看型号详情，核对用途和参考价；保存账号不会启用型号。";
  return <div className={styles.workspace}>
   <header className={css.titleLine}><div><h1 ref={headingRef} tabIndex={-1} className={css.pageTitle}>提供方模型</h1>
-    <p>按平台渠道添加和测试模型，核对参考价与用量后再向企业开放。</p></div></header>
+    <p>添加型号后，按需要测试各项能力。核对通过后，可直接在型号详情设置开放企业。</p></div>
+    <div className={css.actions}>
+     {onAccountList&&<Button type="button" variant="outline" size="sm" disabled={busy} onClick={onAccountList}>返回提供方账号</Button>}
+     <Button asChild variant="ghost" size="sm"><Link href={overviewHref} prefetch={false}><ArrowLeft size={15} aria-hidden/>返回型号列表</Link></Button>
+    </div>
+   </header>
   <Card className={styles.toolbar+" "+css.accountBar}>
    <div className={styles.selector}><ProviderMark template={current.template} size={30}/><div>
     <div className={css.accountName}><Heading className={platform.name}><button type="button" className={platform.pick} title="切换平台渠道" aria-pressed="true" aria-haspopup="dialog" disabled={busy} onClick={pick}>{current.label}<ChevronDown aria-hidden size={15}/></button></Heading>
@@ -177,7 +182,6 @@ export function PlatformAccountWorkspace({channels,current,models,category="all"
       {selection===model&&<Check aria-hidden size={15}/>}
      </button>)}</div>
     </Card>
-    <Link className={css.back} href={overviewHref} prefetch={false}><SlidersHorizontal size={15} aria-hidden/>平台模型与服务 <ArrowRight size={14} aria-hidden/></Link>
    </aside>
    <div className={styles.left}>
     <Card className={styles.detail}>
@@ -196,15 +200,15 @@ export function PlatformAccountWorkspace({channels,current,models,category="all"
       {textTests&&hasRealProbe&&<Button ref={testTrigger} size="sm" variant="link" type="button" aria-haspopup="dialog"
        disabled={busy} onClick={()=>setDiagnostic(selection.name)}>核对用量与用途</Button>}
       </header>
-      {renderPreferences?.(selection.name)??<PreferencesForm model={selection.name} unavailable="此型号没有可保存的独立登记记录。"/>}
-      <footer className={css.priceFoot}><div>{!!selection.count&&<strong>已设置向 {selection.count} 家企业开放</strong>}
+      <section className={css.priceFoot}><div>{!!selection.count&&<strong>已设置向 {selection.count} 家企业开放</strong>}
        <strong>{renderPrice(selection.name)??(enterpriseAccess?"待自动关联参考价":"待定价")}</strong>
        {enterpriseAccess??
         <p>{selection.bailianDraft&&!textTests?"只登记在当前百炼账号；未调用提供方，未向企业开放。":selection.draftOnly?"仅登记型号，尚不能向企业开放。":"核对该型号的参考价和用量后，才能向企业开放。"}</p>}</div>
        {enterpriseAccess?null:selection.draftOnly&&onCompleteRegistration&&!selection.bailianDraft&&!canComplete?<Button type="button" variant="outline" disabled={busy||!canUse} onClick={()=>onCompleteRegistration(selection.name)}>补全型号设置</Button>:
        !selection.draftOnly&&onConfigure&&!canSetPrice?<Button type="button" variant="outline" disabled={busy||!canUse} onClick={()=>onConfigure(selection.name)}>价格与企业开放 <ArrowRight size={15} aria-hidden/></Button>:
        priceHref&&selection===models[0]&&!selection.draftOnly?<Button type="button" variant="outline" asChild><Link href={priceHref} prefetch={false}>价格与企业开放 <ArrowRight size={15} aria-hidden/></Link></Button>:
-        <span className={css.note}>{selection.draftOnly?"完成型号登记后再设置价格与企业开放。":"此型号没有可用的价格与企业开放操作。"}</span>}</footer>
+        <span className={css.note}>{selection.draftOnly?"完成型号登记后再设置价格与企业开放。":"此型号没有可用的价格与企业开放操作。"}</span>}</section>
+      {renderPreferences?.(selection.name)??<PreferencesForm model={selection.name} unavailable="此型号没有可保存的独立登记记录。"/>}
       {diagnostic===selection.name&&<AccountDialog returnFocusRef={testTrigger} className={css.modelTestDialog} title={"测试模型 · "+selection.name} onClose={()=>setDiagnostic(undefined)}>
        <p className={css.diagnosticAccount}>服务账号：{current.label}</p>
        {hasRealProbe&&<div className={css.diagnosticBody}>{textProbe}{ordinaryProbe}{accountVerification}</div>}
@@ -215,7 +219,7 @@ export function PlatformAccountWorkspace({channels,current,models,category="all"
        })}
        {!hasRealProbe&&!renderLocalModelCheck&&<p>当前型号没有可执行的调用测试。</p>}</AccountDialog>}
      </>,<header className={css.detailHead}><h2>{selection.name}</h2></header>):<div className={platform.note}><h2>型号详情</h2><p>{matching.length?"请调整搜索条件查看已添加型号。":models.length?"请切换分类查看其他已添加型号。":bailianDrafts?.unavailable?"暂时无法读取已登记的百炼型号，请刷新。":bailianSetup&&!bailianDrafts?.available?"百炼账号已保存。当前尚未开放在此账号登记和测试型号，不需要重新填写密钥。":setup&&!onAdd?"此渠道只保存密钥，不能添加、测试或使用模型。":"此渠道没有已添加的型号。"}</p></div>}
-    </Card><Link className={css.mobileBack} href={overviewHref} prefetch={false}>平台模型与服务 <ArrowRight size={14} aria-hidden/></Link>
+    </Card>
    </div>
   </div>}
  </div>;

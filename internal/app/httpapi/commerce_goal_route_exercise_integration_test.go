@@ -70,16 +70,7 @@ func exerciseGoalRoutes(t *testing.T, ctx context.Context, f *acquisitionHTTPFix
 	require.NoError(t, app.attachCommerceGoals(models, owners, owner.research, analysis.Inspector{Research: owner.research, Products: selection.Inspector{Collections: owner.products}}, app.agent.store))
 	// Use only the fixture's original member limit and initial allocation. No
 	// balance, counter, usage event or terminal receipt is written by this test.
-	balance := func() goalBalance {
-		var b goalBalance
-		require.NoError(t, f.owner.Table("saas_organization_resource_buckets").Select("available, consumed, reserved").Where("organization_id='B' AND resource_type='ai_point'").Take(&b).Error)
-		require.NoError(t, f.owner.Raw("SELECT COALESCE(SUM(reserved),0), COALESCE(SUM(consumed),0) FROM saas_member_ai_point_months WHERE organization_id='B' AND member_id='member-B-admin'").Row().Scan(&b.MemberReserved, &b.MemberConsumed))
-		require.NoError(t, f.owner.Table("saas_organization_resource_reservations").Where("organization_id='B'").Count(&b.Reservations).Error)
-		require.NoError(t, f.owner.Table("saas_organization_resource_events").Where("organization_id='B' AND (reserved_delta<>0 OR reason IN ('model_point_reserved','model_point_released'))").Count(&b.HoldEvents).Error)
-		require.NoError(t, f.owner.Table("saas_organization_resource_operations").Where("organization_id='B' AND operation_type LIKE 'model_point_%' AND operation_type <> 'model_point_actual_finalize'").Count(&b.NonDirect).Error)
-		require.NoError(t, f.owner.Table("saas_organization_resource_operations").Where("organization_id='B' AND operation_type='model_point_actual_finalize' AND state='succeeded'").Count(&b.DirectReceipts).Error)
-		return b
-	}
+	balance := func() goalBalance { return readGoalBalance(t, f) }
 	create := func() string {
 		raw := workbenchCreateFixtureBody(t, s, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
 		var c struct{ Conversation aiworkbench.Conversation }
@@ -297,4 +288,16 @@ func exerciseGoalRoutes(t *testing.T, ctx context.Context, f *acquisitionHTTPFix
 		_, err := st.Commit(ctx, pc.Scope{OrganizationID: "B", ActorID: "admin"}, uuid.NewString(), pc.Command{Operation: "archive", ID: project.ID, Expected: project.Revision}, nil)
 		require.NoError(t, err)
 	})
+}
+
+func readGoalBalance(t *testing.T, f *acquisitionHTTPFixture) goalBalance {
+	t.Helper()
+	var b goalBalance
+	require.NoError(t, f.owner.Table("saas_organization_resource_buckets").Select("available, consumed, reserved").Where("organization_id='B' AND resource_type='ai_point'").Take(&b).Error)
+	require.NoError(t, f.owner.Raw("SELECT COALESCE(SUM(reserved),0), COALESCE(SUM(consumed),0) FROM saas_member_ai_point_months WHERE organization_id='B' AND member_id='member-B-admin'").Row().Scan(&b.MemberReserved, &b.MemberConsumed))
+	require.NoError(t, f.owner.Table("saas_organization_resource_reservations").Where("organization_id='B'").Count(&b.Reservations).Error)
+	require.NoError(t, f.owner.Table("saas_organization_resource_events").Where("organization_id='B' AND (reserved_delta<>0 OR reason IN ('model_point_reserved','model_point_released'))").Count(&b.HoldEvents).Error)
+	require.NoError(t, f.owner.Table("saas_organization_resource_operations").Where("organization_id='B' AND operation_type LIKE 'model_point_%' AND operation_type <> 'model_point_actual_finalize'").Count(&b.NonDirect).Error)
+	require.NoError(t, f.owner.Table("saas_organization_resource_operations").Where("organization_id='B' AND operation_type='model_point_actual_finalize' AND state='succeeded'").Count(&b.DirectReceipts).Error)
+	return b
 }

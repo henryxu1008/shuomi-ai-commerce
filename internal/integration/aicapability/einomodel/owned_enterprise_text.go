@@ -18,7 +18,8 @@ func (r *OrganizationRouteResolver) ownedTextRoute(ctx context.Context, org stri
 	}
 	m, err := r.plainReplyMetadata.Metadata(ctx, org, p.ConnectionID)
 	if err != nil || m.OrganizationID != org || m.ConnectionID != p.ConnectionID || m.Provider != p.ProviderID ||
-		!m.OwnedTextAccount() || m.Reference != p.CredentialVersion || m.EndpointDigest != p.EndpointIdentityDigest {
+		!m.OwnedTextAccount() || m.Reference != p.CredentialVersion || m.EndpointDigest != p.EndpointIdentityDigest ||
+		p.BoundedCommerceAction() && m.Channel != p.OwnedCommerceAction.Capacity.Channel {
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
 	route := QualifiedRoute{Profile: p, Endpoint: m.BaseURL}
@@ -46,6 +47,9 @@ func (r *OrganizationRouteResolver) ownedTextRoute(ctx context.Context, org stri
 }
 
 func (r QualifiedRoute) hasBoundEndpoint() bool {
+	if r.Profile.BoundedCommerceAction() {
+		return endpointDigest(r.Endpoint) == r.Profile.OwnedCommerceAction.Capacity.InferenceDigest
+	}
 	digest := r.Profile.EndpointIdentityDigest
 	if r.Profile.AdapterPolicyVersion == ai.PlatformBailianTextPolicy && r.Profile.OwnedEnterpriseText() || r.Profile.SharedChatVision() && r.Profile.ProviderID == "bailian" && r.Profile.BillingMode == ai.ModelUsageOnly {
 		digest = r.Profile.OwnedInferenceDigest

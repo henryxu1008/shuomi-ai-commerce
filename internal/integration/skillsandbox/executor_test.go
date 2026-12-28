@@ -8,6 +8,7 @@ import (
 	osb "github.com/alibaba/OpenSandbox/sdks/sandbox/go"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/skill"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -75,7 +76,7 @@ func lifecycleFixture(t *testing.T, output string, unprotected bool, options lif
 	profile := ""
 	created, commands, denied := 0, 0, 0
 	deleted := false
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/v1/sandboxes" && r.Method == http.MethodGet:

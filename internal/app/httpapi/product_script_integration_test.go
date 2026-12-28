@@ -13,6 +13,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/skillsandbox"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/stretchr/testify/require"
 )
 
@@ -33,7 +34,7 @@ func configureScriptHTTPFixture(t *testing.T, settings *ProductAgentDependencies
 	var token, image string
 	var metadata map[string]string
 	deleted := false
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/v1/sandboxes" && r.Method == http.MethodGet:

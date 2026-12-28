@@ -26,6 +26,7 @@ type Handler struct {
 	observationHistoryOnly         bool
 	browserKernelCatalogOnly       bool
 	operationsCockpitAvailable     bool
+	imageAnalysisAvailable         bool
 	imageDeliveryTasksAvailable    bool
 	aiWorkbenchAvailable           bool
 	marketResearchAvailable        bool
@@ -90,6 +91,12 @@ func (h *Handler) SetStoreObservationsHistoryReadOnly(history bool) {
 func (h *Handler) SetStoreObservationsReadiness(ready func() bool) {
 	if h != nil {
 		h.storeObservationsReadiness = ready
+	}
+}
+
+func (h *Handler) SetImageAnalysisAvailable(available bool) {
+	if h != nil {
+		h.imageAnalysisAvailable = available
 	}
 }
 
@@ -362,11 +369,13 @@ func (h *Handler) writeContext(c *gin.Context) {
 			}
 		}
 	}
-	imageTasksAvailable := false
-	if h.imageDeliveryTasksAvailable && effectiveOrganizationID != nil {
+	imageAnalysisAvailable, imageTasksAvailable := false, false
+	if (h.imageAnalysisAvailable || h.imageDeliveryTasksAvailable) && effectiveOrganizationID != nil {
 		for _, organization := range organizations {
 			if organization.ID == *effectiveOrganizationID {
-				imageTasksAvailable = slices.Contains(organization.Permissions, authz.PermissionWorkbenchTaskRead) &&
+				imageAnalysisAvailable = h.imageAnalysisAvailable && slices.Contains(organization.Permissions, authz.PermissionWorkbenchAgentUse)
+				imageTasksAvailable = h.imageDeliveryTasksAvailable &&
+					slices.Contains(organization.Permissions, authz.PermissionWorkbenchTaskRead) &&
 					slices.Contains(organization.Permissions, authz.PermissionImageAgentRead)
 				break
 			}
@@ -386,6 +395,7 @@ func (h *Handler) writeContext(c *gin.Context) {
 		AIWorkbenchAvailable:           available,
 		AIWorkbenchGeneralCompose:      generalComposeAvailable,
 		AIWorkbenchCommerceRouteState:  commerceRouteState,
+		ImageAnalysisAvailable:         imageAnalysisAvailable,
 		ImageDeliveryTasksAvailable:    imageTasksAvailable,
 		ProjectCenterAvailable:         h.projectCenterAvailable,
 		ProjectExecutionAvailable:      h.projectExecutionAvailable && available,
@@ -427,6 +437,7 @@ type contextResponse struct {
 	ProjectExecutionAvailable      bool                   `json:"projectExecutionAvailable,omitempty"`
 	MarketResearchAvailable        bool                   `json:"marketResearchAvailable,omitempty"`
 	StorageCapacityAvailable       bool                   `json:"storageCapacityAvailable,omitempty"`
+	ImageAnalysisAvailable         bool                   `json:"imageAnalysisAvailable,omitempty"`
 	ImageDeliveryTasksAvailable    bool                   `json:"imageDeliveryTasksAvailable,omitempty"`
 	AIWorkbenchAvailable           bool                   `json:"aiWorkbenchAvailable,omitempty"`
 	AIWorkbenchGeneralCompose      bool                   `json:"aiWorkbenchGeneralComposeAvailable,omitempty"`

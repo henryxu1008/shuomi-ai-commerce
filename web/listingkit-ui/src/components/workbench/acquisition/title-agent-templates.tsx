@@ -68,7 +68,7 @@ function ScopedTemplates({scope, agentId = "product.title.agent", onChoose, onRe
             );
           setFailure(
             titleNeedsModel
-              ? "标题优化暂时没有可用模型。请在「按业务选模型」搜索「商品标题」，查看企业默认模型或单独指定可用型号。"
+              ? "标题优化暂时没有可用模型。请让管理员在「按业务选模型」中核对「商品标题」的智能体默认、企业默认或单独指定的型号。"
               : "当前企业智能体未启用，或当前身份、文本能力不满足执行条件。",
           );
           return;

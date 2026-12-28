@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
@@ -39,7 +41,7 @@ func (p *workbenchStoreRouter) ReadOnlyStoreRouteReplay(command aiworkbench.Stor
 		return false
 	}
 	_, choice := storeRouteChoiceProfile(command)
-	return choice || p.managedStoreIntent || p.choiceSelected(command.Scope.OrganizationID)
+	return choice || p.managedStoreIntent(command.Scope.OrganizationID) || p.choiceSelected(command.Scope.OrganizationID)
 }
 
 func (p *workbenchStoreRouter) choiceSelected(org string) bool {
@@ -208,9 +210,14 @@ func (p *workbenchStoreRouter) configureChoice(cfg AIWorkbenchDependencies, chan
 			return aiworkbench.ErrUnavailable
 		}
 		// Keep the configured scope selected even if its sender is unavailable.
-		p.choiceOrganizations = make(map[string]bool, len(binding.Organizations))
-		for _, org := range binding.Organizations {
-			p.choiceOrganizations[org] = true
+		p.choiceOrganizations = agentconfig.OrganizationSet(binding.Organizations)
+		if p.choiceOrganizations == nil {
+			return aiworkbench.ErrUnavailable
+		}
+		for org := range p.choiceOrganizations {
+			if !slices.Contains(cfg.AllowedOrganizationIDs, org) {
+				return aiworkbench.ErrUnavailable
+			}
 		}
 		transport := cfg.storeRouteChoiceOfflineTransport
 		authorize := cfg.AuthorizeBailianStoreRouteChoice

@@ -3,6 +3,7 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {Archive, ArrowUp, MoreHorizontal, ChartNoAxesCombined, History, Package, Pencil, RefreshCw, SquarePen, Star} from "lucide-react";
 import Link from "next/link";
+import {executionBillingText} from "../agents/execution-model-summary";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Table } from "@/components/ui/table";
@@ -141,10 +142,10 @@ function readLocalDraft(raw:string | null): LocalDraft | null {
     ...("skillRevision" in value ? {skillRevision:aiChatSkillRevision.parse(value.skillRevision)} : {}),
   };
 }
-type ConfirmationReceipt = { key: string; taskId?: string; pending?:true; pointsRejected?:true };
+type ConfirmationReceipt = { key: string; taskId?: string; pending?:true; pointsRejected?:true; member?:string; digest?:string };
 const pendingMessageLegacyKey = (scope: AIScope, id: string) => `ai-workbench:pending-message:${scope.userId}:${scope.organizationId}:${id}`;
 const pendingMessageStorageKey = (scope: AIScope, id: string) => `ai-workbench:pending-message-v2:${JSON.stringify([scope.userId,scope.organizationId,id])}`;
-type PendingCreate = {key:string; generalTextDraft?:true; goalReviewMember?:string; firstPlain?:{key:string;member:string;configuredSend?:true;requireCommerceRoute?:true}; imageDraft?:string; imageMember?:string; planGeneration?:{key:string;member:string}; turnKey?:string; choiceIntent?:true; creatorOnly?:true; body: {scopeSelection:WorkScopeSelection; scopeConfirmation:string} | {favorite?:boolean}; draft?:string; context?:string; conversationId?:string; owner?:AIScope; storeChoice?:ChatStoreChoice; projectTask?:true; authoring?:Pick<AISkillAuthoringChoice,"version"|"digest">};
+type PendingCreate = {key:string; member?:string; generalTextDraft?:true; goalReviewMember?:string; firstPlain?:{key:string;member:string;configuredSend?:true;requireCommerceRoute?:true}; imageDraft?:string; imageMember?:string; planGeneration?:{key:string;member:string}; turnKey?:string; choiceIntent?:true; creatorOnly?:true; body: {scopeSelection:WorkScopeSelection; scopeConfirmation:string} | {favorite?:boolean}; draft?:string; context?:string; conversationId?:string; owner?:AIScope; storeChoice?:ChatStoreChoice; projectTask?:true; authoring?:Pick<AISkillAuthoringChoice,"version"|"digest">};
 function firstPlainOf(value:PendingCreate,member:string|undefined,body:ReturnType<typeof aiCreateBody.safeParse>,source:string,expected:string) {
   const first=value.firstPlain;
   if(first===undefined)return undefined;
@@ -292,6 +293,13 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
   const candidateScope = scopePreview.data?.options.length === 1 && !scopePreview.data.incomplete ? scopePreview.data.options[0] : undefined;
   const resolvedScope = candidateScope && (projectId ? candidateScope.scope.kind === "project" && candidateScope.scope.projectId === projectId : storeId ? candidateScope.scope.kind === "store" && candidateScope.scope.storeId === storeId : candidateScope.scope.kind === "general") ? candidateScope : undefined;
   const [createIntent, setCreateIntent] = useState<PendingCreate>();
+  const retainedCreate = useRef<string|null>(null);
+  const [checkedCreate, setCheckedCreate] = useState<PendingCreate>();
+  const resumeCreate = !!createIntent && checkedCreate === createIntent;
+  const sendingFirst = !!(createIntent?.firstPlain || createIntent?.turnKey);
+  const recoveryLabel = !resumeCreate ? "核对原创建请求" :
+    createIntent.planGeneration ? createIntent.conversationId ? "继续生成原项目计划" : "继续创建并生成原项目计划" :
+    !sendingFirst ? "继续创建原会话" : createIntent.conversationId ? "继续发送原消息" : "继续创建并发送原消息";
   const legacyCreate = Boolean(createIntent && (createIntent.context === undefined || createIntent.draft === undefined));
   // Preserve an old task record if the product-specific owner was removed;
   // the general entry cannot resume it as a different kind of request.
@@ -305,6 +313,7 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
   const [selectedScope, setSelectedScope] = useState<WorkScopeOption>();
   const [scopeGeneration, setScopeGeneration] = useState(0);
   const [creating, setCreating] = useState(false);
+  const [checkingCreate,setCheckingCreate] = useState(false);
   const [creatorSelected,setCreatorSelected]=useState(false);
   const [error, setError] = useState("");
   const [titleFilter, setTitleFilter] = useState("");
@@ -317,7 +326,7 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
     ? JSON.stringify([scope.userId,scope.organizationId,authorizationKey,createStorageKey,search.toString()]) : null);
   useEffect(() => {
     let active = true;
-    queueMicrotask(() => { if (active) { try { const rawNew = sessionStorage.getItem(createStorageKey); const oldKey=pendingCreateStorageKey(scope); const rawOld=directCompose && !prepareDescriptionPilot ? sessionStorage.getItem(oldKey) : null; if(rawNew!==null && rawOld!==null)throw new Error("multiple pending records");if(rawOld!==null && (scope.userId.includes(":") || scope.organizationId.includes(":")))throw new Error("ambiguous pending identity");const raw=rawOld ?? rawNew;const source=rawOld!==null?oldKey:createStorageKey;setActiveCreateKey(source);if(raw === null)setCreateIntent(undefined);if(raw !== null) { const value = JSON.parse(raw) as PendingCreate; const body = aiCreateBody.safeParse(value.body); const firstPlain=firstPlainOf(value,context.effectiveMemberId??undefined,body,source,createStorageKey); if(value.generalTextDraft!==undefined&&(value.generalTextDraft!==true||source!==pendingComposeStorageKey(scope)||value.context!=="general"||!body.success||!("scopeSelection" in body.data)||body.data.scopeSelection.kind!=="general"||value.turnKey||value.choiceIntent||value.creatorOnly||value.imageDraft||value.imageMember||value.planGeneration||value.projectTask||value.authoring||value.storeChoice!==undefined||value.owner?.userId!==scope.userId||value.owner?.organizationId!==scope.organizationId||typeof value.draft!=="string"))throw Error("invalid general text draft"); if(value.goalReviewMember!==undefined&&(!context.effectiveMemberId||value.goalReviewMember!==context.effectiveMemberId||firstPlain||value.turnKey||value.planGeneration||value.projectTask||value.imageDraft||value.creatorOnly||value.authoring||value.storeChoice?.kind==="store"||value.context!=="general"||source!==createStorageKey||!body.success||!("scopeSelection" in body.data)||body.data.scopeSelection.kind!=="general"))throw Error("invalid pending task draft"); if (prepareDescriptionPilot && (value.firstPlain !== undefined || value.planGeneration !== undefined || value.draft !== undefined || value.context !== undefined || value.turnKey !== undefined || value.imageDraft !== undefined || value.authoring !== undefined || value.projectTask !== undefined || !body.success || !("scopeSelection" in body.data) || body.data.scopeSelection.kind !== "general")) throw new Error("invalid pilot conversation"); if (value.planGeneration !== undefined && (!value.planGeneration || !isAcquisitionUUID(value.planGeneration.key) || value.planGeneration.key === value.key || value.planGeneration.member !== context.effectiveMemberId || value.context !== "general" || !body.success || !("scopeSelection" in body.data) || body.data.scopeSelection.kind !== "general" || value.imageDraft || value.turnKey || value.creatorOnly || value.projectTask || value.authoring || value.storeChoice || typeof value.draft !== "string" || !value.draft.trim() || new TextEncoder().encode(value.draft).length > 8192)) throw new Error("invalid pending project plan"); if (value.choiceIntent !== undefined && (value.choiceIntent !== true || !value.turnKey || value.creatorOnly || value.authoring || value.imageDraft || value.projectTask || value.planGeneration || value.context !== "general" || !body.success || !("scopeSelection" in body.data) || body.data.scopeSelection?.kind !== "general")) throw new Error("invalid pending intent"); if (!isAcquisitionUUID(value.key) || value.imageDraft!==undefined&&(!isAcquisitionUUID(value.imageDraft)||!value.imageMember||value.imageMember!==context.effectiveMemberId||value.context!=="general"||value.turnKey!==undefined||value.projectTask||value.creatorOnly||value.authoring) || value.creatorOnly!==undefined&&(value.creatorOnly!==true||!value.turnKey||value.authoring!==undefined) || value.turnKey!==undefined && (!isAcquisitionUUID(value.turnKey)||value.turnKey===value.key||typeof value.draft!=="string"||!value.draft.trim()||value.projectTask===true) || !body.success || (value.draft === undefined) !== (value.context === undefined) || value.draft !== undefined && typeof value.draft !== "string" || value.context !== undefined && typeof value.context !== "string" || value.conversationId !== undefined && !isAcquisitionUUID(value.conversationId) || value.storeChoice !== undefined && !aiStoreChoice.safeParse(value.storeChoice).success || value.authoring !== undefined && (!Number.isSafeInteger(value.authoring?.version) || value.authoring.version < 1 || !/^[a-f0-9]{64}$/.test(value.authoring.digest)) || value.projectTask !== undefined && (value.projectTask !== true || !("scopeSelection" in body.data) || body.data.scopeSelection?.kind !== "project") || directCompose && source===createStorageKey && (value.owner?.userId!==scope.userId || value.owner?.organizationId!==scope.organizationId)) throw new Error("invalid pending create"); setCreateIntent({key:value.key,generalTextDraft:value.generalTextDraft,firstPlain,goalReviewMember:value.goalReviewMember,imageDraft:value.imageDraft,imageMember:value.imageMember,planGeneration:value.planGeneration,turnKey:value.turnKey,choiceIntent:value.choiceIntent,creatorOnly:value.creatorOnly, body:body.data,draft:value.draft,context:value.context,conversationId:value.conversationId,owner:value.owner,storeChoice:value.storeChoice,projectTask:value.projectTask,authoring:value.authoring}); } setPendingError(""); } catch { setPendingError("原创建请求记录不可读取或身份无法确认，不能开始新请求；请保留记录并联系管理员。"); } setPendingChecked(createStorageKey); } });
+    queueMicrotask(() => { if (active) { try { const rawNew = sessionStorage.getItem(createStorageKey); const oldKey=pendingCreateStorageKey(scope); const rawOld=directCompose && !prepareDescriptionPilot ? sessionStorage.getItem(oldKey) : null; if(rawNew!==null && rawOld!==null)throw new Error("multiple pending records");if(rawOld!==null && (scope.userId.includes(":") || scope.organizationId.includes(":")))throw new Error("ambiguous pending identity");const raw=rawOld ?? rawNew;const source=rawOld!==null?oldKey:createStorageKey;setActiveCreateKey(source);retainedCreate.current=raw;if(raw === null)setCreateIntent(undefined);if(raw !== null) { const value = JSON.parse(raw) as PendingCreate; if(value.member!==undefined&&(!context.effectiveMemberId||value.member!==context.effectiveMemberId))throw Error("different create member"); const body = aiCreateBody.safeParse(value.body); const firstPlain=firstPlainOf(value,context.effectiveMemberId??undefined,body,source,createStorageKey); if(value.generalTextDraft!==undefined&&(value.generalTextDraft!==true||source!==pendingComposeStorageKey(scope)||value.context!=="general"||!body.success||!("scopeSelection" in body.data)||body.data.scopeSelection.kind!=="general"||value.turnKey||value.choiceIntent||value.creatorOnly||value.imageDraft||value.imageMember||value.planGeneration||value.projectTask||value.authoring||value.storeChoice!==undefined||value.owner?.userId!==scope.userId||value.owner?.organizationId!==scope.organizationId||typeof value.draft!=="string"))throw Error("invalid general text draft"); if(value.goalReviewMember!==undefined&&(!context.effectiveMemberId||value.goalReviewMember!==context.effectiveMemberId||firstPlain||value.turnKey||value.planGeneration||value.projectTask||value.imageDraft||value.creatorOnly||value.authoring||value.storeChoice?.kind==="store"||value.context!=="general"||source!==createStorageKey||!body.success||!("scopeSelection" in body.data)||body.data.scopeSelection.kind!=="general"))throw Error("invalid pending task draft"); if (prepareDescriptionPilot && (value.firstPlain !== undefined || value.planGeneration !== undefined || value.draft !== undefined || value.context !== undefined || value.turnKey !== undefined || value.imageDraft !== undefined || value.authoring !== undefined || value.projectTask !== undefined || !body.success || !("scopeSelection" in body.data) || body.data.scopeSelection.kind !== "general")) throw new Error("invalid pilot conversation"); if (value.planGeneration !== undefined && (!value.planGeneration || !isAcquisitionUUID(value.planGeneration.key) || value.planGeneration.key === value.key || value.planGeneration.member !== context.effectiveMemberId || value.context !== "general" || !body.success || !("scopeSelection" in body.data) || body.data.scopeSelection.kind !== "general" || value.imageDraft || value.turnKey || value.creatorOnly || value.projectTask || value.authoring || value.storeChoice || typeof value.draft !== "string" || !value.draft.trim() || new TextEncoder().encode(value.draft).length > 8192)) throw new Error("invalid pending project plan"); if (value.choiceIntent !== undefined && (value.choiceIntent !== true || !value.turnKey || value.creatorOnly || value.authoring || value.imageDraft || value.projectTask || value.planGeneration || value.context !== "general" || !body.success || !("scopeSelection" in body.data) || body.data.scopeSelection?.kind !== "general")) throw new Error("invalid pending intent"); if (!isAcquisitionUUID(value.key) || value.imageDraft!==undefined&&(!isAcquisitionUUID(value.imageDraft)||!value.imageMember||value.imageMember!==context.effectiveMemberId||value.context!=="general"||value.turnKey!==undefined||value.projectTask||value.creatorOnly||value.authoring) || value.creatorOnly!==undefined&&(value.creatorOnly!==true||!value.turnKey||value.authoring!==undefined) || value.turnKey!==undefined && (!isAcquisitionUUID(value.turnKey)||value.turnKey===value.key||typeof value.draft!=="string"||!value.draft.trim()||value.projectTask===true) || !body.success || (value.draft === undefined) !== (value.context === undefined) || value.draft !== undefined && typeof value.draft !== "string" || value.context !== undefined && typeof value.context !== "string" || value.conversationId !== undefined && !isAcquisitionUUID(value.conversationId) || value.storeChoice !== undefined && !aiStoreChoice.safeParse(value.storeChoice).success || value.authoring !== undefined && (!Number.isSafeInteger(value.authoring?.version) || value.authoring.version < 1 || !/^[a-f0-9]{64}$/.test(value.authoring.digest)) || value.projectTask !== undefined && (value.projectTask !== true || !("scopeSelection" in body.data) || body.data.scopeSelection?.kind !== "project") || directCompose && source===createStorageKey && (value.owner?.userId!==scope.userId || value.owner?.organizationId!==scope.organizationId)) throw new Error("invalid pending create"); setCreateIntent({key:value.key,member:value.member,generalTextDraft:value.generalTextDraft,firstPlain,goalReviewMember:value.goalReviewMember,imageDraft:value.imageDraft,imageMember:value.imageMember,planGeneration:value.planGeneration,turnKey:value.turnKey,choiceIntent:value.choiceIntent,creatorOnly:value.creatorOnly, body:body.data,draft:value.draft,context:value.context,conversationId:value.conversationId,owner:value.owner,storeChoice:value.storeChoice,projectTask:value.projectTask,authoring:value.authoring}); } setPendingError(""); } catch { setPendingError("原创建请求记录不可读取或身份无法确认，不能开始新请求；请保留记录并联系管理员。"); } setPendingChecked(createStorageKey); } });
     return () => { active = false; };
   }, [createStorageKey,directCompose,prepareDescriptionPilot,scope.userId,scope.organizationId,context.effectiveMemberId]);
   useEffect(() => { let active=true; queueMicrotask(()=>{ if(!active || !directCompose)return; try { setCompose(sessionStorage.getItem(draftKey) ?? ""); setDraftError(""); } catch { setDraftError("当前浏览器无法保存草稿，请检查浏览器存储设置。"); } setDraftReady(draftKey); }); return ()=>{active=false}; },[draftKey,directCompose]);
@@ -375,9 +384,19 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
   const visibleSkill = projectSaveLocked || creation.projectId ? "create-project" : skill;
   const ordinaryEntry=mode==="new"&&directCompose&&scopeContext==="general"&&!planningProject&&!selectedOperationId&&
     !visibleSkill&&!creatorSelected&&!library.launch&&!prepareDescriptionPilot;
+  const explicitStore = context.aiWorkbenchStoreChoiceSelected && storeState.choice?.kind === "store" && !creatorSelected;
+  const canTurn = !generalOnly && context.aiWorkbenchChatTurnsReady && context.aiWorkbenchChatIntentReadiness==="AVAILABLE";
+  const startTurn = !explicitStore && !planningProject && !projectLaunch && canTurn;
+  const storeDraft = ordinaryEntry && storeState.choice?.kind==="store" && !startTurn && !createIntent && !hasProductPhotos && !composeImages.pictures.length;
+  const startLabel = storeDraft ? "进入对话，保留草稿" : "开始对话";
   const recoveringEmpty=!!createIntent&&createIntent.context==="general"&&typeof createIntent.draft==="string"&&!createIntent.draft.trim()&&!createIntent.turnKey&&
     !createIntent.imageDraft&&!createIntent.authoring&&!createIntent.projectTask&&!createIntent.planGeneration;
-  async function create(textAuthoring?:AISkillAuthoringChoice,productStart=false,organize=false) {
+  async function create(textAuthoring?:AISkillAuthoringChoice,productStart=false,organize=false,resume=false) {
+    if(resume&&!resumeCreate)return;
+    const checking=!!createIntent&&!resume;
+    if(resume&&createIntent?.planGeneration&&(!canCreateProject||!planAvailability.data?.available||planAvailability.isError)){
+      setError("暂不能生成项目计划，已保留原需求。");return;
+    }
     if(incompatibleGeneralPending || generalOnly && (textAuthoring || productStart))return;
     if(organize&&(abort.current||!hasProductPhotos||!productStart||createIntent||!context.effectiveMemberId||notesError(productPhotos.files,compose,productPhotos.references)))return;
     if(productStart&&(!offerProductStart||textAuthoring))return;
@@ -396,8 +415,6 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
       setError("请取消所选技能或店铺，再发送图片提问。");return;
     }
     if(!createIntent&&imageDraft&&!composeImages.available){setError("当前企业的看图模型暂不可用，图片和需求已保留。");return;}
-    const canTurn=!generalOnly&&context.aiWorkbenchChatTurnsReady&&context.aiWorkbenchChatIntentReadiness==="AVAILABLE";
-    const explicitStore = context.aiWorkbenchStoreChoiceSelected && storeState.choice?.kind === "store" && !creatorSelected;
     const preferRetainedPlain = retainedCommercePreferred && contentCompose && !prepareDescriptionPilot &&
       selected?.scope.kind==="general" && scopeContext==="general" && !projectLaunch && !planningProject &&
       !productStart && !selectedOperationId && !storeId && !recheckStore && !textAuthoring && !creatorSelected &&
@@ -410,21 +427,64 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
       !projectLaunch&&!planningProject&&!productStart&&!selectedOperationId&&!storeId&&!recheckStore&&!textAuthoring&&!creatorSelected&&
       !visibleSkill&&!imageDraft&&!hasProductPhotos&&!explicitStore&&storeState.choice?.kind!=="store"&&!choiceIntent&&(!canTurn||preferRetainedPlain)
       ?context.effectiveMemberId:undefined;
-    const intent:PendingCreate=createIntent??{key:crypto.randomUUID(),body:selected?{scopeSelection:scopeSelection(selected),scopeConfirmation:selected.confirmation}:{},...(prepareDescriptionPilot ? {owner:scope} : directCompose?{draft:compose,context:scopeContext,owner:scope,...(generalOnly?{generalTextDraft:true as const}:{}),...(firstPlainMember?{firstPlain:{key:crypto.randomUUID(),member:firstPlainMember,configuredSend:true as const,...(preferRetainedPlain&&{requireCommerceRoute:true as const})}}:{}),...(planningProject && context.effectiveMemberId ? {planGeneration:{key:crypto.randomUUID(),member:context.effectiveMemberId}} : {}),
-      ...(projectLaunch?{projectTask:true as const}:{}),...(!planningProject&&!recheckStore&&storeState.choice?{storeChoice:storeState.choice}:{}),...(productStart?{}:imageDraft?{imageDraft,imageMember:context.effectiveMemberId}:choiceIntent?{turnKey:crypto.randomUUID(),choiceIntent:true as const}:!firstPlainMember&&!explicitStore&&!planningProject&&!projectLaunch&&canTurn&&!textAuthoring?{turnKey:crypto.randomUUID()}:{}),...(textAuthoring?{authoring:{version:textAuthoring.version,digest:textAuthoring.digest}}:creatorSelected?{creatorOnly:true as const}:{})}:{})};
-    setCreateIntent(intent);setCreating(true);setError("");
+    const intent:PendingCreate=createIntent??{key:crypto.randomUUID(),member:context.effectiveMemberId??undefined,body:selected?{scopeSelection:scopeSelection(selected),scopeConfirmation:selected.confirmation}:{},...(prepareDescriptionPilot ? {owner:scope} : directCompose?{draft:compose,context:scopeContext,owner:scope,...(generalOnly?{generalTextDraft:true as const}:{}),...(firstPlainMember?{firstPlain:{key:crypto.randomUUID(),member:firstPlainMember,configuredSend:true as const,...(preferRetainedPlain&&{requireCommerceRoute:true as const})}}:{}),...(planningProject && context.effectiveMemberId ? {planGeneration:{key:crypto.randomUUID(),member:context.effectiveMemberId}} : {}),
+      ...(projectLaunch?{projectTask:true as const}:{}),...(!planningProject&&!recheckStore&&storeState.choice?{storeChoice:storeState.choice}:{}),...(productStart?{}:imageDraft?{imageDraft,imageMember:context.effectiveMemberId}:choiceIntent?{turnKey:crypto.randomUUID(),choiceIntent:true as const}:!firstPlainMember&&startTurn&&!textAuthoring?{turnKey:crypto.randomUUID()}:{}),...(textAuthoring?{authoring:{version:textAuthoring.version,digest:textAuthoring.digest}}:creatorSelected?{creatorOnly:true as const}:{})}:{})};
+    setCheckedCreate(undefined);setCreateIntent(intent);setCreating(true);setError("");
     const controller=new AbortController();abort.current=controller;
     let recorded=false;
     try{
-      sessionStorage.setItem(activeCreateKey,JSON.stringify(intent));
+      const assertCurrent=()=>{
+        controller.signal.throwIfAborted();
+        if(sessionStorage.getItem(activeCreateKey)!==retainedCreate.current)throw new Error("create changed");
+      };
+      const save=(current:PendingCreate)=>{
+        const raw=JSON.stringify(current);
+        sessionStorage.setItem(activeCreateKey,raw);
+        retainedCreate.current=raw;
+        setCreateIntent(current);
+      };
+      if(!createIntent)retainedCreate.current=null;
+      assertCurrent();
+      if(!createIntent)save(intent);
       recorded=true;
-      const created=intent.conversationId?undefined:await requestAIWorkbench({route:"conversation-create",method:"POST",path:"chat/conversations",scope,key:intent.key,body:intent.body,signal:controller.signal});
-      const chat=intent.conversationId??created!.conversation.ID;
+      setCheckingCreate(checking);
+      const member=intent.member??intent.firstPlain?.member??intent.planGeneration?.member??intent.imageMember;
+      if(intent.turnKey&&!member||member&&member!==context.effectiveMemberId){
+        setError("无法核实原请求的成员身份，已保留原请求。");return;
+      }
+      const created=intent.conversationId&&!checking ? undefined : await requestAIWorkbench({
+        route:"conversation-create",method:"POST",path:"chat/conversations",scope,key:intent.key,
+        body:checking?{...intent.body,receiptOnly:true}:intent.body,expectedMember:member,signal:controller.signal});
+      assertCurrent();
+      if(created?.conversation===null){
+        if(checking&&!intent.conversationId&&created.receiptOnly===true&&created.replay===false){
+          setCheckedCreate(intent);return;
+        }
+        throw new Error("missing original");
+      }
+      const chat=intent.conversationId??created?.conversation.ID;
+      if(!chat||created&&(
+          created.conversation.ID!==chat||created.conversation.Scope.OrganizationID!==scope.organizationId||
+          created.conversation.Scope.ActorID!==scope.userId||created.conversation.Archived||checking&&created.replay!==true)){
+        setError("无法确认原会话的归属或状态，已保留原请求。");return;
+      }
       if(controller.signal.aborted)return;
-      const bound={...intent,conversationId:chat};sessionStorage.setItem(activeCreateKey,JSON.stringify(bound));setCreateIntent(bound);
+      const bound={...intent,conversationId:chat};
+      save(bound);
       if(!prepareDescriptionPilot&&directCompose&&typeof intent.draft==="string"){
         const target=conversationDraftKey(scope,chat),existing=readLocalDraft(sessionStorage.getItem(target));
-        if(existing&&existing.id!==intent.key){setError("会话中已有不同的未发送内容，请先打开原会话核对。");return;}
+        if(existing&&(existing.id!==intent.key||!existing.submitted&&existing.text!==intent.draft)){setError("会话中已有不同的未发送内容，请先打开原会话核对。");return;}
+        if(intent.firstPlain||intent.turnKey){
+          const pending=sessionStorage.getItem(pendingMessageStorageKey(scope,chat));
+          if(sessionStorage.getItem(pendingMessageLegacyKey(scope,chat))!==null)throw new Error("another message exists");
+          if(existing?.submitted){
+            clearPendingComposeDraft(scope,intent);sessionStorage.removeItem(activeCreateKey);
+            router.push("/workbench/ai/chat/"+chat);return;
+          }
+          // A creation receipt cannot authorize an initial dispatch. If a
+          // message already owns recovery, hand it back to the detail view.
+          if(checking&&!pending){setCheckedCreate(bound);return;}
+        }
         if(intent.goalReviewMember){
           // A previously prepared task draft is not a send. Preserve it for
           // the original member; never translate it into a model request.
@@ -434,6 +494,8 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
           router.push("/workbench/ai/chat/"+chat);return;
         }
         if(intent.planGeneration) {
+          // A staged generation runs on opening the planning page.
+          if(checking){setCheckedCreate(bound);return;}
           stageProjectPlanGeneration(scope,intent.planGeneration.member,chat,intent.planGeneration.key,intent.draft);
           clearPendingComposeDraft(scope,intent);
           sessionStorage.removeItem(activeCreateKey);
@@ -501,8 +563,10 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
             // belongs to the detail view: first read, never automatic re-POST.
             finishCreate();router.push("/workbench/ai/chat/"+chat);return;
           }
-          const fresh=await requestAIWorkbench({route:"conversation-read",method:"GET",path:"chat/conversations/"+chat+"?limit=50"+(first.configuredSend&&!createIntent?"&prepare=send":""),scope,signal:controller.signal});
-          controller.signal.throwIfAborted();
+          const draftBeforeRead=sessionStorage.getItem(target);
+          const fresh=await requestAIWorkbench({route:"conversation-read",method:"GET",path:"chat/conversations/"+chat+"?limit=50"+(first.configuredSend?"&prepare=send":""),scope,signal:controller.signal});
+          assertCurrent();
+          if(sessionStorage.getItem(target)!==draftBeforeRead||sessionStorage.getItem(slot)!==null||sessionStorage.getItem(pendingMessageLegacyKey(scope,chat))!==null)throw new Error("message changed");
           const current=fresh.conversation;
           if(first.member!==context.effectiveMemberId||current.ID!==chat||current.Scope.OrganizationID!==scope.organizationId||
             current.Scope.ActorID!==scope.userId||fresh.scopeUnavailable||current.Archived||current.businessScope?.kind!=="general"||
@@ -515,15 +579,15 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
             finishCreate();router.push("/workbench/ai/chat/"+chat);return;
           }
           const body=aiMessageBody.parse({content:intent.draft,plainReply:"chat-plain-reply-v2",...(routeRevision&&{commerceGoalRouteRevision:routeRevision})});
-          const message:PendingMessage={key:first.key,body,route:"message",owner:scope,conversationId:chat,draftId:intent.key,draftSlot:"handoff",
+          const message:PendingMessage={key:first.key,body,route:"message",receiptMember:first.member,owner:scope,conversationId:chat,draftId:intent.key,draftSlot:"handoff",
             ...(routeRevision&&{goalMember:first.member})};
           // Commit the recovery record before starting the one allowed POST.
           sessionStorage.setItem(slot,JSON.stringify(message));
           finishCreate();
           try{
             const sent=!routeRevision&&fresh.plainReplyStreamingAvailable===true
-              ? await sendFirst(scope,chat,first.key,body.content,controller)
-              : await requestAIWorkbench({route:"message",method:"POST",path:`chat/conversations/${chat}/messages`,scope,key:first.key,body,signal:controller.signal});
+              ? await sendFirst(scope,chat,first.key,body.content,controller,first.member)
+              : await requestAIWorkbench({route:"message",method:"POST",path:`chat/conversations/${chat}/messages`,scope,key:first.key,body,expectedMember:first.member,signal:controller.signal});
             controller.signal.throwIfAborted();
             if(!("scopeUnavailable" in sent && sent.scopeUnavailable)&&sent.state==="COMPLETE"&&sent.plainReply==="chat-plain-reply-v2"&&sent.userMessageId&&sent.assistantMessageId){
               sessionStorage.setItem(target,JSON.stringify({id:intent.key,text:"",submitted:true}));
@@ -553,14 +617,35 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
         // inference. An older create-only receipt never gains model consent.
         if(intent.turnKey){
           const body=aiChatTurnBody.parse({content:intent.draft,...(intent.creatorOnly?{creatorOnly:true}:{}),...(intent.authoring?{skill:intent.authoring}:{})});
-          const message:PendingMessage={key:intent.turnKey,body,route:intent.choiceIntent?"store-route":"chat-turn",owner:scope,conversationId:chat,draftId:intent.key,draftSlot:"handoff"};
+          const message:PendingMessage={key:intent.turnKey,body,route:intent.choiceIntent?"store-route":"chat-turn",receiptMember:member,owner:scope,conversationId:chat,draftId:intent.key,draftSlot:"handoff"};
           const slot=pendingMessageStorageKey(scope,chat),pendingRaw=sessionStorage.getItem(slot);
-          if(pendingRaw&&pendingRaw!==JSON.stringify(message))throw new Error("another message exists");
+          if(pendingRaw!==null){
+            if(pendingRaw!==JSON.stringify(message))throw new Error("another message exists");
+            clearPendingComposeDraft(scope,intent);
+            sessionStorage.removeItem(activeCreateKey);
+            router.push("/workbench/ai/chat/"+chat);return;
+          }
+          if(resume){
+            const draftBeforeRead=sessionStorage.getItem(target);
+            const fresh=await requestAIWorkbench({route:"conversation-read",method:"GET",path:"chat/conversations/"+chat+"?limit=50",scope,signal:controller.signal});
+            assertCurrent();
+            if(sessionStorage.getItem(target)!==draftBeforeRead||sessionStorage.getItem(slot)!==null||sessionStorage.getItem(pendingMessageLegacyKey(scope,chat))!==null)throw new Error("message changed");
+            const current=fresh.conversation;
+            if(current.ID!==chat||current.Scope.OrganizationID!==scope.organizationId||current.Scope.ActorID!==scope.userId||
+              fresh.scopeUnavailable||current.Archived||current.businessScope?.trialQuoteOnly||fresh.contentVerificationConfirmationOnly||
+              !("scopeSelection" in intent.body)||current.businessScope?.kind!==intent.body.scopeSelection.kind||
+              fresh.messages.length||fresh.before||current.NextSequence!==1||
+              (intent.choiceIntent?!context.aiWorkbenchStoreChoiceSelected:!canTurn)){
+              setError("会话内容或可用能力已变化，请打开原会话核对。");return;
+            }
+          }
           sessionStorage.setItem(slot,JSON.stringify(message));
           const result = intent.choiceIntent
-            ? await requestAIWorkbench({route:"store-route",method:"POST",path:`chat/conversations/${chat}/intent`,scope,key:message.key,body:{content:body.content},signal:controller.signal})
-            : await requestAIWorkbench({route:"chat-turn-submit",method:"POST",path:`chat/conversations/${chat}/turns`,scope,key:message.key,body,signal:controller.signal});
+            ? await requestAIWorkbench({route:"store-route",method:"POST",path:`chat/conversations/${chat}/intent`,scope,key:message.key,body:{content:body.content},expectedMember:member,signal:controller.signal})
+            : await requestAIWorkbench({route:"chat-turn-submit",method:"POST",path:`chat/conversations/${chat}/turns`,scope,key:message.key,body,expectedMember:member,signal:controller.signal});
           if(controller.signal.aborted)return;
+          assertCurrent();
+          if(sessionStorage.getItem(slot)!==JSON.stringify(message))throw new Error("message changed");
           if (result.state === "COMPLETE" || result.state === "FAILED" || result.state === "NOT_STARTED" ||
               result.state === "FAILED_BEFORE_DISPATCH" || result.state === "PLANNER_INVALID_OUTPUT" || result.state === "ROUTING_RESULT_LOST") {
             sessionStorage.removeItem(slot);
@@ -577,11 +662,11 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
       router.push("/workbench/ai/chat/"+chat+(intent.planGeneration?"?projectPlan=1":intent.authoring?.version===3?`?skillAuthoring=1&skillVersion=3&skillDigest=${intent.authoring.digest}`:intent.projectTask?"?projectTask=1":selectedOperationId&&isAcquisitionUUID(selectedOperationId)?"?operationId="+encodeURIComponent(selectedOperationId):""));
     }catch(cause){if(!controller.signal.aborted){
       if(!recorded){if(!createIntent)setCreateIntent(undefined);setDraftError("无法保存待恢复的请求和需求，请检查浏览器存储设置。");return;}
-      if(cause instanceof AIWorkbenchError&&cause.conversationAccepted===false&&["NOT_FOUND","PROPOSAL_STALE"].includes(cause.code)){
+      if(!createIntent&&cause instanceof AIWorkbenchError&&cause.conversationAccepted===false&&["NOT_FOUND","PROPOSAL_STALE"].includes(cause.code)){
         try{sessionStorage.removeItem(activeCreateKey);setCreateIntent(undefined);setSelectedScope(undefined);setScopeGeneration(v=>v+1);if(directCompose)void scopePreview.refetch();}catch{setDraftError("无法更新恢复记录，请检查浏览器存储。");}
         setError("原范围已变化或不可读，请重新选择工作范围。");
       }else setError(cause instanceof AIWorkbenchError?errorText(cause):"原请求和需求已保留，请检查浏览器存储并重试原请求。");
-    }}finally{if(!controller.signal.aborted)setCreating(false);abort.current=null;}
+    }}finally{if(!controller.signal.aborted){setCreating(false);setCheckingCreate(false);}abort.current=null;}
   }
   const changeSkill = (next:ProjectSkill) => {setSkill(next);creation.reset();};
   const authoringControls = canUse && !generalOnly ? <>
@@ -642,8 +727,8 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
       {pendingError && <p role="alert">{pendingError}</p>}
       {error && <p role="alert">{error}</p>}
       {canUse && <Button disabled={creating || pendingChecked !== createStorageKey || !!pendingError ||
-        (!createIntent && !resolvedScope)} onClick={() => void create()}>
-        {creating ? "正在创建…" : createIntent ? "核对原创建请求" : "创建空会话"}
+        (!createIntent && !resolvedScope)} onClick={() => void create(undefined,false,false,resumeCreate)}>
+        {creating ? "正在创建…" : createIntent ? recoveryLabel : "创建空会话"}
       </Button>}
     </Card>
   </>;
@@ -662,14 +747,14 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
             } else if(ordinaryEntry&&!hasProductPhotos&&!composeImages.pictures.length&&!createIntent&&event.key==="Enter"&&!event.shiftKey&&!event.nativeEvent.isComposing&&event.keyCode!==229){
               event.preventDefault();if(!event.repeat)ordinaryStart.current?.click();
             }
-          }} value={createIntent?.draft ?? compose}
+          }} value={pendingError || pendingChecked!==createStorageKey ? "" : createIntent?.draft ?? compose}
           onPaste={questionPaste?composeImages.paste:event=>{
             if(event.clipboardData.files.length){event.preventDefault();if(productPaste&&!photoDisabled)productPhotos.addReferences(event.clipboardData.files)}
           }}
           onDrop={questionPaste?composeImages.drop:event=>{
             if(event.dataTransfer.files.length){event.preventDefault();if(productPaste&&!photoDisabled)productPhotos.addReferences(event.dataTransfer.files)}
           }}
-          onDragOver={event=>{if(event.dataTransfer.types.includes("Files"))event.preventDefault()}} disabled={creating || !!createIntent || draftReady !== draftKey} onChange={event=>updateCompose(event.target.value)} placeholder={hasProductPhotos?"写下已有的商品资料，发送后我来整理":planningProject?"描述项目目标和你想完成的阶段成果":creatorSelected?"描述你想创建的技能":"向硕米提问，或描述你想完成的任务"} /></label>
+          onDragOver={event=>{if(event.dataTransfer.types.includes("Files"))event.preventDefault()}} disabled={!!pendingError || pendingChecked!==createStorageKey || creating || !!createIntent || draftReady !== draftKey} onChange={event=>updateCompose(event.target.value)} placeholder={hasProductPhotos?"写下已有的商品资料，发送后我来整理":planningProject?"描述项目目标和你想完成的阶段成果":creatorSelected?"描述你想创建的技能":"向硕米提问，或描述你想完成的任务"} /></label>
         {generalOnly&&<p className="text-xs text-muted-foreground">通用文字草稿与原商品、图片草稿分开保存。</p>}
         {generalOnly&&<p className="text-xs text-muted-foreground">只发送本次输入的文字；未经授权的项目和商品资料不会发送给模型。</p>}
         {projectId || storeId ? <p>工作背景：{createIntent ? "原请求待核对" : resolvedScope ? scopeLabel(resolvedScope) : "正在核对或无法读取"}</p> : null}
@@ -678,6 +763,8 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
         {incompatibleGeneralPending ? <p role="status">原商品或项目请求已保留，当前入口无法继续该请求。</p> : legacyCreate ? <p role="status">有此前尚未确认的创建请求，请先核对原请求。</p> : createIntent && createIntent.context !== scopeContext ? <p role="status">有尚未确认的创建请求，请回到原入口继续核对。</p> : null}
         {draftError ? <p role="status">{draftError}</p> : null}
         {pendingError ? <p role="status">{pendingError}</p> : null}
+        {resumeCreate && <p role="status">{createIntent.conversationId ? "已核对原会话。":"未查到原会话，继续将沿用原请求编号。"}
+          {createIntent.planGeneration?"继续将使用上方需求生成计划，可能调用模型并产生费用。":sendingFirst?"继续将发送上方原消息，可能调用模型并产生费用。":null}</p>}
         {new TextEncoder().encode(createIntent?.draft ?? compose).length > 8192 ? <p role="status">需求不能超过 8192 字节。</p> : null}
         <div className={styles.composeFooter} data-photos={hasProductPhotos||undefined}>
           {!planningProject && (!recheckStore || authoringControls) ? <div className={styles.contextControls}>
@@ -690,20 +777,21 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
           {!planningProject && <div className={styles.voiceControl}><ChatVoiceInput identity={JSON.stringify([scope.userId,scope.organizationId,scopeContext])} disabled={creating || !!createIntent || draftReady !== draftKey || invalidContext} onText={insertVoiceText} onActiveChange={setVoiceActive} /></div>}
           {hasProductPhotos&&!createIntent&&<Button type="button" disabled={cannotOrganizeNew} aria-label="发送并整理商品" title="发送并整理商品" className={styles.send} onClick={()=>void create(undefined,true,true)}><ArrowUp aria-hidden/></Button>}
           {hasProductPhotos&&creating&&<p role="status">正在接收图片和资料，请稍候…</p>}
-          {canUse && (!hasProductPhotos||createIntent) && (visibleSkill === "" || projectEntry && visibleSkill === "project-task" || createIntent) ? <Button ref={ordinaryStart} onClick={()=>void create()}
-            className={!creating&&!createIntent&&!planningProject&&!projectLaunch?styles.send:undefined}
-            title={!creating&&!createIntent&&!planningProject&&!projectLaunch?"开始对话":undefined}
-            aria-label={creating ? createIntent?.firstPlain?"正在发送首条消息":"正在创建" : createIntent ? "核对原创建请求" : planningProject ? "生成项目计划" : projectLaunch ? "开启项目会话" : "开始对话"}
+          {canUse && (!hasProductPhotos||createIntent) && (visibleSkill === "" || projectEntry && visibleSkill === "project-task" || createIntent) ? <Button ref={ordinaryStart} onClick={()=>void create(undefined,false,false,resumeCreate)}
+            className={!creating&&!createIntent&&!planningProject&&!projectLaunch&&!storeDraft?styles.send:undefined}
+            title={!creating&&!createIntent&&!planningProject&&!projectLaunch?startLabel:undefined}
+            aria-label={creating ? checkingCreate?"正在核对":createIntent?.firstPlain?"正在发送首条消息":"正在创建" : createIntent ? recoveryLabel : planningProject ? "生成项目计划" : projectLaunch ? "开启项目会话" : startLabel}
             disabled={incompatibleGeneralPending||creatorSelected&&!createIntent&&(context.aiWorkbenchChatIntentReadiness!=="AVAILABLE"||projectLaunch) || Boolean(library.launch||library.error)&&!createIntent || voiceActive || creating || composeImages.recoveryBlocked || composeImages.busy || composeImages.unsaved || projectSaveLocked || projectLaunch&&!createIntent&&!canExecuteProject || !createIntent && !recheckStore && !planningProject && !storeState.ready || planningProject && !createIntent && !planAvailability.data?.available || pendingChecked !== createStorageKey || !!pendingError || (!legacyCreate && (invalidContext || draftReady !== draftKey || !!draftError || !projectLaunch&&!createIntent?.projectTask&&!createIntent?.authoring&&!recoveringEmpty&&!(createIntent?.draft ?? compose).trim() || new TextEncoder().encode(createIntent?.draft ?? compose).length > 8192 || !!createIntent && createIntent.context !== scopeContext || !resolvedScope && !createIntent))}>
-            {creating ? createIntent?.firstPlain?"正在发送首条消息…":"正在创建…" : createIntent ? "核对原创建请求" : planningProject ? "生成项目计划" : projectLaunch ? "开启项目会话" : <ArrowUp aria-hidden/>}
+            {creating ? checkingCreate?"正在核对…":createIntent?.firstPlain?"正在发送首条消息…":"正在创建…" : createIntent ? recoveryLabel : planningProject ? "生成项目计划" : projectLaunch ? "开启项目会话" : storeDraft ? startLabel : <ArrowUp aria-hidden/>}
           </Button> : null}
         </div>
+        {storeDraft && !creating && <p className="text-xs text-muted-foreground">已选店铺。进入对话后，请核对草稿再点发送。</p>}
         {projectLaunch && !createIntent ? <p>{recheckStore?"开启会话后，请重新选择本次任务店铺。":"核对项目和关联店铺后开启会话。进入后再选择商品并生成方案。"}</p> : null}
         {projectCard}
       </> : <>
         {projectAvailable || authoringControls ? <div className={styles.contextControls}>{projectAvailable && <ChatStorePicker scope={scope} authorizationKey={authorizationKey} context={"new:"+scopeContext} disabled={creating||!!createIntent||projectSaveLocked} onChange={setStoreState}/>} {authoringControls}</div> : null}
         {projectCard}
-        {canUse && (visibleSkill === "" || createIntent) ? <>{fixedScopeEnabled ? <WorkScopePicker key={scopeGeneration} scope={scope} authorizationKey={authorizationKey} disabled={creating || !!createIntent} selected={selectedScope} onSelect={setSelectedScope} /> : null}<Button onClick={()=>void create()} disabled={creating || fixedScopeEnabled && !selectedScope && !createIntent}>{creating ? "正在创建…" : createIntent ? "核对原创建请求" : "新建会话"}</Button></> : null}
+        {canUse && (visibleSkill === "" || createIntent) ? <>{fixedScopeEnabled ? <WorkScopePicker key={scopeGeneration} scope={scope} authorizationKey={authorizationKey} disabled={creating || !!createIntent} selected={selectedScope} onSelect={setSelectedScope} /> : null}<Button onClick={()=>void create(undefined,false,false,resumeCreate)} disabled={creating || fixedScopeEnabled && !selectedScope && !createIntent}>{creating ? "正在创建…" : createIntent ? recoveryLabel : "新建会话"}</Button></> : null}
       </> : <>
         <p>当前企业仅可查看已有会话。</p>
         {canCreateProject && visibleSkill === "create-project" ? projectCard : null}
@@ -835,6 +923,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     setOpenedListings(current=>{const next=new Map(current);next.delete(message);return next;});
   }
   const [confirmReceipts, setConfirmReceipts] = useState<Record<string, ConfirmationReceipt>>({});
+  const [missingConfirmation,setMissingConfirmation]=useState<ConfirmationReceipt>();
+  const retainedConfirmations=useRef<string|null>(null);
   const [pending, setPending] = useState(false);
   const [confirmingContent, setConfirmingContent] = useState<string>();
   const [lockedReview, setLockedReview] = useState<ChatReviewAnchor>();
@@ -1105,6 +1195,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const activeConfirmationPending = Boolean(activeProposal && !isPrivateConfirmation(activeProposal.id) &&
     !activeProposal.confirmedTaskId && activeReceipt && !activeReceipt.taskId && !activeReceipt.pointsRejected);
   const awaitingConfirm = Boolean(pendingConfirmationId || activeConfirmationPending);
+  const checkingConfirmation=activeConfirmationPending && (projectAvailable || activeReceipt?.pending===true);
+  const memberMatches=(receipt?:ConfirmationReceipt)=>!receipt?.member||receipt.member===execution.effectiveMemberId;
   const taskProjectId = targetProject?.scope.projectId ?? current?.businessScope?.projectId;
   const projectPreview = useQuery({
     queryKey:["chat-project-check",scope.userId,scope.organizationId,authorizationKey,taskProjectId],
@@ -1290,7 +1382,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       if (!checked.success) throw new Error("invalid pending body");
       if(goalRequest(checked.data)&&(!execution.effectiveMemberId||!("goalMember" in value)||value.goalMember!==execution.effectiveMemberId))throw new Error("different task member");
       const receiptMember = "receiptMember" in value ? value.receiptMember : undefined;
-      if (requiresMessageReceipt(checked.data) && receiptMember !== undefined && (!execution.effectiveMemberId || receiptMember !== execution.effectiveMemberId))
+      if (receiptMember !== undefined && (!execution.effectiveMemberId || receiptMember !== execution.effectiveMemberId))
         throw new Error("different message member");
       const draftId="draftId" in value && typeof value.draftId === "string" && isAcquisitionUUID(value.draftId) ? value.draftId : undefined;
       const draftSlot="draftSlot" in value && (value.draftSlot === "handoff" || value.draftSlot === "resolved") ? value.draftSlot : undefined;
@@ -1345,6 +1437,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     queueMicrotask(() => { if (!active) return;
       try {
       const raw = sessionStorage.getItem(confirmationStorageKey);
+      retainedConfirmations.current=raw;
       if (!raw) return;
       const values: unknown = JSON.parse(raw);
       if (!values || typeof values !== "object" || Array.isArray(values)) return;
@@ -1354,7 +1447,10 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           typeof receipt.key !== "string" || !isAcquisitionUUID(receipt.key)) continue;
         // Browser storage only recovers an unfinished operation key. A saved
         // task ID is not the owner's durable confirmation receipt.
-        safe[proposalId] = { key: receipt.key, ...("pending" in receipt && receipt.pending===true ? {pending:true}
+        safe[proposalId] = { key: receipt.key,
+          ...("member" in receipt && typeof receipt.member==="string" && {member:receipt.member}),
+          ...("digest" in receipt && typeof receipt.digest==="string" && {digest:receipt.digest}),
+          ...("pending" in receipt && receipt.pending===true ? {pending:true}
           : "pointsRejected" in receipt && receipt.pointsRejected===true ? {pointsRejected:true} : {}) };
       }
       setConfirmReceipts(safe);
@@ -1640,7 +1736,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       }finally{gapRead.current=null;if(!controller.signal.aborted)setPending(false);}
     }
     const saved:PendingMessage = { key: draft.key, body: checked.data, ...(goalRequest(checked.data)?{goalMember:execution.effectiveMemberId??undefined}:{}),
-      ...(requiresMessageReceipt(checked.data) ? {receiptMember: execution.effectiveMemberId ?? undefined} : {}),
+      ...(requiresMessageReceipt(checked.data) || originalMessage?.receiptMember ? {receiptMember: execution.effectiveMemberId ?? undefined} : {}),
       route:useChatTurn?"chat-turn":intentRoute?"store-route":"message", owner:scope, conversationId:id, ...(originalMessage?.draftId ? {draftId:originalMessage.draftId,draftSlot:originalMessage.draftSlot} : !originalMessage && activeDraft.current ? {draftId:activeDraft.current.id,draftSlot:activeDraft.current.slot} : {}) };
     if (!plain && !usingTextSkill) setConversationStore({choice:undefined,ready:false});
     setRecentHistoryAvailable(false);
@@ -1677,7 +1773,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         ? await requestAIWorkbench({route:"plain-reply-read",method:"GET",path:`chat/conversations/${id}/plain-replies/${saved.key}`,scope,signal:controller.signal})
         : plain && !goalRevision && !pendingPlain && plainInput && previewAvailable
           ? await replyPreview.send(scope,id,saved.key,saved.body.content,controller)
-        : useChatTurn ? await requestAIWorkbench({route:"chat-turn-submit",method:"POST",path:`chat/conversations/${id}/turns`,scope,key:saved.key,signal:controller.signal,body:saved.body}) : intentRoute ? await requestAIWorkbench({route:"store-route",method:"POST",path:`chat/conversations/${id}/intent`,scope,key:saved.key,signal:controller.signal,body:saved.body}) : await requestAIWorkbench({ route: "message", method: "POST", path: `chat/conversations/${id}/messages`, scope, key: saved.key, signal: controller.signal, body: saved.body });
+        : useChatTurn ? await requestAIWorkbench({route:"chat-turn-submit",method:"POST",path:`chat/conversations/${id}/turns`,scope,key:saved.key,expectedMember:saved.receiptMember,signal:controller.signal,body:saved.body}) : intentRoute ? await requestAIWorkbench({route:"store-route",method:"POST",path:`chat/conversations/${id}/intent`,scope,key:saved.key,expectedMember:saved.receiptMember,signal:controller.signal,body:saved.body}) : await requestAIWorkbench({ route: "message", method: "POST", path: `chat/conversations/${id}/messages`, scope, key: saved.key, expectedMember: saved.receiptMember, signal: controller.signal, body: saved.body });
       if (controller.signal.aborted || !verifyRecord()) return;
       if ("receiptOnly" in result && originalMessage) {
         if (result.state === null) {
@@ -1786,23 +1882,42 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     } }
     finally { replyPreview.finish(controller);setPending(false); abort.current = null; }
   }
-  async function confirm(proposalId:string) {
-    if (isPrivateConfirmation(proposalId)) return;
-
+  const canContinueConfirmation=checkingConfirmation && !!activeReceipt && missingConfirmation===activeReceipt &&
+    !!execution.effectiveMemberId && activeReceipt.member===execution.effectiveMemberId &&
+    !!activeProposal && activeReceipt.digest===activeProposal.digest && !!proposalSourceMessageId &&
+    !!activeProposal.modelId && !!activeProposal.providerId && !!activeProposal.executionMode && !!activeProposal.modeRevision &&
+    !!(activeProposal.kind==="product.content.localize"?activeProposal.taskSelection:activeProposal.operationId&&activeProposal.targetPlatform) &&
+    canUse && !current?.Archived && !newest?.scopeUnavailable && !detail.isError && !detail.isFetching &&
+    supersededProposal!==activeProposal.id && visibleSkill!=="create-project" && (!projectTask||canConfirmProject);
+  function persistConfirmations(records:Record<string,ConfirmationReceipt>){
+    const raw=JSON.stringify(records);
+    sessionStorage.setItem(confirmationStorageKey,raw);
+    retainedConfirmations.current=raw;
+  }
+  async function confirm(proposalId:string, action:"check"|"submit"|"continue") {
+    if (!canUse||isPrivateConfirmation(proposalId)) return;
+    const checking=action==="check";
     const previous = confirmReceipts[proposalId];
-    if (pending || projectSaveLocked || pendingConfirmationId && pendingConfirmationId!==proposalId ||
+    if (pending || abort.current || projectSaveLocked || pendingConfirmationId && pendingConfirmationId!==proposalId ||
+        !memberMatches(previous) || checking&&!previous || action==="submit"&&checkingConfirmation ||
+        action==="continue"&&(!canContinueConfirmation||activeProposal?.id!==proposalId) ||
         !previous && (supersededProposal===proposalId || projectTask && !canConfirmProject)) return;
-    const key = confirmReceipts[proposalId]?.key || crypto.randomUUID();
-    const receipts = { ...confirmReceipts, [proposalId]: { key,...(projectAvailable?{pending:true as const}:{}) } };
-    setConfirmReceipts(receipts);
-    try { sessionStorage.setItem(confirmStorageKey(scope, id), JSON.stringify(receipts)); }
+    const key = previous?.key || crypto.randomUUID();
+    const receipts = checking ? confirmReceipts : { ...confirmReceipts, [proposalId]: {key,
+      member:execution.effectiveMemberId??undefined,digest:activeProposal?.digest,...(projectAvailable?{pending:true as const}:{})} };
+    setMissingConfirmation(undefined);
+    const stillCurrent=()=>sessionStorage.getItem(confirmationStorageKey)===retainedConfirmations.current;
+    try {
+      if(!stillCurrent()){setError("原确认记录已变化，请重新打开会话核对。");return;}
+      if(!checking)persistConfirmations(receipts);
+    }
     catch {
-      if (projectAvailable) {
-        setConfirmReceipts(confirmReceipts);
+      if (projectAvailable||checking||previous?.pending) {
         setError("无法保存原确认请求，请检查浏览器存储。任务尚未提交。");
         return;
       }
     }
+    setConfirmReceipts(receipts);
     const inline = canOpenProductReview && !projectTask && !current?.businessScope?.trialQuoteOnly &&
       activeProposal?.id===proposalId && !activeProposal.shortDescriptionPilot &&
       activeProposal.kind==="product.content.localize" && activeProposal.taskSelection?.subject.kind==="own_product" &&
@@ -1810,24 +1925,45 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     setPending(true); setError(""); const controller = new AbortController(); abort.current = controller;
     // Confirmation can execute synchronously. Look once for an actual task
     // while awaiting its receipt, without sending another confirmation.
-    if(inline)setConfirmingContent(proposalId);
-    const check=inline?window.setTimeout(()=>{if(!controller.signal.aborted)void detail.refetch()},2500):undefined;
+    if(inline&&!checking)setConfirmingContent(proposalId);
+    const check=inline&&!checking?window.setTimeout(()=>{if(!controller.signal.aborted)void detail.refetch()},2500):undefined;
     try {
-      const receipt = await requestAIWorkbench({ route: "confirm", method: "POST",
-        path: `chat/conversations/${id}/proposals/${proposalId}/confirm`, scope, key, signal: controller.signal });
+      const path=`chat/conversations/${id}/proposals/${proposalId}/confirm`;
+      const request={method:"POST" as const,scope,key,expectedMember:execution.effectiveMemberId??undefined,signal:controller.signal};
+      const receipt=checking
+        ? await requestAIWorkbench({...request,route:"confirm-receipt",path:path+"/receipt"})
+        : await requestAIWorkbench({...request,route:"confirm",path});
       if (controller.signal.aborted) return;
+      if(!stillCurrent()){setError("原确认记录已变化，请重新打开会话核对。");return;}
+      if(receipt.task===null){
+        // The task receipt proves only absence. Re-read the visible proposal
+        // and its current permissions before offering an explicit submission.
+        if(checking&&activeProposal?.id===proposalId){
+          const fresh=await detail.refetch();
+          if(controller.signal.aborted)return;
+          if(fresh.isError||!stillCurrent()){
+            setError("无法核实当前方案，请重新打开会话核对。");return;
+          }
+        }
+        if(checking)setMissingConfirmation(previous);
+        return;
+      }
+      if(checking&&(receipt.task.conversationId!==id||receipt.task.proposalId!==proposalId)){
+        setError("无法核实原任务的归属，请保留记录并重新打开会话。");return;
+      }
       const completed = { ...receipts, [proposalId]: { key, taskId: receipt.task.id } };
       setConfirmReceipts(completed);
-      try { sessionStorage.setItem(confirmStorageKey(scope, id), JSON.stringify(completed)); } catch { /* receipt remains in the Workbench owner */ }
+      try { persistConfirmations(completed); } catch { /* receipt remains in the Workbench owner */ }
       if (projectTask) {setLastConfirmedTask({proposalId,taskId:receipt.task.id});await detail.refetch();}
       else if(inline && receipt.task.proposalId===proposalId && receipt.task.conversationId===id)await detail.refetch();
       else router.push("/workbench/ai/tasks/"+receipt.task.id);
     } catch (cause) { if (!controller.signal.aborted) {
 
+      if(checking){setError(errorText(cause));return;}
       if (cause instanceof AIWorkbenchError && cause.code === "CONTENT_POINTS_INSUFFICIENT") {
         const rejected = {...receipts, [proposalId]: {key, pointsRejected:true as const}};
         setConfirmReceipts(rejected);
-        try { sessionStorage.setItem(confirmationStorageKey,JSON.stringify(rejected)); }
+        try { persistConfirmations(rejected); }
         catch { /* the same key is retained in this open conversation */ }
         setError(cause.requiredMicropoints === undefined ? errorText(cause) : `启动生成需预留 ${formatMicropoints(cause.requiredMicropoints)} AI 点。补足额度后，可确认原方案。`);
         return;
@@ -1837,7 +1973,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         const next = {...receipts};
         delete next[proposalId];
         try {
-          sessionStorage.setItem(confirmationStorageKey,JSON.stringify(next));
+          persistConfirmations(next);
           setConfirmReceipts(next);
           setSupersededProposal(proposalId);
           if (projectTask) void projectPreview.refetch();
@@ -1860,13 +1996,15 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
 
   if (conversationProblem && !reviewLocked) return conversationProblem;
   const planDetails = canDisplayConversation && current && activeProposal ? <ProposalCard confirming={confirmingContent===activeProposal.id} proposal={activeProposal} canUse={canUse} titleReadiness={titleReadiness}
-      disabled={pending || projectSaveLocked || Boolean(pendingConfirmationId && pendingConfirmationId!==activeProposal.id) ||
+      disabled={pending || projectSaveLocked || !memberMatches(activeReceipt) || Boolean(pendingConfirmationId && pendingConfirmationId!==activeProposal.id) ||
         !activeConfirmationPending && (current.Archived || supersededProposal===activeProposal.id ||
           projectAvailable && (visibleSkill==="create-project" || projectTask && !canConfirmProject))}
-      recovering={Boolean(projectAvailable && activeConfirmationPending)} projectTask={projectTask}
+      recovering={checkingConfirmation} projectTask={projectTask}
+      missing={!!missingConfirmation&&missingConfirmation===activeReceipt}
+      onContinue={canContinueConfirmation?()=>void confirm(activeProposal.id,"continue"):undefined}
       confirmedTaskId={activeProposal.confirmedTaskId ?? (activeProposal.contentVerificationState ? undefined : confirmReceipts[activeProposal.id]?.taskId)}
       inlineTitleAction={!!proposalSourceMessageId&&activeProposal.kind==="product.content.localize"&&activeProposal.taskSelection?.subject.kind==="own_product"&&activeProposal.taskSelection.parameters.title===true}
-      onConfirm={() => void confirm(activeProposal.id)} /> : null;
+      onConfirm={() => void confirm(activeProposal.id,checkingConfirmation?"check":"submit")} /> : null;
   const hasInlineResult=activeProposal?.confirmedTaskId && proposalSourceMessageId &&
     Array.from(reviewAnchors.values()).some(group=>group.some(entry=>entry.summary &&
       entry.proposalId===activeProposal.id && entry.taskId===activeProposal.confirmedTaskId));
@@ -2307,8 +2445,11 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       <h2>任务已提交</h2>
       <Button asChild variant="outline"><Link href={"/workbench/ai/tasks/"+lastConfirmedTask.taskId}>查看任务</Link></Button>
     </Card> : null}
+    {canUse && checkingConfirmation && !memberMatches(activeReceipt) && <p role="status">请使用原成员身份核对这次确认。</p>}
     {canUse && !current.businessScope?.trialQuoteOnly && pendingConfirmationId && pendingConfirmationId!==activeProposal?.id ? <ConsoleState kind="unavailable" title="原任务提交待核实">
-      <Button type="button" variant="outline" disabled={pending} onClick={()=>void confirm(pendingConfirmationId)}>核对原确认请求</Button>
+      {!memberMatches(confirmReceipts[pendingConfirmationId])&&<p>请使用原成员身份核对这次确认。</p>}
+      {missingConfirmation===confirmReceipts[pendingConfirmationId]&&<p>暂未查到原任务，请重新打开会话查看原方案。核对不会启动任务。</p>}
+      <Button type="button" variant="outline" disabled={pending||!memberMatches(confirmReceipts[pendingConfirmationId])} onClick={()=>void confirm(pendingConfirmationId,"check")}>核对原确认请求</Button>
     </ConsoleState> : null}
     </>}
     </div>
@@ -2507,7 +2648,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   </div>;
 }
 
-function ProposalCard({ confirming, proposal, canUse, titleReadiness, disabled, confirmedTaskId, recovering, projectTask, inlineTitleAction, onConfirm }: { confirming:boolean; proposal: AIProposal; canUse: boolean; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; disabled: boolean; confirmedTaskId?: string; recovering?:boolean; projectTask?:boolean; inlineTitleAction?:boolean; onConfirm: () => void }) {
+function ProposalCard({ confirming, proposal, canUse, titleReadiness, disabled, confirmedTaskId, recovering, missing, onContinue, projectTask, inlineTitleAction, onConfirm }: { confirming:boolean; proposal: AIProposal; canUse: boolean; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; disabled: boolean; confirmedTaskId?: string; recovering?:boolean; missing?:boolean; onContinue?:()=>void; projectTask?:boolean; inlineTitleAction?:boolean; onConfirm: () => void }) {
   const execution=useWorkbenchContext();
   const content=proposal.kind==="product.content.localize";
   const readiness=proposal.shortDescriptionPilot?"AVAILABLE":content?(execution.aiWorkbenchExecutionKind===proposal.kind?execution.aiWorkbenchExecutionReadiness:"UNAVAILABLE"):titleReadiness;
@@ -2529,13 +2670,16 @@ function ProposalCard({ confirming, proposal, canUse, titleReadiness, disabled, 
     </details> : requirements ? <div className={styles.goalDetails}>{goalText}</div> : goalText}
     <dl><dt>企业</dt><dd>当前企业</dd>{proposal.businessScope ? <><dt>工作范围</dt><dd>{scopeLabel(proposal.businessScope)}</dd></> : null}{proposal.selectedStoreName!==undefined?<><dt>本次店铺</dt><dd>{proposal.selectedStoreName||"未选择"}</dd></>:null}<dt>商品</dt><dd>{!proposal.detailsAvailable ? "当前无权查看" : proposal.taskSelection?.subject.kind==="own_product" ? <Link href={`/workbench/data/mine/own/${proposal.taskSelection.subject.id}`}>查看所选商品</Link> : proposal.operationId ? <Link href={`/workbench/supply/acquisition/operation/${proposal.operationId}`}>查看所选商品</Link> : "已选择商品"}</dd>
       {content?<>{!projectTask?<><dt>任务对象</dt><dd>{proposal.taskSelection?`${proposal.taskSelection.subject.kind==="own_product"?"自有商品":"源商品"} · 版本 ${proposal.taskSelection.subject.catalogVersion}`:"不可用"}</dd></>:null}<dt>语言与字段</dt><dd>{proposal.taskSelection?contentSelectionLabel(proposal.taskSelection.parameters):"不可用"}</dd></>:<><dt>目标平台</dt><dd>{proposal.targetPlatform ?? "不可用"}</dd></>}<dt>模板</dt><dd>{proposal.templateId ? "已选择" : "未选择"}</dd>
-      <dt>知识库</dt><dd>{proposal.knowledgeBaseId ? "已选择" : "未选择"}</dd>{!projectTask?<><dt>执行模型</dt><dd>{proposal.providerId && proposal.modelId ? `${proposal.providerId} / ${proposal.modelId}` : "不可用"}</dd></>:null}
+      <dt>知识库</dt><dd>{proposal.knowledgeBaseId ? "已选择" : "未选择"}</dd>
+      {proposal.detailsAvailable && proposal.modelId ? <>
+        <dt>执行模型</dt><dd className="break-all"><bdi>{proposal.providerId ? `${proposal.providerId} / ` : ""}{proposal.modelId}</bdi></dd>
+        {!trialState && <><dt>费用归属</dt><dd>{executionBillingText(proposal.usageOnly ? "usage_only" : "platform_points")}</dd></>}
+      </> : null}
       {proposal.sellingPointPosition!==undefined&&<><dt>修改范围</dt><dd>只改第 {proposal.sellingPointPosition} 条卖点，其他内容保持原样。</dd></>}
       {proposal.sellingPointsCount !== undefined && <><dt>卖点条数</dt><dd>{proposal.sellingPointsCount} 条卖点</dd></>}
       {(trialState==="quote_only"||trialState==="one_shot_ready")&&proposal.estimatedMicropoints&&proposal.maximumMicropoints?<><dt>历史预计费用</dt><dd>{formatMicropoints(proposal.estimatedMicropoints)} AI 点</dd><dt>历史费用上限</dt><dd>{formatMicropoints(proposal.maximumMicropoints)} AI 点</dd></>:null}
-      {trialState!=="quote_only"&&trialState!=="one_shot_ready"&&
-        (proposal.usageOnly||proposal.estimatedMicropoints&&proposal.maximumMicropoints||projectTask&&!proposal.usageOnly&&!proposal.maximumMicropoints&&proposal.maximumCostMicros!==undefined&&proposal.currency&&/^[A-Z]{3}$/.test(proposal.currency))?<><dt>执行详情</dt><dd><details><summary>查看执行详情</summary><dl>
-          {proposal.usageOnly&&<><dt>AI 点数</dt><dd>企业自有，不消耗硕米 AI 点数；供应商费用以其账单为准。</dd></>}
+      {proposal.detailsAvailable&&trialState!=="quote_only"&&trialState!=="one_shot_ready"&&
+        (proposal.estimatedMicropoints&&proposal.maximumMicropoints||projectTask&&!proposal.usageOnly&&!proposal.maximumMicropoints&&proposal.maximumCostMicros!==undefined&&proposal.currency&&/^[A-Z]{3}$/.test(proposal.currency))?<><dt>执行详情</dt><dd><details><summary>查看执行详情</summary><dl>
           {proposal.estimatedMicropoints&&proposal.maximumMicropoints?<><dt>预计费用</dt><dd>{formatMicropoints(proposal.estimatedMicropoints)} AI 点</dd><dt>最高扣费</dt><dd>{formatMicropoints(proposal.maximumMicropoints)} AI 点</dd></>:null}
           {projectTask&&!proposal.usageOnly&&!proposal.maximumMicropoints&&proposal.maximumCostMicros!==undefined&&proposal.currency&&/^[A-Z]{3}$/.test(proposal.currency)?
             <><dt>任务费用上限</dt><dd>{new Intl.NumberFormat("zh-CN",{style:"currency",currency:proposal.currency,maximumFractionDigits:6}).format(proposal.maximumCostMicros/1_000_000)}</dd></>:null}
@@ -2560,5 +2704,11 @@ function ProposalCard({ confirming, proposal, canUse, titleReadiness, disabled, 
       <Button asChild><Link href={`/workbench/ai/tasks/${confirmedTaskId}`} prefetch={false}>{projectTask?"查看任务":"查看已确认任务"}</Link></Button>
     </ChatMessageActions>:<Button asChild><Link href={`/workbench/ai/tasks/${confirmedTaskId}`} prefetch={false}>{projectTask?"查看任务":"查看已确认任务"}</Link></Button> :
       canUse && !trialState ? <Button disabled={disabled || !recovering&&(!proposal.detailsAvailable || readiness !== "AVAILABLE" || !ready || !proposal.executionAuthorized)} onClick={onConfirm}>{recovering?"核对原确认请求":"确认并创建任务"}</Button> : null}
+    {recovering&&missing&&!confirmedTaskId&&canUse&&!trialState&&(
+      onContinue&&proposal.detailsAvailable&&readiness==="AVAILABLE"&&ready&&proposal.executionAuthorized ? <>
+        <p role="status">暂未查到原任务。继续会按上方方案创建任务，可能调用模型并产生费用。</p>
+        <Button disabled={disabled} onClick={onContinue}>继续确认并创建原任务</Button>
+      </> : <p role="status">暂未查到原任务，当前无法继续确认。请核对原方案和执行权限。</p>
+    )}
   </Card>;
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/stretchr/testify/require"
 )
 
@@ -52,7 +53,7 @@ func (*parallelAdmissionLedger) RecordInvocation(context.Context, aicapability.I
 func TestExecutorBoundsOverlappingSendsForOneCredential(t *testing.T) {
 	var sends atomic.Int32
 	release := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, _ *http.Request) {
 		sends.Add(1)
 		<-release
 		_, _ = fmt.Fprint(w, `{"id":"chatcmpl-test","object":"chat.completion","created":1,"model":"synthetic-model","choices":[{"index":0,"message":{"role":"assistant","content":"READY"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"prompt_tokens_details":{"cached_tokens":0}}}`)
@@ -328,7 +329,7 @@ func TestExecutorRequiresSettleableTextUsage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var sends atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, _ *http.Request) {
 				sends.Add(1)
 				_, _ = fmt.Fprintf(w, `{"id":"chatcmpl-test","object":"chat.completion","model":"synthetic-model","choices":[{"index":0,"message":{"role":"assistant","content":"READY"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15%s}}`, tc.details)
 			}))
@@ -400,7 +401,7 @@ func TestExecutorSettlesOneProjectPlanInvocation(t *testing.T) {
 func testExecutorSettlesOneObservedInvocation(t *testing.T, operation aicapability.Operation) {
 	t.Helper()
 	sends := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, _ *http.Request) {
 		sends++
 		_, _ = fmt.Fprint(w, `{"id":"chatcmpl-test","object":"chat.completion","created":1,"model":"synthetic-model","choices":[{"index":0,"message":{"role":"assistant","content":"READY"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"prompt_tokens_details":{"cached_tokens":0}}}`)
 	}))

@@ -1,6 +1,7 @@
 package aicapability
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
@@ -54,4 +55,20 @@ func (p ModelProfile) OwnedEnterpriseText() bool {
 // UnifiedEnterpriseText selects the common wire contract, never the payer.
 func (p ModelProfile) UnifiedEnterpriseText() bool {
 	return p.PlatformEnterpriseText() || p.OwnedEnterpriseText()
+}
+
+type ownedTextClaimKey struct{}
+
+// WithOwnedTextClaim marks a successfully acquired usage-only claim for the
+// executor's own send-time route reads. No request field carries this value.
+func WithOwnedTextClaim(ctx context.Context, f InvocationRecord) context.Context {
+	if f.BillingMode != ModelUsageOnly || f.Outcome != InvocationDispatched || f.UsageKnown || f.InvocationID == "" || f.InputHash == "" || !IsScopedCommandID("um-", f.RoutingKey) || (f.Operation != OperationAIWorkbenchChatPlan && f.Operation != OperationProductContentDecision) {
+		return ctx
+	}
+	return context.WithValue(ctx, ownedTextClaimKey{}, f)
+}
+
+func OwnedTextClaim(ctx context.Context) (InvocationRecord, bool) {
+	f, ok := ctx.Value(ownedTextClaimKey{}).(InvocationRecord)
+	return f, ok
 }

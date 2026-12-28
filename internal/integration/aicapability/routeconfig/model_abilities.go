@@ -19,15 +19,19 @@ import (
 type DirectoryHint = testrates.DirectoryHint
 
 type AccountAbilities struct {
-	PriceUnavailable   bool             `json:"priceUnavailable,omitempty"`
-	ConnectionID       string           `json:"connectionId"`
-	Model              string           `json:"model"`
-	CredentialRevision int64            `json:"credentialRevision,string"`
-	ModelVersion       string           `json:"modelVersion"`
-	Revision           string           `json:"revision"`
-	Available          []string         `json:"availableOrganizations,omitempty"`
-	Text               bool             `json:"text"`
-	Abilities          []AccountAbility `json:"abilities"`
+	CommerceActionTestEnabled bool             `json:"commerceActionTestEnabled,omitempty"`
+	CommerceActionCurrent     bool             `json:"commerceActionCurrent,omitempty"`
+	CommerceDocumentsPending  bool             `json:"commerceDocumentsPending,omitempty"`
+	TextVerified              bool             `json:"textVerified,omitempty"`
+	PriceUnavailable          bool             `json:"priceUnavailable,omitempty"`
+	ConnectionID              string           `json:"connectionId"`
+	Model                     string           `json:"model"`
+	CredentialRevision        int64            `json:"credentialRevision,string"`
+	ModelVersion              string           `json:"modelVersion"`
+	Revision                  string           `json:"revision"`
+	Available                 []string         `json:"availableOrganizations,omitempty"`
+	Text                      bool             `json:"text"`
+	Abilities                 []AccountAbility `json:"abilities"`
 }
 
 // Directory metadata is a display hint, never test evidence. Keep all
@@ -96,33 +100,54 @@ func currentAbilities(ctx context.Context, reader d.CurrentReader, conn string) 
 	return *p, r.ID, nil
 }
 
-func (p *TextTests) abilityProof(ctx context.Context, t textTestTarget, rate *testrates.Observation) (string, error) {
+func (s *PlatformChannels) abilityReceipt(ctx context.Context, t textTestTarget, policy, project string) (ai.InvocationRecord, bool, error) {
+	ledger := s.TextTests.ledger
+	if t.meta.OrganizationID != cred.PlatformOwner || t.ability == "" {
+		return ledger.AbilityProof(ctx, t.meta, t.model, t.version, policy, project, t.ability, t.registration)
+	}
+	prior, _, err := s.firstTestPriceLink(ctx, t)
+	if err != nil {
+		return ai.InvocationRecord{}, false, err
+	}
+	return ledger.PlatformAbilityProof(ctx, t.meta, t.model, t.version, policy, project, t.ability, t.registration, prior)
+}
+
+func (s *PlatformChannels) abilityProof(ctx context.Context, t textTestTarget, rate *testrates.Observation) (string, error) {
+	proof, _, err := s.mediaProof(ctx, t, rate)
+	return proof, err
+}
+
+// The grant and any saved choice identify the tested version. Keep the live
+// target separate for eligibility, publication and locking checks.
+func (s *PlatformChannels) mediaProof(ctx context.Context, t textTestTarget, rate *testrates.Observation) (string, string, error) {
+	p := s.TextTests
 	m, op := t.meta, p.cfg.Operator
-	f, ok, e := p.ledger.AbilityProof(ctx, m, t.model, t.version, p.cfg.Version, op.Project, t.ability, t.registration)
+	f, ok, e := s.abilityReceipt(ctx, t, p.cfg.Version, op.Project)
 	if e != nil {
-		return "", d.ErrUnavailable
+		return "", "", d.ErrUnavailable
 	}
 	if !ok {
-		return "", nil
+		return "", "", nil
 	}
 	if m.OrganizationID == cred.PlatformOwner && (f.TenantID != op.Organization || f.UserID != op.Actor || f.MemberID != op.Member) {
-		return "", nil
+		return "", "", nil
 	}
 	if m.OrganizationID != cred.PlatformOwner && (f.PlatformVerification.TextTest.Owned == nil || f.PlatformVerification.TextTest.Owned.Template != t.source) {
-		return "", nil
+		return "", "", nil
 	}
 	// A nil price is a cheap preliminary filter before fetching public rates.
 	snapshot := f.PlatformVerification.TextTest.VisionSnapshot
 	if rate != nil && snapshot != t.visionSnapshot(*rate) {
-		return "", nil
+		return "", "", nil
 	}
 	// Only a current, successful receipt reaches this point. Retesting the
 	// same wire does not silently withdraw the enterprise's existing grant.
-	identity, _ := json.Marshal([]any{m.Reference, m.EndpointDigest, m.Revision, t.registration, t.source, t.model, t.version, t.ability, op.Project, p.cfg.Version, f.InputHash, f.PromptVersion, snapshot})
+	identity, _ := json.Marshal([]any{m.Reference, m.EndpointDigest, m.Revision, t.registration, t.source, t.model, f.ConfigurationVersion, t.ability, op.Project, p.cfg.Version, f.InputHash, f.PromptVersion, snapshot})
+	var frozen []byte
 	if t.presetImage() {
 		plan := f.PlatformVerification.TextTest.PresetImage
 		if !plan.Matches(m.Provider, t.model, t.ability) || rate != nil && rate.Preset != plan {
-			return "", nil
+			return "", "", nil
 		}
 		base := m.BaseURL
 		if m.OrganizationID != cred.PlatformOwner {
@@ -130,24 +155,21 @@ func (p *TextTests) abilityProof(ctx context.Context, t textTestTarget, rate *te
 		}
 		wire, ok := governed.NewPresetImageProbe(plan, base)
 		if !ok || f.InputHash != wire.Digest() {
-			return "", nil
+			return "", "", nil
 		}
-		frozen, _ := json.Marshal([]any{plan, d.PresetImageProtocol})
-		return ai.ScopedCommandID("ability-", "ability-proof-v1", m.OrganizationID, m.ConnectionID, string(identity)+string(frozen)), nil
-	}
-	if t.openAIImageTest() {
+		frozen, _ = json.Marshal([]any{plan, d.PresetImageProtocol})
+	} else if t.openAIImageTest() {
 		e := f.PlatformVerification.TextTest
 		if e.ImageSnapshot == "" || rate != nil && (!rate.ImageCandidate || e.ImageSnapshot != rate.Snapshot || e.ImageRates != openAIImageRates(*rate)) {
-			return "", nil
+			return "", "", nil
 		}
 		wire, ok := governed.NewAbilityProbe(m.Provider, m.BaseURL, t.model, e.ImageSnapshot, t.ability)
 		if !ok || f.InputHash != wire.Digest() {
-			return "", nil
+			return "", "", nil
 		}
-		frozen, _ := json.Marshal([]any{e.ImageRates, e.ImageSnapshot, d.OpenAIAbilityImageProtocol})
-		return ai.ScopedCommandID("ability-", "ability-proof-v1", m.OrganizationID, m.ConnectionID, string(identity)+string(frozen)), nil
+		frozen, _ = json.Marshal([]any{e.ImageRates, e.ImageSnapshot, d.OpenAIAbilityImageProtocol})
 	}
-	return ai.ScopedCommandID("ability-", "ability-proof-v1", m.OrganizationID, m.ConnectionID, string(identity)), nil
+	return ai.ScopedCommandID("ability-", "ability-proof-v1", m.OrganizationID, m.ConnectionID, string(identity)+string(frozen)), f.ConfigurationVersion, nil
 }
 func (s *PlatformChannels) permitsAbilityPublication(ctx context.Context, kind string, rate testrates.Observation) bool {
 	if rate.Preset.Provider != "" {
@@ -286,7 +308,7 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 					a.Reason = "image-fx-unavailable"
 				}
 				if reason == "" {
-					a.Proof, err = p.abilityProof(ctx, candidate, &rate)
+					a.Proof, err = s.abilityProof(ctx, candidate, &rate)
 					if err != nil {
 						return zero, err
 					}
@@ -302,6 +324,30 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 	categories := s.modelCategories(ctx, []categoryModel{{target: t, text: s.hasPublishedTextPrice(ctx, t)}})[model]
 	hint = DirectoryHint{Text: slices.Contains(categories, "text"), Vision: slices.Contains(categories, "vision"),
 		Generation: slices.Contains(categories, "generation"), Editing: slices.Contains(categories, "editing")}
+	if !owned && hint.Text && p.eligible(t, s.Catalog.now()) == "" && ai.TestAbilityLimit(m.Provider, model, "") > 0 {
+		var rate *testrates.Observation
+		if r, ok := p.rates.CurrentAbility(m.Provider, model, "", s.Catalog.now()); ok {
+			rate = &r
+		}
+		v.TextVerified, err = s.testVerified(ctx, t, rate)
+		if err != nil {
+			return zero, err
+		}
+		if p.platformCommerceEnabled(t, s.Catalog.now()) && p.ownedCommerceProject == s.ProjectID {
+			v.CommerceActionTestEnabled = true
+			candidate := s.withAbility(t, ai.CommerceActionTestAbilityV2)
+			q, err := s.commerceTestQualification(ctx, candidate, "")
+			if err != nil {
+				return zero, err
+			}
+			v.CommerceActionCurrent = q.BoundEvidenceVersion != ""
+			v.CommerceDocumentsPending = v.CommerceActionCurrent
+			if q.Ready && q.CommerceConfiguration != nil {
+				_, _, available := s.Catalog.CommerceExecutionDocumentsCurrent(*q.CommerceConfiguration)
+				v.CommerceDocumentsPending = !available
+			}
+		}
+	}
 	if !live(ctx) {
 		return zero, d.ErrConflict
 	}
@@ -383,7 +429,7 @@ func (s *PlatformChannels) PublishAbility(ctx context.Context, op PlatformOpenAI
 			if err != nil || t.meta != m || t.registration != reg.Revision || t.version != in.ExpectedModelVersion || !p.cfg.unifiedAccount(m, time.Now()) {
 				return z, d.ErrConflict
 			}
-			proof, err := p.abilityProof(ctx, t, &rate)
+			proof, err := locked.abilityProof(ctx, t, &rate)
 			if err != nil {
 				return z, err
 			}

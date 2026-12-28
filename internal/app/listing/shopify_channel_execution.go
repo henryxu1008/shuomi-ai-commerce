@@ -217,7 +217,9 @@ func (s *ShopifyChannelPublicationService) channelResult(ctx context.Context, or
 		}
 		*phase.result = submission.ExecutionSucceeded
 	}
-	state.Published = state.Publication == submission.ExecutionSucceeded && state.Active && observed.Published
+	// The live store can change independently of our attempt (e.g. a merchant
+	// publishes manually after a stopped preflight). Preserve the attempt separately.
+	state.Published = state.Active && observed.Published
 	state.RecoveryAvailable = recoverable && state.Activation == submission.ExecutionSucceeded && state.Active && !observed.Published
 	if state.Activation == submission.ExecutionSucceeded && state.Active && !observed.Published && state.Publication == "" {
 		state.allowContinuation(p, s.now())

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
 	listinghttp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	collectionhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/httpapi"
@@ -13,7 +14,7 @@ func TestSupplyRouteAdmissionRetainsExactPrivatePermissions(t *testing.T) {
 	for _, r := range currentWorkbenchApplicationRoutes {
 		routes = append(routes, httproute.Descriptor{Method: r.Method, Path: r.Path})
 	}
-	routes = append(routes, listinghttp.ListingRoutes(nil, nil)...)
+	routes = append(routes, listinghttp.ListingRoutes(&listingapp.Application{}, (productReviewCapabilityBinder{}).Bind)...)
 	check := func(r []httproute.Descriptor, enabled bool) error {
 		return validateCurrentApplicationRoutesInternal(r, false, false, false, false, false, false, false, currentApplicationOptionalRoutes{SupplyChain: enabled})
 	}
@@ -37,7 +38,7 @@ func TestSourceMaterialsAdmissionCoexistsWithFullSupplyAndRetainsPrivateBoundari
 			routes = append(routes, httproute.Descriptor{Method: r.Method, Path: r.Path})
 		}
 		if full {
-			routes = append(routes, listinghttp.ListingRoutes(nil, nil)...)
+			routes = append(routes, listinghttp.ListingRoutes(&listingapp.Application{}, (productReviewCapabilityBinder{}).Bind)...)
 		} else {
 			routes = append(routes, listinghttp.PreparationRoutes(nil, nil)...)
 		}

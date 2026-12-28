@@ -46,13 +46,17 @@ func productTitleRegistration() (commercetool.AgentDefinition, []commercetool.De
 	return d, tools
 }
 
-type productAgentCatalog struct{ restrictedArtwork, contentOnly, contentImageOnly, ownProductAnalysis, ownedResearchSelection, ownedTitleOptimization bool }
+type productAgentCatalog struct {
+	contentOnly, ownProductAnalysis, ownedResearchSelection, ownedTitleOptimization bool
+	imageOrganization                                                               string
+	restrictedArtwork                                                               bool
+}
 
 func productImageRegistration() commercetool.AgentDefinition {
 	return commercetool.AgentDefinition{ID: agentconfig.ImageAgentID, Version: agentconfig.ImageAgentVersion}
 }
 
-func (catalog productAgentCatalog) ReadCatalog(context.Context) ([]agentconfig.CatalogEntry, error) {
+func (catalog productAgentCatalog) ReadCatalog(ctx context.Context) ([]agentconfig.CatalogEntry, error) {
 	d, _ := productTitleRegistration()
 	content, _ := contentagent.Registration()
 	entries := []agentconfig.CatalogEntry{
@@ -66,7 +70,9 @@ func (catalog productAgentCatalog) ReadCatalog(context.Context) ([]agentconfig.C
 		{Definition: productImageRegistration(), Name: "商品图片智能体", Description: "基于真实商品素材规划整套主图和详情图，确认点数后分别生成，人工选择并批准商品图片。", ParameterSchema: agentconfig.ImageParameterSchema},
 		{Definition: d, Name: "商品标题优化智能体", Description: "读取商品证据生成标题建议，经过人工审核后显式应用。", ParameterSchema: agentconfig.ParameterSchema},
 	}
-	if catalog.contentOnly || catalog.contentImageOnly {
+	if catalog.contentOnly {
+		id, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
+		images := ok && catalog.imageOrganization != "" && id.TenantID == catalog.imageOrganization && id.EffectiveOrganizationID == id.TenantID
 		entries = slices.DeleteFunc(entries, func(entry agentconfig.CatalogEntry) bool {
 			switch entry.Definition.ID {
 			case agentconfig.ContentAgentID:
@@ -74,9 +80,9 @@ func (catalog productAgentCatalog) ReadCatalog(context.Context) ([]agentconfig.C
 			case agentconfig.TitleAgentID:
 				return !catalog.ownedTitleOptimization
 			case agentconfig.ImageAgentID:
-				return !catalog.contentImageOnly
+				return !images
 			case agentconfig.ArtworkAgentID:
-				return !catalog.contentImageOnly || !catalog.restrictedArtwork
+				return !images || !catalog.restrictedArtwork
 			case agentconfig.ResearchAgentID, agentconfig.SelectionAgentID:
 				return !catalog.ownedResearchSelection
 			case agentconfig.OwnIntakeAgentID:
@@ -116,14 +122,24 @@ func buildAgentConfigurationModule(ctx context.Context, db *gorm.DB, resolver or
 	}
 	contentImageOnly := runtime != nil && runtime.config.ContentImageConfigurationOnly
 	contentConfigurationOnly := runtime != nil && runtime.config.ContentConfigurationOnly
-	h := &confighttp.Handler{Repository: repo, ModeRepository: repo, Catalog: productAgentCatalog{restrictedArtwork: contentImageOnly && imageRuntime.restrictedArtworkReady(runtime.config.AllowedOrganizationIDs), contentOnly: contentConfigurationOnly, contentImageOnly: contentImageOnly, ownProductAnalysis: runtime != nil && runtime.ownProductAnalysis != nil, ownedTitleOptimization: runtime != nil && runtime.config.OwnedTitleOptimization, ownedResearchSelection: runtime != nil && runtime.config.OwnedResearchSelection}, Bind: (productReviewCapabilityBinder{now: time.Now}).Bind}
+	catalog := productAgentCatalog{
+		contentOnly:            contentConfigurationOnly || contentImageOnly,
+		ownProductAnalysis:     runtime != nil && runtime.ownProductAnalysis != nil,
+		ownedTitleOptimization: runtime != nil && runtime.config.OwnedTitleOptimization,
+		ownedResearchSelection: runtime != nil && runtime.config.OwnedResearchSelection,
+	}
+	if contentImageOnly && imageRuntime != nil && slices.Contains(runtime.config.AllowedOrganizationIDs, imageRuntime.restrictedOrganization) {
+		catalog.imageOrganization = imageRuntime.restrictedOrganization
+		catalog.restrictedArtwork = imageRuntime.restrictedArtworkReady(runtime.config.AllowedOrganizationIDs)
+	}
+	h := &confighttp.Handler{Repository: repo, ModeRepository: repo, Catalog: catalog, Bind: (productReviewCapabilityBinder{now: time.Now}).Bind}
 	h.SelectionHistoryOnly = contentImageOnly && !runtime.config.OwnedResearchSelection && selection != nil && selection.store != nil
 	h.Authorize = func(ctx context.Context, permissions ...string) (agent.Scope, error) {
 		id, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
 		if !ok || !agent.ValidID(id.EffectiveOrganizationID) || !agent.ValidID(id.UserID) || !agent.ValidID(id.EffectiveMemberID) || id.TenantID != id.EffectiveOrganizationID {
 			return agent.Scope{}, agentconfig.ErrForbidden
 		}
-		if (contentConfigurationOnly || contentImageOnly) && !slices.Contains(runtime.config.AllowedOrganizationIDs, id.EffectiveOrganizationID) {
+		if catalog.contentOnly && !slices.Contains(runtime.config.AllowedOrganizationIDs, id.EffectiveOrganizationID) {
 			return agent.Scope{}, agentconfig.ErrForbidden
 		}
 		for _, p := range permissions {

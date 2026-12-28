@@ -34,9 +34,14 @@ type goalRouteAccounts struct {
 // and versioned references an operator configures; no ready boolean is seeded.
 func newGoalRouteAccounts(t *testing.T, a *acquisitionHTTPFixture, app *aiWorkbenchApplication) goalRouteAccounts {
 	t.Helper()
+	return registeredGoalRouteAccounts(t, a, app.agent, false)
+}
+
+func registeredGoalRouteAccounts(t *testing.T, a *acquisitionHTTPFixture, agent *productAgentApplication, platformAction bool) goalRouteAccounts {
+	t.Helper()
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Second)
-	service := app.agent.config.CurrentTextPolicies.(q.SharedTextReader).Service.(*d.SharedModelService)
+	service := agent.config.CurrentTextPolicies.(q.SharedTextReader).Service.(*d.SharedModelService)
 	shared := service.Catalog.(*q.SharedCatalog)
 	legacy, _, e := service.ReadCategory(ctx, "B", d.ModelCategoryText)
 	require.NoError(t, e)
@@ -97,7 +102,7 @@ func newGoalRouteAccounts(t *testing.T, a *acquisitionHTTPFixture, app *aiWorkbe
 	allow := func(context.Context) bool { return true }
 	_, e = cf.PublishModel(ctx, op.Actor, uuid.NewString(), publish, allow)
 	require.NoError(t, e)
-	setup := func(model string) {
+	setup := func(model string) http.RoundTripper {
 		docs := platformProbeRoundTrip(func(req *http.Request) (*http.Response, error) {
 			if req.Header.Get("Authorization") != "" {
 				return nil, fmt.Errorf("credentials not allowed on public documents")
@@ -122,8 +127,9 @@ func newGoalRouteAccounts(t *testing.T, a *acquisitionHTTPFixture, app *aiWorkbe
 		})
 		cf.TextTests, e = q.NewTextTests(cfg, ledger, channels, wire, docs)
 		require.NoError(t, e)
+		return docs
 	}
-	setup(r.platform)
+	docs := setup(r.platform)
 	k := uuid.NewString()
 	v, e := cf.PlatformTextTest(ctx, op, platform.ConnectionID, r.platform, k, false, nil, allow)
 	require.NoError(t, e)
@@ -140,6 +146,10 @@ func newGoalRouteAccounts(t *testing.T, a *acquisitionHTTPFixture, app *aiWorkbe
 	_, e = cf.PublishRegisteredText(ctx, op.Actor, uuid.NewString(), publish, allow)
 	require.NoError(t, e)
 	r.platformRef = m.Reference(platform.ConnectionID)
+	if platformAction {
+		verifyPlatformCommerceFixture(t, f, cfg, ledger, r.platform, r.platform, platform.ConnectionID, "synthetic-platform", docs)
+		return r
+	}
 	setup(r.owned)
 	actor := q.PlatformOpenAITextProbeOperator{Organization: "B", Project: op.Project, Member: "member-B-admin", Actor: "admin"}
 	request := newOwnedTextHTTPClient(t, f, actor, true)

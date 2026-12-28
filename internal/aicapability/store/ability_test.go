@@ -356,6 +356,35 @@ func TestAbilityProofOwnerScopeAndLatestOutcome(t *testing.T) {
 	}
 }
 
+func TestPlatformTextPriceLinkOnlyCarriesItsOwnLatestReceipt(t *testing.T) {
+	db := textTestLedger(t)
+	r := NewGormInvocationRecorder(db)
+	f, m := imageProbe("", false)
+	observeImageProbe(&f)
+	insertProbe(t, db, f)
+	q := f.PlatformVerification.TextTest
+	read := func(prior, key string, rev int64) bool {
+		got, ok, err := r.PlatformTextTestProof(t.Context(), m, f.ModelID, "new-version", f.PolicyVersion, q.Project, rev, prior, key)
+		require.NoError(t, err)
+		if ok {
+			require.Equal(t, f.InvocationID, got.InvocationID)
+		} else {
+			require.Empty(t, got)
+		}
+		return ok
+	}
+	require.True(t, read(f.ConfigurationVersion, q.RequestKey, 1))
+	require.False(t, read(f.ConfigurationVersion, uuid.NewString(), 1))
+	require.False(t, read("different-version", q.RequestKey, 1))
+	require.False(t, read(f.ConfigurationVersion, q.RequestKey, 2))
+	require.False(t, read("", "", 1))
+	later, _ := imageProbe("", false)
+	later.StartedAt = f.StartedAt.Add(5 * time.Second)
+	later.ConfigurationVersion = "new-version"
+	insertProbe(t, db, later)
+	require.False(t, read(f.ConfigurationVersion, q.RequestKey, 1), "a newer pending test must supersede the old success")
+}
+
 func TestNewMediaProbeDoesNotReplaceOrGrantOriginalTextProof(t *testing.T) {
 	db := textTestLedger(t)
 	ledger := NewGormInvocationRecorder(db)

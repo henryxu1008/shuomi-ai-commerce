@@ -1,4 +1,5 @@
 import { connection } from "next/server";
+import { consolePrimaryDeploymentCapabilities } from "@/lib/server/console-primary-availability";
 import { notFound } from "next/navigation";
 import { PreparationsPage } from "@/components/workbench/listing/preparations-page";
 import { ListingStagePage } from "@/components/workbench/listing/listing-stage-page";
@@ -28,10 +29,7 @@ function readShopifyMediaTrialTarget() {
 
 export default async function Page({params,searchParams}:{params:Promise<{stage:string}>;searchParams:Promise<Record<string,string|string[]|undefined>>}){
  await connection();
- const full=process.env.LISTINGKIT_SUPPLY_CHAIN_ENABLED==="true";
- const sourceMaterials=process.env.LISTINGKIT_SOURCE_MATERIALS_ENABLED==="true";
- const preparation=process.env.LISTINGKIT_ACQUISITION_PLANS_ENABLED==="true";
- const completion=process.env.LISTINGKIT_SUPPLY_COMPLETION_DRAFTS_ENABLED==="true";
+
  const stage=stageSchema.safeParse((await params).stage);if(!stage.success)notFound();
  const query=await searchParams;
  const mode = query.mode;
@@ -41,7 +39,12 @@ export default async function Page({params,searchParams}:{params:Promise<{stage:
   if (!target) notFound();
   return <ListingPage shopifyMediaTrial={target}/>;
  }
- const waitingAvailable = process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED === "true" && (full || preparation || completion);
+ const {
+  supplyChainAvailable: full,
+  supplyCompletionDraftsAvailable: completion,
+  supplyPreparationAvailable: waitingAvailable,
+ } = consolePrimaryDeploymentCapabilities();
+ const sourceMaterials = process.env.LISTINGKIT_SOURCE_MATERIALS_ENABLED === "true";
  const stageAvailable = waitingAvailable && (full || stage.data === "waiting" || completion && stage.data === "missing");
  if (!stageAvailable) {
   const context=Object.fromEntries(["preparation","store","operation","plan"].flatMap(key=>{

@@ -59,3 +59,10 @@ it("rejects a fresh transfer source that differs from the confirmed version",asy
  f.sources.mockResolvedValue({items:[{...retained,source:{...retained.source,version:"3"}}],total:1});render(<OwnProductPreparePage itemId={itemId}/>);await screen.findByText("商品版本2");fireEvent.click(screen.getByRole("button",{name:"确认转入并填写草稿"}));
  await screen.findByRole("button",{name:"重新读取已转入来源"});expect(f.push).not.toHaveBeenCalled();
 });
+
+it("only prepares the current own item in a mixed batch",async()=>{
+ f.batch.mockResolvedValue({id:batchId,revision:5,count:2,supplyTransferSupported:false,selectableSourceKinds:["own"]});
+ render(<OwnProductPreparePage itemId={itemId}/>);
+ fireEvent.click(await screen.findByRole("button",{name:"确认转入并填写草稿"}));
+ await waitFor(()=>expect(f.save).toHaveBeenCalledWith(expect.objectContaining({route:"transfer",command:{batchId,expectedRevision:5,itemIds:[itemId]}}),expect.any(AbortSignal)));
+});

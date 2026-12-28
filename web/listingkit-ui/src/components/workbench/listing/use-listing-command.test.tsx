@@ -7,7 +7,7 @@ import {loadSupplyIntent,saveSupplyIntent} from "@/lib/api/supply-intent";
 import {SupplyAPIError,type SupplyIntent,type SupplyScope} from "@/lib/api/supply-chain";
 import {colorSplitPlanFixture,unresolvedLocalTargetFixture,importIds} from "@/test/shein-import-fixture";
 
-const f=vi.hoisted(()=>({context:{retry:vi.fn(),deniedSupplyIntent:null as SupplyIntent|null,setDeniedSupplyIntent:vi.fn(),permissions:[] as string[],pendingSupplyIntent:null as SupplyIntent|null,supplyIntentReady:true,setPendingSupplyIntent:vi.fn<(v:SupplyIntent|null)=>boolean>(),registerOrganizationSwitchGuard:()=>()=>{}},read:vi.fn(),preview:vi.fn(),write:vi.fn(),saved:vi.fn()}));
+const f=vi.hoisted(()=>({context:{retry:vi.fn(),deniedSupplyIntent:null as SupplyIntent|null,setDeniedSupplyIntent:vi.fn(),permissions:[] as string[],pendingSupplyIntent:null as SupplyIntent|null,supplyIntentReady:true,setPendingSupplyIntent:vi.fn<(v:SupplyIntent|null,expected:SupplyIntent|null)=>boolean>(),registerOrganizationSwitchGuard:()=>()=>{}},read:vi.fn(),preview:vi.fn(),write:vi.fn(),saved:vi.fn()}));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>f.context}));
 vi.mock("@/lib/api/supply-chain",async original=>({...await original<object>(),supplyCommand:f.write,readSupplyCommand:f.read,previewUploadPlan:f.preview}));
 const actor={userId:"actor",organizationId:"org"};
@@ -17,7 +17,7 @@ beforeEach(()=>{
  vi.clearAllMocks();sessionStorage.clear();f.context.permissions=["workbench.supply.read","workbench.supply.manage"];f.write.mockReset();
  sessionStorage.setItem("listingkit.supply.intent",JSON.stringify(unresolvedLocalTargetFixture().intent));
  f.context.pendingSupplyIntent=loadSupplyIntent();
- f.context.setPendingSupplyIntent.mockImplementation(intent=>{if(!saveSupplyIntent(intent))return false;f.context.pendingSupplyIntent=intent;return true});
+ f.context.setPendingSupplyIntent.mockImplementation((intent,expected)=>{if(!saveSupplyIntent(intent,expected))return false;f.context.pendingSupplyIntent=intent;return true});
  f.read.mockResolvedValue(unresolvedLocalTargetFixture().receipt);
 });
 afterEach(()=>{cleanup();sessionStorage.clear();vi.unstubAllGlobals()});
@@ -202,7 +202,7 @@ it("allows the authorized non-upload step while discarding a plan preview replac
  await act(async()=>{result.current.verify()});
  expect(f.preview).toHaveBeenCalledWith(expect.objectContaining(actor),importIds.saved,
    {expectedRevision:3,sourceIds:[importIds.source]},expect.any(AbortSignal));
- const next={...original,key:storeId};expect(saveSupplyIntent(next)).toBe(true);
+ const next={...original,key:storeId};expect(saveSupplyIntent(null,original)).toBe(true);expect(saveSupplyIntent(next)).toBe(true);
  f.context.pendingSupplyIntent=loadSupplyIntent();rerender();
  await act(async()=>{hold.resolve(recoveryPlan)});
  expect(result.current.canRetry).toBe(false);expect(loadSupplyIntent()).toEqual(next);
@@ -323,7 +323,7 @@ it("shows the original edited title before an explicit repeat, only after checki
  const {pending}=startReview();
  const title="旧页提交的完整标题";
  const command={...pending.command as object,input:{action:"edit",expected_revision:"1",title}};
- expect(saveSupplyIntent({...pending,command})).toBe(true);f.context.pendingSupplyIntent=loadSupplyIntent();
+ expect(saveSupplyIntent(null,pending)).toBe(true);expect(saveSupplyIntent({...pending,command})).toBe(true);f.context.pendingSupplyIntent=loadSupplyIntent();
  const {result,rerender}=renderHook(()=>useListingCommand(actor,f.saved));
  const view=render(<ListingCommandFeedback state={result.current} chat/>);
  expect(view.container).not.toHaveTextContent(title);
@@ -363,7 +363,8 @@ it("allows an explicit same-key review retry only after confirming absence for t
 it("never uses absence of another receipt to offer a retry for a different original",async()=>{
  sessionStorage.clear();
  const pending:SupplyIntent={...actor,key:importIds.saved,route:"transfer",command:{batchId:importIds.batch,expectedRevision:1}};
- f.context.pendingSupplyIntent=pending;
+ expect(saveSupplyIntent(pending)).toBe(true);
+ f.context.pendingSupplyIntent=loadSupplyIntent();
  f.read.mockRejectedValueOnce(new SupplyAPIError("NOT_FOUND",404));
  const {result,rerender}=renderHook(()=>useListingCommand(actor,f.saved));
  await act(async()=>{result.current.verify()});
@@ -383,7 +384,7 @@ it.each(["failed","new-key","readonly","no-admin","replaced-while-reading"])("do
  const {result,rerender}=renderHook(()=>useListingCommand(actor,f.saved));
  await act(async()=>{result.current.verify()});
  if(reason==="new-key"||reason==="replaced-while-reading"){
-  const other={...pending,key:importIds.batch};expect(saveSupplyIntent(other)).toBe(true);f.context.pendingSupplyIntent=loadSupplyIntent();rerender();
+  const other={...pending,key:importIds.batch};sessionStorage.setItem("listingkit.supply.intent",JSON.stringify(other));f.context.pendingSupplyIntent=loadSupplyIntent();rerender();
   await act(async()=>finish({found:true,proposal:{...proposal,revision:"2",state:"accepted"}}));
  }
  await act(async()=>{result.current.retry()});
@@ -410,4 +411,46 @@ it.each(["approve","resolve-upload"] as const)("describes the actual effect of c
  render(<ListingCommandFeedback state={result.current} chat/>);
  expect(screen.queryByRole("button",{name:/查看|核实原操作/})).toBeNull();
  expect(screen.getByRole("button",{name:route==="approve"?"按原请求确认图片":"继续查询并记录上传结果"})).toBeEnabled();
+});
+
+it.each(["other key","changed subset","same key"])("protects the first unresolved selection from a second Chat panel (%s)",async mode=>{
+ sessionStorage.clear();f.context.pendingSupplyIntent=null;
+ const command={batchId:importIds.batch,expectedRevision:2,itemIds:[importIds.source]};
+ const a=renderHook(()=>useListingCommand(actor,f.saved));
+ const b=renderHook(()=>useListingCommand(actor,f.saved));
+ // The second panel started rereading the original before the first claimed the slot.
+ const delayed=b.result.current.execute;
+ const first={...actor,key:importIds.saved,route:"transfer",command};
+ f.write.mockRejectedValue(new SupplyAPIError("OUTCOME_UNKNOWN",503));
+ await act(async()=>{await a.result.current.execute("transfer",command,importIds.saved)});
+ expect(loadSupplyIntent()).toEqual(first);
+ await act(async()=>{await delayed("transfer",mode==="changed subset"?{...command,itemIds:[importIds.batch]}:command,mode==="other key"?importIds.source:importIds.saved)});
+ expect(f.write).toHaveBeenCalledExactlyOnceWith(first,expect.any(AbortSignal));
+ expect(b.result.current.error).toBe("PENDING_CHANGED");
+ expect(loadSupplyIntent()).toEqual(first);
+});
+
+it.each(["success","rejected"])("a late transfer %s cannot release a new selection with the same key",async mode=>{
+ sessionStorage.clear();f.context.pendingSupplyIntent=null;
+ const command={batchId:importIds.batch,expectedRevision:2,itemIds:[importIds.source]};
+ const {result}=renderHook(()=>useListingCommand(actor,f.saved));
+ let finish!:()=>void;
+ f.write.mockImplementationOnce(()=>new Promise((resolve,reject)=>{finish=()=>mode==="success"?resolve({replayed:false}):reject(new SupplyAPIError("REVISION_CONFLICT",409))}));
+ let request:unknown;
+ act(()=>{request=result.current.execute("transfer",command,importIds.saved)});
+ const other={...actor,key:importIds.saved,route:"transfer",command:{...command,expectedRevision:3}};
+ sessionStorage.setItem("listingkit.supply.intent",JSON.stringify(other));
+ await act(async()=>{finish();await request});
+ expect(loadSupplyIntent()).toEqual(other);
+ expect(f.saved).not.toHaveBeenCalled();
+});
+
+it("an old selection check cannot start after member access changes",async()=>{
+ sessionStorage.clear();f.context.pendingSupplyIntent=null;
+ const {result,rerender}=renderHook(()=>useListingCommand(actor,f.saved));
+ const delayed=result.current.execute;
+ f.context.permissions=[];rerender();
+ await act(async()=>{await delayed("transfer",{batchId:importIds.batch,expectedRevision:2,itemIds:[importIds.source]},importIds.saved)});
+ expect(f.write).not.toHaveBeenCalled();
+ expect(loadSupplyIntent()).toBeNull();
 });

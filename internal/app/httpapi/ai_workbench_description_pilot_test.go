@@ -59,25 +59,26 @@ func (f *descriptionPilotFixture) Metadata(_ context.Context, org, id string) (c
 	return f.meta, nil
 }
 
-func (f *descriptionPilotFixture) Resolve(ctx context.Context, org, id, version string) (credential.Secret, error) {
-	if org == f.meta.OrganizationID && id == f.meta.ConnectionID && version == f.meta.Reference {
-		return credential.Secret{Metadata: f.meta, APIKey: "pilot-fixture-key"}, nil
-	}
-	return f.SecretReader.Resolve(ctx, org, id, version)
-}
-
 func newBailianWorkbenchFixture(t *testing.T, secrets credential.SecretReader) *descriptionPilotFixture {
 	t.Helper()
 	now := time.Now().UTC()
 	const endpoint = "https://fixture.cn-beijing.maas.aliyuncs.com"
 	id := aicapability.ScopedCommandID("uc-", "trial", credential.PlatformOwner, "operator", "fixture")
-	meta := (credential.Metadata{OrganizationID: credential.PlatformOwner, ConnectionID: id, BaseURL: endpoint + "/compatible-mode/v1",
-		Provider: credential.BailianResponsesProvider, Channel: credential.BailianResponsesChannel, Region: credential.BailianResponsesRegion,
-		Revision: 1, Enabled: true, KeyPresent: true}).WithIdentity()
+	account := "pilot-fixture"
 	if usesFormalAcquisitionTitleFixture(t) {
-		meta.Account = nativeTitleFixturePayer
-		meta = meta.WithIdentity()
+		account = nativeTitleFixturePayer
 	}
+	// Metadata-only previews read the product role's database view. Build the
+	// verification receipt and execution route from the same saved connection.
+	channels, ok := secrets.(*httpChannelFixture)
+	require.True(t, ok)
+	meta, err := channels.owner.Publish(t.Context(), credential.Command{
+		OrganizationID: credential.PlatformOwner, ActorID: "operator", Key: uuid.NewString(),
+		ConnectionID: id, BaseURL: endpoint + "/compatible-mode/v1", Account: account,
+		Provider: credential.BailianResponsesProvider, Channel: credential.BailianResponsesChannel,
+		Region: credential.BailianResponsesRegion, Enabled: true, Secret: "pilot-fixture-key",
+	})
+	require.NoError(t, err)
 	price, err := d.FreezePlatformPrices(d.PlatformPricesInput{Prices: []d.PublishedModelPrice{{
 		ID: "fixture-price", PlatformConnectionID: id, Provider: "qwen", Model: credential.BailianResponsesModel,
 		Channel: meta.Channel, Region: meta.Region, ServiceType: "standard-sync", Currency: "CNY", UsageVersion: aicapability.ReferenceTextTotalsV1,

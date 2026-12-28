@@ -1,6 +1,6 @@
 import { metaContracts, metaUpstreamPath, type MetaAction, type MetaRouteContract } from "@/lib/contracts/meta-catalog";
 import { googleContracts, googleUpstreamPath, type GoogleAction, type GoogleRouteContract } from "@/lib/contracts/google-merchant";
-import { isCockpitMetricsQuery } from "@/lib/contracts/cockpit-metrics";
+import { cockpitMetricsFilter, isCockpitMetricsQuery } from "@/lib/contracts/cockpit-metrics";
 import { isShopifyReuseAvailable, isWalmartReuseDraftAvailable } from "./shopify-reuse-availability";
 import { catalogVersionSchema, COMPLETION_MAX_BYTES, SUPPLY_MAX_BYTES, supplyRouteMethods, supplyPath, supplyRequestSchema, supplyUsesKey, supplyMutates, supplyWalmartReview, parseSupplyResponse, type SupplyRoute } from "@/lib/contracts/supply-chain";
 import {completionRevision} from "@/lib/contracts/completion-draft-navigation";
@@ -9,11 +9,11 @@ import { hasValidStoreServiceFacts, workbenchStorePlatformSchema, workbenchStore
 import { planPath, planMethods, planRequestSchema, planResponseSchema, type PlanRoute } from "@/lib/contracts/acquisition-plan";
 import {officialConnectionViewSchema,officialConnectionBeginSchema,officialConnectionCompleteSchema,officialConnectionQuerySchema,officialConnectionRefreshSchema,officialApplicationListSchema,officialConnectionStartSchema,officialConnectionInstallSchema} from "@/lib/contracts/store-connection";
 import { BROWSER_CAPTURE_MAX_BYTES, browserCaptureSchema } from "@/lib/contracts/browser-capture";
-import {agentEmptyRequestSchema,agentStartRequestSchema,contentAgentStartRequestSchema,ownContentStartRequestSchema,ownContentSourceSchema,ownAgentPath,agentResumeRequestSchema,agentResultSchema,contentAgentResultSchema,agentReviewLinkSchema,agentPath} from "@/lib/contracts/product-agent";
+import {agentModelPreviewPath,agentModelInputSchema,agentModelPreviewSchema,agentEmptyRequestSchema,agentStartRequestSchema,contentAgentStartRequestSchema,ownContentStartRequestSchema,ownContentSourceSchema,ownAgentPath,agentResumeRequestSchema,agentResultSchema,contentAgentResultSchema,agentReviewLinkSchema,agentPath} from "@/lib/contracts/product-agent";
 import {deliveryQuery,matchesDeliveryQuery,messageDeliveryView,chatListingReferenceVersion,shopifyChannelRecoveryConfirmation} from "@/lib/contracts/shopify-channel";
 import { createHash } from "node:crypto";
 import { galleryArchiveName, galleryConfirm, gallerySave, galleryDigest, galleryFileLimit, galleryFilename, galleryPhotoFrame, galleryPhotoFrameHeader, galleryPreview, galleryRole, gallerySelection, galleryStoryboardConfirm, galleryZipLimit } from "@/lib/contracts/chat-gallery";
-import { maximumConversationReadResponseBytes, aiStoreChoice, restoreCopyBody, aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, aiChatImageCheck, maximumChatImageWire, maximumChatImageBytes, maximumOwnIntakeWire, ownIntakeSaveBody, ownShopifyPreviewBody, proposalBody, aiCreateBody, aiMessageBody, aiProductHistoryRange, aiSellingPointEvidenceGap, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleReceiptInput, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiTitleSkillDraft, aiAuthoringStart, aiAuthoringSavePackage, aiAuthoringValidation, isProjectPlanRequestKey, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
+import { maximumConversationReadResponseBytes, aiStoreChoice, restoreCopyBody, aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, aiChatImageCheck, maximumChatImageWire, maximumChatImageBytes, maximumOwnIntakeWire, ownIntakeSaveBody, ownShopifyPreviewBody, proposalBody, aiCreateRequest, aiMessageBody, aiProductHistoryRange, aiSellingPointEvidenceGap, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleReceiptInput, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiTitleSkillDraft, aiAuthoringStart, aiAuthoringSavePackage, aiAuthoringValidation, isProjectPlanRequestKey, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
 import {originalSelectionRejected,goalOriginalInput,goalImagePrepare,goalImageConfirm,goalImageApprove} from "@/lib/contracts/listing-goal-image";
 import {listingGoalSelection,messageListingActions,messageListingBind,messageListingStage,recheckedMainConfirmationInput,stoppedListingRecheckInput} from "@/lib/contracts/chat-message-listing";
 import { projectPlanRequirement } from "@/lib/contracts/project-center";
@@ -75,6 +75,7 @@ export type WorkbenchResponseContract =
   | `collection-${CollectionRoute}`
   | `supply-${SupplyRoute}`
   | `ai-${AIWorkbenchRoute}`
+  | "product-agent-model-preview"
   | "product-agent-result"
   | `product-agent-image-analysis-${AnalysisRoute}`
   | "product-agent-source"
@@ -107,6 +108,7 @@ type WorkbenchRequestContract =
   | `collection-${CollectionRoute}`
   | `supply-${SupplyRoute}`
   | `ai-${AIWorkbenchRoute}`
+  | "product-agent-model-preview"
   | "product-agent-start"
   | `product-agent-image-analysis-${AnalysisRoute}`
   | "product-agent-read"
@@ -368,9 +370,9 @@ const workbenchRouteAllowlist = [
     ["GET", "skill-authoring-catalog"], ["GET", "skill-authoring-list"],
     ["POST", "skill-authoring-start"], ["POST", "skill-authoring-recover-generation"], ["POST", "skill-authoring-save-package"],
     ["POST", "skill-authoring-validate"], ["POST", "skill-authoring-save"], ["POST", "skill-authoring-save-recover"],
-    ["POST","chat-turn-submit"],["GET","chat-turn-read"],["POST","chat-turn-recover"],["GET","plain-reply-read"],["POST", "message"],["POST","message-receipt"], ["POST", "store-route"], ["POST", "store-overview"], ["POST", "confirm"],
+    ["POST","chat-turn-submit"],["GET","chat-turn-read"],["POST","chat-turn-recover"],["GET","plain-reply-read"],["POST", "message"],["POST","message-receipt"], ["POST", "store-route"], ["POST", "store-overview"], ["POST", "confirm"], ["POST", "confirm-receipt"],
     ["GET", "shop-title-receipts"], ["GET", "shop-title-receipt"],
-    ["GET", "task-list"], ["GET", "task-cockpit-metrics"], ["GET", "task-read"], ["GET", "task-scope-options"],
+    ["GET", "task-list"], ["POST", "task-cockpit-metrics"], ["GET", "task-read"], ["GET", "task-scope-options"],
     ["POST", "task-start"], ["POST", "task-resume"], ["POST", "task-review"], ["POST", "task-review-receipt"], ["POST", "task-restore-copy"], ["POST","task-restore-copy-receipt"],
     ["GET","schedule-availability"],["GET","schedule-list"],["GET","schedule-read"],["GET","schedule-history"],
     ["POST","schedule-quote"],["POST","schedule-receipt"],["POST","schedule-create"],["PATCH","schedule-edit"],["POST","schedule-pause"],["POST","schedule-resume"],["POST","schedule-close"],["POST","schedule-delete"],
@@ -387,6 +389,7 @@ const workbenchRouteAllowlist = [
   routeDefinition("POST", "product-acquisition-create", "product-acquisition", (path) =>
     exactPath(path, "sourcing", "1688", "acquisitions") ? "sourcing/1688/acquisitions" : null),
   ...Object.entries(planMethods).map(([action,method])=>routeDefinition(method,`product-acquisition-plan-${action as PlanRoute}`,`product-acquisition-plan-${action as PlanRoute}`,path=>planPath(method,path)===action?path.join("/"):null)),
+  routeDefinition("POST","product-agent-model-preview","product-agent-model-preview",agentModelPreviewPath),
   routeDefinition("POST","product-agent-start","product-agent-result",path=>path.length===6?agentPath(path,"product-agent"):null),
   routeDefinition("GET","product-agent-read","product-agent-result",path=>path.length===7?agentPath(path,"product-agent"):null),
   routeDefinition("POST","product-agent-resume","product-agent-result",path=>path.length===8&&path[7]==="resume"?agentPath(path,"product-agent"):null),
@@ -493,6 +496,8 @@ export async function buildWorkbenchUpstreamRequest(
   const catalogContract = googleContract || metaContract;
   const collectionContract = route.requestContract.startsWith("collection-");
   const supplyContract = route.requestContract.startsWith("supply-");
+  const multiStoreMetrics = route.requestContract === "ai-task-cockpit-metrics" ||
+    route.requestContract === "supply-cockpit-metrics" || route.requestContract === "supply-submission-overview-metrics";
   const reviewHandshake = supplyContract && supplyWalmartReview(route.requestContract.slice(7) as SupplyRoute);
   const imageSetContract = route.requestContract.startsWith("image-set-");
   const analysisContract = route.requestContract.startsWith("product-agent-image-analysis-");
@@ -628,15 +633,30 @@ export async function buildWorkbenchUpstreamRequest(
         }else if(request.headers.has("Idempotency-Key"))return protocolError(400,"INVALID_REQUEST","Unexpected image key");
         headers.set("Content-Type","application/json");body=JSON.stringify(validated.data);
       }
-    } else if (route.requestContract === "supply-submission-overview-metrics" || route.requestContract === "supply-cockpit-metrics" || route.requestContract === "supply-walmart-feed-metrics" || route.requestContract === "supply-tiktok-publish-metrics" || route.requestContract === "supply-shein-publish-metrics" || route.requestContract === "supply-temu-create-metrics" || route.requestContract === "ai-task-cockpit-metrics") {
+    } else if (multiStoreMetrics || route.requestContract === "supply-walmart-feed-metrics" ||
+        route.requestContract === "supply-tiktok-publish-metrics" || route.requestContract === "supply-shein-publish-metrics" ||
+        route.requestContract === "supply-temu-create-metrics") {
       if (!authenticatedActorSubject || request.headers.get(EXPECTED_USER_ID_HEADER) !== authenticatedActorSubject)
         return protocolError(409, "IDENTITY_CONTEXT_CHANGED", "Identity context changed");
-      const url = new URL(request.url);
-      const maxStores = route.requestContract === "supply-walmart-feed-metrics" || route.requestContract === "supply-tiktok-publish-metrics" || route.requestContract === "supply-shein-publish-metrics" || route.requestContract === "supply-temu-create-metrics" ? 1 : undefined;
-      if (!isCockpitMetricsQuery(url, maxStores) || request.headers.has("Idempotency-Key") ||
-        request.headers.has("content-encoding") || !(await requestHasNoBody(request)))
-        return protocolError(400, "INVALID_REQUEST", "Metrics query is invalid");
-      query = url.search;
+      if (request.headers.has("Idempotency-Key") || request.headers.has("content-encoding"))
+        return protocolError(400, "INVALID_REQUEST", "Metrics headers are invalid");
+      if (multiStoreMetrics) {
+        if (!hasTrustedSameOriginWrite(request)) return protocolError(403, "FORBIDDEN", "Origin mismatch");
+        if (request.url.includes("?") || !/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(request.headers.get("Content-Type") ?? ""))
+          return protocolError(400, "INVALID_REQUEST", "Metrics request is invalid");
+        const raw = await readRequestBody(request, 24 * 1024);
+        if (raw instanceof Response) return raw;
+        const input = cockpitMetricsFilter.safeParse(parseJSONBody(raw)?.payload);
+        if (!input.success || input.data.endDate >= new Date(Date.now() + 8 * 3600000).toISOString().slice(0,10))
+          return protocolError(400, "INVALID_REQUEST", "Metrics filter is invalid");
+        headers.set("Content-Type", "application/json");
+        body = JSON.stringify(input.data);
+      } else {
+        const url = new URL(request.url);
+        if (!isCockpitMetricsQuery(url, 1) || !(await requestHasNoBody(request)))
+          return protocolError(400, "INVALID_REQUEST", "Metrics query is invalid");
+        query = url.search;
+      }
     } else if (supplyContract) {
       const action=route.requestContract.slice(7) as SupplyRoute;
       const listingReuse = action==="shopify-history" || action==="walmart-text-preview";
@@ -828,7 +848,8 @@ export async function buildWorkbenchUpstreamRequest(
         query = selected.size ? `?${selected.toString()}` : "";
       } else {
         if (!hasExactNoQuery(request)) return protocolError(400, "INVALID_REQUEST", "Query is not allowed");
-        if (action.startsWith("own-intake-")) {
+        if (action.startsWith("own-intake-") || request.headers.has("X-Expected-Member-ID") &&
+            ["conversation-create","message","chat-turn-submit","store-route","confirm","confirm-receipt"].includes(action)) {
           const member=request.headers.get("X-Expected-Member-ID")??"";
           if(!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(member))return protocolError(400,"INVALID_REQUEST","Expected member is invalid");
           headers.set("X-Expected-Member-ID",member);
@@ -839,7 +860,7 @@ export async function buildWorkbenchUpstreamRequest(
           const assertion = validateSourceMutationBoundary(request, authenticatedActorSubject);
           if (assertion) return assertion;
           const targetRequest = action === "message-listing-target-save" || action === "message-listing-target-check";
-          if (targetRequest || action.startsWith("own-intake-") || ["goal-image-adopt-original","goal-image-prepare","goal-image-confirm","goal-image-approve","listing-goal-select","message-listing-bind", "message-listing-action", "message-listing-recovery-confirm", "image-question-submit", "image-question-receipt", "chat-turn-submit", "project-plan-generate", "conversation-create", "message", "message-receipt", "store-route", "store-overview", "confirm", "task-start", "task-resume", "task-review","task-restore-copy","task-restore-copy-receipt","schedule-create","schedule-receipt","schedule-edit","schedule-pause","schedule-resume","schedule-close","schedule-delete", "skill-authoring-start", "skill-authoring-save", "skill-authoring-save-package"].includes(action)) {
+          if (targetRequest || action.startsWith("own-intake-") || ["goal-image-adopt-original","goal-image-prepare","goal-image-confirm","goal-image-approve","listing-goal-select","message-listing-bind", "message-listing-action", "message-listing-recovery-confirm", "image-question-submit", "image-question-receipt", "chat-turn-submit", "project-plan-generate", "conversation-create", "message", "message-receipt", "store-route", "store-overview", "confirm", "confirm-receipt", "task-start", "task-resume", "task-review","task-restore-copy","task-restore-copy-receipt","schedule-create","schedule-receipt","schedule-edit","schedule-pause","schedule-resume","schedule-close","schedule-delete", "skill-authoring-start", "skill-authoring-save", "skill-authoring-save-package"].includes(action)) {
             const projectKey = action === "project-plan-generate" ? request.headers.get("Idempotency-Key") ?? "" : "";
             const key = action === "project-plan-generate"
               ? (isProjectPlanRequestKey(projectKey) ? projectKey : null)
@@ -857,7 +878,7 @@ export async function buildWorkbenchUpstreamRequest(
             if (!/^[1-9][0-9]*$/.test(revision)) return protocolError(400, "INVALID_REQUEST", "If-Match is invalid");
             headers.set("If-Match", revision);
           }
-          if (["confirm", "own-intake-open", "own-intake-continue", "message-listing-continue", "message-listing-recovery-preview", "chat-turn-recover", "task-start", "task-review", "task-review-receipt", "skill-authoring-recover-generation", "skill-authoring-save-recover"].includes(action)) {
+          if (["confirm", "confirm-receipt", "own-intake-open", "own-intake-continue", "message-listing-continue", "message-listing-recovery-preview", "chat-turn-recover", "task-start", "task-review", "task-review-receipt", "skill-authoring-recover-generation", "skill-authoring-save-recover"].includes(action)) {
             if (!(await requestHasNoBody(request))) return protocolError(400, "INVALID_REQUEST", "Body is not allowed");
           } else {
             if (request.headers.get("content-type") !== "application/json" || request.headers.has("content-encoding"))
@@ -887,7 +908,7 @@ export async function buildWorkbenchUpstreamRequest(
               : action === "skill-authoring-validate" ? aiAuthoringValidation
 
               : action === "schedule-receipt" ? aiScheduleReceiptInput
-              : action==="schedule-quote"||action==="schedule-create"?aiScheduleInput:action==="schedule-edit"?aiScheduleEdit:action.startsWith("schedule-")?aiScheduleControl:action === "conversation-create" ? aiCreateBody : action === "message" || action === "message-receipt" ? aiMessageBody : action === "store-route" ? aiStoreRouteBody : action === "store-overview" ? aiStoreOverviewBody : action === "conversation-metadata" ? aiMetadataBody : aiResumeBody;
+              : action==="schedule-quote"||action==="schedule-create"?aiScheduleInput:action==="schedule-edit"?aiScheduleEdit:action.startsWith("schedule-")?aiScheduleControl:action === "conversation-create" ? aiCreateRequest : action === "message" || action === "message-receipt" ? aiMessageBody : action === "store-route" ? aiStoreRouteBody : action === "store-overview" ? aiStoreOverviewBody : action === "conversation-metadata" ? aiMetadataBody : aiResumeBody;
             const valid = schema.safeParse(parsed?.payload);
             if (!parsed || !valid.success) return protocolError(400, "INVALID_REQUEST", "Request body is invalid");
             if (action==="message-receipt" && (!valid.data || !("textSkill" in valid.data || "recentProductHistory" in valid.data || "useRecentProjectHistory" in valid.data)))
@@ -933,6 +954,7 @@ export async function buildWorkbenchUpstreamRequest(
         const valid=(route.requestContract === "store-connection-refresh" ? officialConnectionRefreshSchema:route.requestContract === "store-connection-query" ? officialConnectionQuerySchema:route.requestContract === "store-connection-token" ? officialConnectionInstallSchema:officialConnectionCompleteSchema).safeParse(parsed?.payload);
         if(!parsed||!valid.success)return protocolError(400,"INVALID_REQUEST","Request is invalid");body=JSON.stringify(valid.data);headers.set("Content-Type","application/json");break;
       }
+      case "product-agent-model-preview":
       case "product-agent-start":
       case "product-agent-read":
       case "product-agent-resume":
@@ -945,7 +967,12 @@ export async function buildWorkbenchUpstreamRequest(
         if(request.headers.get("content-type")!=="application/json" || request.headers.has("content-encoding"))return protocolError(400,"INVALID_REQUEST","Invalid content type");
         const raw=await readRequestBody(request,16384,"INPUT_TOO_LARGE");if(raw instanceof Response)return raw;
         const parsed=parseJSONBody(raw);
-        const valid=(route.requestContract==="product-agent-start"?(ownAgentPath(path)?ownContentStartRequestSchema:path[4]==="content-agent"?contentAgentStartRequestSchema:agentStartRequestSchema):route.requestContract==="product-agent-resume"?agentResumeRequestSchema:agentEmptyRequestSchema).safeParse(parsed?.payload);
+        const preview = route.requestContract === "product-agent-model-preview";
+        if (preview && request.headers.has("Idempotency-Key")) return protocolError(400,"INVALID_REQUEST","Unexpected request key");
+        const schema = preview ? agentModelInputSchema(path[0]==="collections",path[4]==="content-agent")
+          : route.requestContract==="product-agent-start" ? (ownAgentPath(path)?ownContentStartRequestSchema:path[4]==="content-agent"?contentAgentStartRequestSchema:agentStartRequestSchema)
+          : route.requestContract==="product-agent-resume" ? agentResumeRequestSchema : agentEmptyRequestSchema;
+        const valid = schema.safeParse(parsed?.payload);
         if(!parsed || !valid.success)return protocolError(400,"INVALID_REQUEST","Invalid Agent request");
         if(route.requestContract==="product-agent-start") {const key=request.headers.get("Idempotency-Key")??"";if(!isAcquisitionUUID(key))return protocolError(400,"INVALID_REQUEST","Invalid request key");headers.set("Idempotency-Key",key);}
         body=JSON.stringify(valid.data);headers.set("Content-Type","application/json");break;
@@ -1285,6 +1312,7 @@ export async function buildWorkbenchUpstreamRequest(
       route.requestContract === "collection-detail" || route.requestContract === "collection-batch" ? path[2] :
       route.requestContract === "collection-history" ? path[2] :
       route.requestContract === "collection-history-detail" || route.requestContract === "collection-adopted-shein-preview" || route.requestContract === "collection-adopted-shein-draft" || route.requestContract === "collection-save-adopted-shein-draft" ? `${path[2]}:${path[4]}` :
+      route.requestContract === "product-agent-model-preview" ? undefined :
       route.requestContract.startsWith("product-agent-") ? (ownAgentPath(path)?path[5]??request.headers.get("Idempotency-Key")??undefined:path[6]??request.headers.get("Idempotency-Key")??undefined) :
       (route.requestContract === "acquisition-image-candidates") ? path[3] :
       (route.requestContract === "acquisition-image-read" || route.requestContract === "acquisition-image-approve") ? path[6] :
@@ -1298,7 +1326,7 @@ export async function buildWorkbenchUpstreamRequest(
         : undefined),
     requestId,
     shopifyDraftConfirmation: route.requestContract==="ai-message-listing-action" && path[6]==="draft",
-    sourceMutation: route.requestContract === "ai-message-receipt" || route.requestContract === "ai-image-question-receipt" ? false :
+    sourceMutation: multiStoreMetrics || route.requestContract === "ai-message-receipt" || route.requestContract === "ai-image-question-receipt" ? false :
       (catalogContract && request.method==="POST") ||
       (route.requestContract.startsWith("product-acquisition-plan-")&&request.method==="POST") ||
       (imageSetContract && request.method==="POST" && route.requestContract!=="image-set-preview" && route.requestContract!=="image-set-delivery-preview" && route.requestContract!=="image-set-delivery-plan" && route.requestContract!=="image-set-requirements") ||
@@ -1307,7 +1335,7 @@ export async function buildWorkbenchUpstreamRequest(
       (route.requestContract.startsWith("ai-") && request.method!=="GET" && route.requestContract!=="ai-chat-gallery-preview" && route.requestContract!=="ai-schedule-quote" && route.requestContract!=="ai-schedule-receipt" && route.requestContract!=="ai-task-review-receipt" && route.requestContract!=="ai-task-restore-copy-receipt" && route.requestContract!=="ai-message-listing-delivery") ||
       (route.requestContract.startsWith("store-connection-") && route.requestContract !== "store-connection-read" && route.requestContract !== "store-connection-applications") ||
       route.requestContract.startsWith("store-service-") ||
-      (route.requestContract.startsWith("product-agent-") && (analysisContract?request.method==="POST":route.requestContract!=="product-agent-read")) ||
+      (route.requestContract.startsWith("product-agent-") && (analysisContract?request.method==="POST":route.requestContract!=="product-agent-read" && route.requestContract!=="product-agent-model-preview")) ||
       route.requestContract === "browser-capture-create" ||
       route.requestContract === "browser-capture-verify" ||
       route.requestContract === "browser-capture-by-key" ||
@@ -1516,7 +1544,7 @@ export async function buildWorkbenchBrowserResponse(
       if(contract==="ai-conversation-read"&&checked&&"messages" in checked&&Array.isArray(checked.messages)&&"conversation" in checked&&
           ("commerceGoalOffer" in checked&&checked.commerceGoalOffer||"commerceGoalUnavailable" in checked&&checked.commerceGoalUnavailable||
             checked.messages.some(message=>message.commerceGoalUsage||message.kind==="COMMERCE_GOAL_REF"&&message.commerceGoal))&&
-          JSON.stringify([checked.conversation.ID,checked.conversation.Scope.OrganizationID,checked.conversation.Scope.ActorID])!==expectedStoreId)return unavailable();
+          (!checked.conversation || JSON.stringify([checked.conversation.ID,checked.conversation.Scope.OrganizationID,checked.conversation.Scope.ActorID])!==expectedStoreId))return unavailable();
       if(contract==="ai-shop-title-receipt"&&(!checked || !("receipt" in checked) ||
           !checked.receipt || !("taskId" in checked.receipt) || checked.receipt.taskId!==expectedStoreId))return unavailable();
       if((contract==="ai-chat-gallery-status"||contract==="ai-chat-gallery-confirm"||contract==="ai-chat-gallery-storyboard-confirm"||contract==="ai-chat-gallery-recover")&&
@@ -1615,7 +1643,7 @@ export async function buildWorkbenchBrowserResponse(
         if(upstream.status!==200||!checked.success||!expected.success||!analysisMatches(checked.data,expected.data))return invalid();
         return new NextResponse(JSON.stringify(checked.data),{status:200,headers:safeJSONHeaders()});
       }
-      const checked=(contract==="product-agent-source"?ownContentSourceSchema:contract==="product-agent-review"?agentReviewLinkSchema:contract==="product-agent-content-result"?contentAgentResultSchema:agentResultSchema).safeParse(payload);
+      const checked=(contract==="product-agent-model-preview"?agentModelPreviewSchema:contract==="product-agent-source"?ownContentSourceSchema:contract==="product-agent-review"?agentReviewLinkSchema:contract==="product-agent-content-result"?contentAgentResultSchema:agentResultSchema).safeParse(payload);
       if(upstream.status!==200 || !checked.success || (expectedStoreId!==undefined && !("requestKey" in checked.data && checked.data.requestKey===expectedStoreId)))return invalid();
       return new NextResponse(JSON.stringify(checked.data),{status:200,headers:safeJSONHeaders()});
     }

@@ -147,6 +147,7 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 	if err != nil {
 		return nil, err
 	}
+	a.policyAdoption.WithWorkbenchAccess(a.authorizeWorkbenchReview)
 	a.policyAdoption.WithExecutionGate(a.acquireSkillReview)
 	guard, err := configstore.NewGuard(a.config.RunDB, a.configuration, a.store, func(id, version string) (agent.Limits, error) {
 		if id != definition.ID || version != definition.Version {

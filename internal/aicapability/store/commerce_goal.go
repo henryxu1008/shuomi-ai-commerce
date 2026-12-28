@@ -33,11 +33,21 @@ func (r *GormInvocationRecorder) ClaimCommerceGoalInvocation(ctx context.Context
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
+	platformAction := f.BillingMode == aicapability.ModelPlatformPoints && f.PromptKey == aicapability.CommerceDecisionSchemaV2
+	payer := commercePayer(f)
+	if platformAction && !r.CommercePlatformReady(ctx) {
+		return false, aicapability.ErrSharedPlatformSendStopped
+	}
 	var acquired bool
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if tx.Dialector.Name() == "postgres" {
 			if err := authoritativeInvocationPrimary(tx); err != nil {
 				return err
+			}
+			if platformAction {
+				if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", "model-shared-dispatch:"+payer).Error; err != nil {
+					return err
+				}
 			}
 			key, _ := json.Marshal([]string{"commerce-goal-budget-v1", f.TenantID, f.UserID, f.MemberID, f.AgentRunID})
 			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", string(key)).Error; err != nil {
@@ -51,6 +61,7 @@ func (r *GormInvocationRecorder) ClaimCommerceGoalInvocation(ctx context.Context
 		}
 		replay := false
 		remaining := grant.MaxMicropoints
+		remainingCost := grant.MaxCostMicros
 		var blocked bool
 		for _, row := range rows {
 			old, err := validateModelFact(row)
@@ -92,6 +103,13 @@ func (r *GormInvocationRecorder) ClaimCommerceGoalInvocation(ctx context.Context
 				return err
 			}
 			remaining -= min(remaining, actual)
+			if platformAction {
+				cost, ok := commerceReferenceCost(old, grant, true)
+				if !ok {
+					return aicapability.ErrInvalidInvocationUsage
+				}
+				remainingCost -= min(remainingCost, cost)
+			}
 		}
 		if !replay && blocked {
 			return aicapability.ErrSharedPlatformSendPending
@@ -104,6 +122,15 @@ func (r *GormInvocationRecorder) ClaimCommerceGoalInvocation(ctx context.Context
 			if maximum > remaining {
 				return aicapability.NewError(aicapability.ErrorBudgetExceeded, "commerce_goal_task", aicapability.ErrTextBudgetInsufficient)
 			}
+			if platformAction {
+				cost, ok := commerceReferenceCost(f, grant, false)
+				if !ok || cost > remainingCost {
+					return aicapability.NewError(aicapability.ErrorBudgetExceeded, "commerce_goal_task", aicapability.ErrTextBudgetInsufficient)
+				}
+				if err := checkCommercePayer(tx, payer, grant, maximum); err != nil {
+					return err
+				}
+			}
 		}
 		if len(rows) > maxCommerceRounds || !replay && len(rows) >= maxCommerceRounds {
 			return aicapability.NewError(aicapability.ErrorBudgetExceeded, "commerce_goal_rounds", aicapability.ErrTextBudgetInsufficient)
@@ -112,6 +139,16 @@ func (r *GormInvocationRecorder) ClaimCommerceGoalInvocation(ctx context.Context
 		bound.db = tx
 		var err error
 		acquired, err = bound.claimWithPrivateGrant(ctx, f, &grant)
+		if err == nil && acquired && platformAction {
+			result := tx.Model(&invocationRow{}).Where("tenant_id=? AND invocation_id=? AND shared_dispatch_account IS NULL", f.TenantID, f.InvocationID).
+				UpdateColumn(SharedDispatchAccountColumn, payer)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return aicapability.ErrSharedPlatformSendStopped
+			}
+		}
 		return err
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	return err == nil && acquired, err
@@ -236,6 +273,12 @@ func validStoredCommerceGrant(grant aicapability.InvocationTaskBudget, f aicapab
 	}
 	if f.BillingMode == aicapability.ModelUsageOnly {
 		return true
+	}
+	if f.PromptKey == aicapability.CommerceDecisionSchemaV2 {
+		cost, ok := commerceReferenceCost(f, grant, false)
+		if !ok || cost > grant.MaxCostMicros {
+			return false
+		}
 	}
 	upper, err := f.OfficialTariff.ReserveTextMicropoints(f.MaximumPromptTokens, f.MaximumCompletionTokens)
 	return err == nil && upper <= grant.MaxMicropoints

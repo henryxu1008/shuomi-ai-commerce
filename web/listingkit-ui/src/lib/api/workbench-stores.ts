@@ -219,10 +219,11 @@ export async function listWorkbenchStores(
 export async function getWorkbenchStore(
   storeId: string,
   expectedOrganizationId: string,
+  signal?: AbortSignal,
 ): Promise<WorkbenchStore> {
   return requestWorkbenchStores(
     storePath(storeId),
-    { method: "GET" },
+    { method: "GET", signal, cache: "no-store", redirect: "error" },
     workbenchStoreSchema,
     200,
     expectedOrganizationId,

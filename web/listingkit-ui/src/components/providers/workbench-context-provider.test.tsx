@@ -46,6 +46,7 @@ function ContextProbe() {
       <p>organization:{context.effectiveOrganization?.name ?? "none"}</p>
       <p>roles:{context.roles.join(",") || "none"}</p>
       <p>enterprise-funding:{String(context.effectiveOrganization?.capabilities?.storeServiceEnterpriseFunding === true)}</p>
+      <p>analysis:{String(context.imageAnalysisAvailable)}</p>
       <p>selection:{String(context.selectionRequired)}</p>
       <p>switching:{String(context.isSwitching)}</p>
       <button onClick={() => context.switchOrganization("org-b")}>switch</button>
@@ -109,6 +110,17 @@ function createQueryClient() {
 }
 
 describe("WorkbenchContextProvider", () => {
+  it("drops single-image availability when the next organization has no such flag", async () => {
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ ...ORG_A_CONTEXT, imageAnalysisAvailable: true }))
+      .mockResolvedValueOnce(Response.json(ORG_B_CONTEXT)));
+    renderProvider();
+    expect(await screen.findByText("analysis:true")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "switch" }));
+    expect(await screen.findByText("organization:星海贸易")).toBeVisible();
+    expect(screen.getByText("analysis:false")).toBeVisible();
+  });
+
   it.each(["same", "organization", "role", "user", "new key"])("reconciles the persisted template scope on first load: %s", async change => {
     vi.stubGlobal("crypto", webcrypto);
     const permissions = ["workbench.agent.configure"];
@@ -184,7 +196,7 @@ describe("WorkbenchContextProvider", () => {
     vi.stubGlobal("fetch",vi.fn<typeof fetch>().mockResolvedValue(Response.json(ORG_A_CONTEXT)));
     function PendingProbe(){
       const context=useWorkbenchContext();
-      return <><p>pending:{context.pendingSupplyIntent?.key??"none"}</p><p>ready:{String(context.supplyIntentReady)}</p><button onClick={()=>expect(context.setPendingSupplyIntent({...prior,key:importIds.base})).toBe(false)}>new save</button></>;
+      return <><p>pending:{context.pendingSupplyIntent?.key??"none"}</p><p>ready:{String(context.supplyIntentReady)}</p><button onClick={()=>expect(context.setPendingSupplyIntent({...prior,key:importIds.base},null)).toBe(false)}>new save</button></>;
     }
     try{
       render(<QueryClientProvider client={createQueryClient()}><WorkbenchContextProvider><PendingProbe/></WorkbenchContextProvider></QueryClientProvider>);
@@ -192,6 +204,31 @@ describe("WorkbenchContextProvider", () => {
       await userEvent.click(screen.getByRole("button",{name:"new save"}));
       expect(sessionStorage.getItem("listingkit.supply.intent")).toBe(raw);
       expect(screen.getByText(`pending:${prior.key}`)).toBeInTheDocument();
+    }finally{sessionStorage.clear()}
+  });
+  it("keeps a shared denial while checking the original request slot; clearing it requires the original request",async()=>{
+    const prior=unresolvedLocalTargetFixture().intent;
+    sessionStorage.setItem("listingkit.supply.intent",JSON.stringify(prior));
+    vi.stubGlobal("fetch",vi.fn<typeof fetch>().mockResolvedValue(Response.json(ORG_A_CONTEXT)));
+    function Probe(){
+      const ctx=useWorkbenchContext(), intent=ctx.pendingSupplyIntent;
+      if(!intent)return <p>empty:{String(ctx.deniedSupplyIntent===null)}</p>;
+      return <>
+        <p>denied:{String(ctx.deniedSupplyIntent===intent)}</p>
+        <button onClick={()=>ctx.setDeniedSupplyIntent(intent)}>record refusal</button>
+        <button onClick={()=>expect(ctx.setPendingSupplyIntent({...intent},intent)).toBe(true)}>check original</button>
+        <button onClick={()=>expect(ctx.setPendingSupplyIntent(null,{...intent,key:importIds.base})).toBe(false)}>release different</button>
+        <button onClick={()=>expect(ctx.setPendingSupplyIntent(null,intent)).toBe(true)}>release original</button>
+      </>;
+    }
+    try{
+      render(<QueryClientProvider client={createQueryClient()}><WorkbenchContextProvider><Probe/></WorkbenchContextProvider></QueryClientProvider>);
+      await userEvent.click(await screen.findByRole("button",{name:"record refusal"}));await screen.findByText("denied:true");
+      await userEvent.click(screen.getByRole("button",{name:"check original"}));
+      await userEvent.click(screen.getByRole("button",{name:"release different"}));
+      expect(screen.getByText("denied:true")).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button",{name:"release original"}));await screen.findByText("empty:true");
+      expect(sessionStorage.getItem("listingkit.supply.intent")).toBeNull();
     }finally{sessionStorage.clear()}
   });
   it("selects the funding projection from the effective grant and replaces it after switching", async () => {

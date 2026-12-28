@@ -77,6 +77,15 @@ export const taskMetrics = z.discriminatedUnion("status", [
 
 export type TaskCounts = Extract<z.infer<typeof taskMetrics>, { status: "complete" }>["counts"];
 
+export const cockpitMetricsFilter = z.strictObject({
+  startDate: z.iso.date(),
+  endDate: z.iso.date(),
+  storeIds: z.array(z.string().refine(isAcquisitionUUID)).min(1).max(500)
+    .refine(ids => new Set(ids).size === ids.length),
+}).refine(({startDate, endDate}) => startDate >= "0001-01-01" && startDate <= endDate &&
+  Date.parse(endDate) - Date.parse(startDate) < 30 * 86400000);
+export type CockpitMetricsFilter = z.infer<typeof cockpitMetricsFilter>;
+
 export function isCockpitMetricsQuery(url: URL, maxStores = 500) {
   if (url.search.length >= 16000 || /%(?![0-9A-Fa-f]{2})/.test(url.search)) return false;
   const query = url.searchParams;

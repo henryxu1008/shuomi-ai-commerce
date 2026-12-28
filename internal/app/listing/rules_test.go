@@ -22,6 +22,10 @@ type rulesFixture struct {
 	changed bool
 }
 
+func (s *rulesFixture) StageMerchantCurrent(ctx context.Context, scope collection.Scope, expected storecenter.ProductMerchantBinding) bool {
+	got, err := s.ReadTargetMerchant(ctx, scope, expected.StoreID)
+	return err == nil && expected == got
+}
 func (s *rulesFixture) ReadTargetMerchant(_ context.Context, scope collection.Scope, storeID string) (storecenter.ProductMerchantBinding, error) {
 	if scope.OrganizationID != s.binding.OrganizationID || storeID != s.binding.StoreID {
 		return storecenter.ProductMerchantBinding{}, record.ErrForbidden

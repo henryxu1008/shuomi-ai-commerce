@@ -15,12 +15,13 @@ import (
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 )
 
 func TestProvisionLocalApplicationsCreatesAPIAndOIDCApps(t *testing.T) {
 	var apiBody map[string]any
 	var oidcBody map[string]any
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		requireAuth(t, r)
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/management/v1/projects/project-1/roles/_search":
@@ -108,7 +109,7 @@ func TestProvisionLocalApplicationsCreatesAPIAndOIDCApps(t *testing.T) {
 func TestProvisionLocalApplicationsReusesAppsByStableName(t *testing.T) {
 	createCalls := 0
 	updateCalls := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		requireAuth(t, r)
 		switch r.URL.Path {
 		case "/management/v1/projects/project-1/roles/_search":
@@ -200,7 +201,7 @@ func TestProvisionLocalApplicationsValidatesBasicAndRotatesMissingSecrets(t *tes
 		t.Run(tt.name, func(t *testing.T) {
 			rotated := false
 			currentAuthMethod := tt.authMethod
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				requireAuth(t, r)
 				switch r.URL.Path {
 				case "/management/v1/projects/project-1/roles/_search":
@@ -288,7 +289,7 @@ func TestProvisionLocalApplicationsRejectsNonLocalIssuerOrRedirect(t *testing.T)
 
 func TestGrantLocalOperatorUsesVerifiedIdentity(t *testing.T) {
 	var grantBody map[string]any
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		requireAuth(t, r)
 		switch r.URL.Path {
 		case "/management/v1/users/grants/_search":
@@ -333,7 +334,7 @@ func TestGrantLocalOperatorIsIdempotentAndAddsAdminOnlyWhenRequested(t *testing.
 		t.Run(tt.name, func(t *testing.T) {
 			createCalls := 0
 			updateCalls := 0
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				requireAuth(t, r)
 				switch r.URL.Path {
 				case "/management/v1/users/grants/_search":
@@ -397,7 +398,7 @@ func TestGrantLocalOperatorRejectsUnverifiedIdentityAndArbitraryRole(t *testing.
 func TestProvisionerErrorsDoNotEchoTokensOrProviderSecrets(t *testing.T) {
 	const managementToken = "management-token-secret"
 	const providerSecret = "returned-client-secret"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = w.Write([]byte(`{"message":"` + providerSecret + `"}`))
 	}))
@@ -420,7 +421,7 @@ func TestProvisionerErrorsDoNotEchoTokensOrProviderSecrets(t *testing.T) {
 
 func TestProvisionCreatesMissingRolesOnExistingProject(t *testing.T) {
 	var createdRoles []string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		requireAuth(t, r)
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/management/v1/projects/_search":
@@ -475,7 +476,7 @@ func TestProvisionCreatesMissingRolesOnExistingProject(t *testing.T) {
 }
 
 func TestProvisionFailsWhenProjectIsMissingAndCreateProjectIsFalse(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/management/v1/projects/_search":
 			writeJSON(t, w, map[string]any{"result": []any{}})
@@ -497,7 +498,7 @@ func TestProvisionFailsWhenProjectIsMissingAndCreateProjectIsFalse(t *testing.T)
 
 func TestProvisionCreatesProjectWhenEnabled(t *testing.T) {
 	var createProjectBody map[string]any
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/management/v1/projects/_search":
 			writeJSON(t, w, map[string]any{"result": []any{}})
@@ -563,7 +564,7 @@ func TestProvisionLocalMultiOrganizationAcceptanceNormalizesAndCreatesOfficialMo
 	var organizations []organization
 	var projectGrants []projectGrant
 	var authorizations []authorization
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		requireAuth(t, r)
 		switch r.URL.Path {
 		case "/v2/organizations/_search":
@@ -763,7 +764,7 @@ func TestProvisionLocalMultiOrganizationAcceptanceFailsClosedOnInvalidSpec(t *te
 
 func TestProvisionLocalMultiOrganizationAcceptanceErrorsAndResultsAreSecretSafe(t *testing.T) {
 	const managementSecret = "management-secret-that-must-not-appear"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "provider-response-secret-that-must-not-appear", http.StatusInternalServerError)
 	}))
 	defer server.Close()
@@ -789,7 +790,7 @@ func TestProvisionLocalMultiOrganizationAcceptanceErrorsAndResultsAreSecretSafe(
 }
 
 func TestEnsureAcceptanceOrganizationUsesProviderIDFromExactNameMatch(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		requireAuth(t, r)
 		body := decodeTestJSONMap(t, r)
 		queries, _ := body["queries"].([]any)
@@ -822,7 +823,7 @@ func TestProvisionLocalMultiOrganizationAcceptanceActivatesAndReadsBackExactStat
 	authorizationRoles := map[string][]string{"managed-org-a": {"old_role"}, "managed-org-b": {"old_role"}}
 	listCounts := make(map[string]int)
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		requireAuth(t, r)
 		switch {
 		case r.URL.Path == "/v2/organizations/_search":
@@ -931,7 +932,7 @@ func TestProvisionLocalMultiOrganizationAcceptanceRecoversCreateConflictsByReadB
 	authorizations := make(map[string]authorizationRecord)
 	failAuthorizationBOnce := true
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		requireAuth(t, r)
 		switch r.URL.Path {
 		case "/v2/organizations/_search":
@@ -1037,7 +1038,7 @@ func TestEnsureAcceptanceOrganizationHandlesConcurrentCreateConflict(t *testing.
 	created := false
 	createCalls := 0
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		requireAuth(t, r)
 		switch r.URL.Path {
 		case "/v2/organizations/_search":
@@ -1130,7 +1131,7 @@ func TestEnsureAcceptanceOrganizationRetriesEventuallyConsistentReadBack(t *test
 	created := false
 	postCreateReads := 0
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		requireAuth(t, r)
 		switch r.URL.Path {
 		case "/v2/organizations/_search":
@@ -1169,7 +1170,7 @@ func TestEnsureProjectGrantRetriesEventuallyConsistentReadBack(t *testing.T) {
 	created := false
 	postCreateReads := 0
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		requireAuth(t, r)
 		switch r.URL.Path {
 		case "/zitadel.project.v2.ProjectService/ListProjectGrants":
@@ -1206,7 +1207,7 @@ func TestEnsureAuthorizationRetriesEventuallyConsistentReadBack(t *testing.T) {
 	created := false
 	postCreateReads := 0
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		requireAuth(t, r)
 		switch r.URL.Path {
 		case "/zitadel.authorization.v2.AuthorizationService/ListAuthorizations":
@@ -1568,7 +1569,7 @@ func TestAuthorizationPaginationContract(t *testing.T) {
 func newTestPagedServer(t *testing.T, path, paginationField string, responses []any) (*httptest.Server, *[]int) {
 	t.Helper()
 	offsets := make([]int, 0, len(responses))
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		requireAuth(t, r)
 		if r.Method != http.MethodPost || r.URL.Path != path {
 			t.Errorf("paged request = %s %s, want POST %s", r.Method, r.URL.Path, path)

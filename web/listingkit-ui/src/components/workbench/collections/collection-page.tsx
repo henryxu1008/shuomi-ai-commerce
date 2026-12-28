@@ -7,7 +7,7 @@ import type {ResearchSelection} from "@/lib/contracts/market-research";
 import {OfflineDiagnosticPanel} from "../shein-diagnostic/offline-panel";
 import {DescriptionView} from "../description-view";
 import {SourceQuotes,VariantSourcePrice} from "./source-quotes";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {useRouter} from "next/navigation";
@@ -17,15 +17,16 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Table, TableHeader, TableHead, TableBody, TableRow, TableCell } from "@/components/ui/table";
-import { CollectionAPIError, readCollectionBatch, listCollectionBatches, listCollectionItems, listOwnProducts, readCollectionItem, type CollectionScope, type CollectionIntent } from "@/lib/api/product-collection";
-import { collectionID, type CollectionBatch, type CollectionItem, type CollectionDetail, type CollectionCommand } from "@/lib/contracts/product-collection";
+import { CollectionAPIError, readCollectionBatch, listCollectionBatches, listCollectionItems, listOwnProducts, readCollectionItem, type CollectionScope } from "@/lib/api/product-collection";
+import { canStartTransfer, collectionID, type CollectionBatch, type CollectionItem, type CollectionDetail, type CollectionCommand } from "@/lib/contracts/product-collection";
 import { availableDataServiceEntries, findConsoleRoute } from "@/lib/workbench/console-navigation";
 import type { ConsolePrimaryCapabilities } from "@/lib/workbench/console-primary-entry";
 import { useListingCommand } from "../listing/use-listing-command";
 import { ListingCommandFeedback } from "../listing/command-feedback";
 import { transferReceiptSchema } from "@/lib/contracts/supply-chain";
 import { ExcelImportForm } from "./excel-import-form";
-import { useCollectionCommand } from "./use-collection-command";
+import { collectionAccessDenied, useCollectionCommand } from "./use-collection-command";
+import { CollectionCommandError, CollectionCommandFeedback } from "./collection-command-feedback";
 import { cn } from "@/lib/utils/cn";
 import { ConsolePage, ConsoleState } from "../console/console-page";
 
@@ -106,6 +107,7 @@ function ScopedCollectionPage({ scope,offlineAvailable,agentAvailable,supplyAvai
   const [loading, setLoading] = useState(true);
   const [readBusy, setBusy] = useState(!!initialItemId);
   const [readError, setError] = useState<string | null>(null);
+  const [readDenied,setReadDenied]=useState(false);
   const [notice, setNotice] = useState("");
   const [transferred,setTransferred]=useState<string|null>(null);
   const [dialog, setDialog] = useState<"manage" | "import" | "rename" | "archive-batch" | "move" | "archive-item" | "detail" | "transfer" | null>(null);
@@ -122,16 +124,26 @@ function ScopedCollectionPage({ scope,offlineAvailable,agentAvailable,supplyAvai
   const inFlight = useRef(false);
   const commandAbort = useRef<AbortController | null>(null);
   const canManage = context.permissions.includes("workbench.collection.manage");
-  const foreignPending = !!pending && (pending.userId !== scope.userId || pending.organizationId !== scope.organizationId);
   const supply=useListingCommand(scope,(result,intent)=>{
     if(intent.route!=="transfer"){setNotice("已核实原供应链操作");return;}
     const receipt=transferReceiptSchema.parse(result);setTransferred(receipt.preparation.id);setDialog(null);setNotice(`已转入待上传，共 ${receipt.preparation.count} 件商品。`);
   });
-  const commands=useCollectionCommand(scope,()=>{setDialog(null);setNotice("已保存");refresh()},readBusy||supply.busy||!!supply.pending);
+  const commands=useCollectionCommand(scope,()=>{setDialog(null);setNotice("已保存");refresh()},readBusy||supply.busy||!!supply.pending,readDenied);
   const busy=readBusy||commands.busy;
-  const error=commands.error??readError;
   const transferBlocked=busy||!!pending||!context.collectionIntentReady||supply.busy||!!supply.pending||!supply.ready||!context.permissions.includes("workbench.supply.manage");
-  const writeBlocked = busy || !!pending || !context.collectionIntentReady || supply.busy || !!supply.pending || !canManage;
+  const writeBlocked = commands.locked;
+  const commandDialog = !!dialog && dialog !== "transfer" && dialog !== "detail";
+  const readGeneration=useRef(0);
+  const withdrawRead=useCallback((failure:unknown)=>{
+    const code=codeOf(failure);
+    if(!collectionAccessDenied(code)&&!(failure instanceof CollectionAPIError&&(failure.status===401||failure.status===403)))return false;
+    // A list started before this refusal cannot grant access to the old request.
+    readGeneration.current++;
+    setReadDenied(true);setError(code);setDialog(null);setLoading(false);
+    setTotal(undefined);setNext(undefined);setBatches([]);setItems([]);
+    setDetail(null);setSelectedBatch(null);setSelectedItem(null);
+    return true;
+  },[]);
 
   useEffect(() => { alive.current = true; return () => { alive.current = false; commandAbort.current?.abort(); }; }, []);
   useEffect(() => context.registerOrganizationSwitchGuard(() => !inFlight.current), [context]);
@@ -139,33 +151,35 @@ function ScopedCollectionPage({ scope,offlineAvailable,agentAvailable,supplyAvai
     const controller = new AbortController();
     let current = true;
     const query = { keyword, after, limit: 50 };
+    const generation=readGeneration.current;
     const request = tab === "own" ? listOwnProducts(scope, query, controller.signal) : batchId ? listCollectionItems(scope, batchId, query, controller.signal) : listCollectionBatches(scope, query, controller.signal);
     void request.then(page => {
-      if (!current) return;
+      if (!current||generation!==readGeneration.current) return;
       if (tab === "batches" && !batchId) setBatches(page.items as CollectionBatch[]);
       else setItems(page.items as CollectionItem[]);
-      setTotal(page.total); setNext(page.nextCursor); setError(null);
+      setTotal(page.total); setNext(page.nextCursor); setError(null);setReadDenied(false);
     }).catch((failure: unknown) => {
-      if (!current) return;
+      if (!current||generation!==readGeneration.current||withdrawRead(failure)) return;
       setTotal(undefined);
       setNext(undefined);
       setError(codeOf(failure));
     }).finally(() => { if (current) setLoading(false); });
     return () => { current = false; controller.abort(); };
-  }, [scope, tab, batchId, keyword, after, reload]);
+  }, [scope, tab, batchId, keyword, after, reload,withdrawRead]);
   useEffect(()=>{
     if(!initialItemId)return;
+    const generation=readGeneration.current;
     const controller=new AbortController();let current=true;
     void readCollectionItem(scope,initialItemId,controller.signal).then(value=>{
-      if(!current)return;
+      if(!current||generation!==readGeneration.current)return;
       if(value.item.source.kind==="own"){replace(`/workbench/data/mine/own/${value.item.id}`);return;}
       setDialog("detail");
       setDetail(value);setSelectedItem(value.item);setBatchId(value.item.batchId);
-    }).catch(failure=>{if(current){setDetailFailure(codeOf(failure));setDialog("detail")}}).finally(()=>{if(current)setBusy(false);});
+    }).catch(failure=>{if(current&&generation===readGeneration.current&&!withdrawRead(failure)){setDetailFailure(codeOf(failure));setDialog("detail")}}).finally(()=>{if(current)setBusy(false);});
     return ()=>{current=false;controller.abort();};
-  },[scope,initialItemId,replace]);
+  },[scope,initialItemId,replace,withdrawRead]);
 
-  useEffect(()=>{if(!initialTransferSelection||!initialBatchId||!supplyAvailable)return;const controller=new AbortController();void readCollectionBatch(scope,initialBatchId,controller.signal).then(batch=>{if(!controller.signal.aborted){if(!batch.supplyTransferSupported||batch.archivedAt){setError("INVALID_REQUEST");return;}setSelectedBatch(batch);setDialog("transfer");}}).catch(()=>{if(!controller.signal.aborted)setError("NOT_FOUND");});return()=>controller.abort();},[scope,initialBatchId,initialTransferSelection,supplyAvailable]);
+  useEffect(()=>{if(!initialTransferSelection||!initialBatchId||!supplyAvailable)return;const controller=new AbortController(),generation=readGeneration.current;void readCollectionBatch(scope,initialBatchId,controller.signal).then(batch=>{if(!controller.signal.aborted&&generation===readGeneration.current){if(batch.id!==initialBatchId||!canStartTransfer(batch)){setError("INVALID_REQUEST");return;}setSelectedBatch(batch);setDialog("transfer");}}).catch(failure=>{if(!controller.signal.aborted&&generation===readGeneration.current&&!withdrawRead(failure))setError("NOT_FOUND");});return()=>controller.abort();},[scope,initialBatchId,initialTransferSelection,supplyAvailable,withdrawRead]);
   function refresh() { setLoading(true); setReload(value => value + 1); }
   function applySearch(value: string) {
     setAfter(undefined);
@@ -173,24 +187,26 @@ function ScopedCollectionPage({ scope,offlineAvailable,agentAvailable,supplyAvai
     refresh();
   }
   function changeView(nextTab: "batches" | "own", selected: string | null = null) { setTab(nextTab); setBatchId(selected); setAfter(undefined); setKeyword(""); setSearch(""); refresh(); setItems([]); setError(null); }
-  async function command(input:CollectionCommand,original?:CollectionIntent,verify=false){
+  async function command(input:CollectionCommand){
     if(inFlight.current)return;
-    return commands.run(input,original,verify);
+    return commands.run(input);
   }
   async function showDetail(item: CollectionItem) {
     if (inFlight.current || commands.busy) return;
     const controller = new AbortController(); commandAbort.current = controller;
     setSelectedItem(item); setDetail(null); setDetailFailure(null); setDialog("detail"); setBusy(true); inFlight.current = true; setError(null);
-    try { const value = await readCollectionItem(scope, item.id, controller.signal); if (alive.current) setDetail(value); }
-    catch (failure) { if (alive.current) setDetailFailure(codeOf(failure)); }
+    const generation=readGeneration.current;
+    try { const value = await readCollectionItem(scope, item.id, controller.signal); if (alive.current&&generation===readGeneration.current) setDetail(value); }
+    catch (failure) { if (alive.current&&generation===readGeneration.current&&!withdrawRead(failure)) setDetailFailure(codeOf(failure)); }
     finally { inFlight.current = false; if (alive.current) setBusy(false); }
   }
   async function showMove(item:CollectionItem,after?:string){
     if(inFlight.current||commands.busy)return;
     const controller=new AbortController();commandAbort.current=controller;
     setSelectedItem(item);setTargetBatch("");setBatches([]);setMoveAfter(after);setMoveNext(undefined);setDialog("move");setBusy(true);inFlight.current=true;setError(null);
-    try{const page=await listCollectionBatches(scope,{after,limit:100},controller.signal);if(alive.current){setBatches(page.items);setMoveNext(page.nextCursor);}}
-    catch(failure){if(alive.current)setError(codeOf(failure));}
+    const generation=readGeneration.current;
+    try{const page=await listCollectionBatches(scope,{after,limit:100},controller.signal);if(alive.current&&generation===readGeneration.current){setBatches(page.items);setMoveNext(page.nextCursor);}}
+    catch(failure){if(alive.current&&generation===readGeneration.current&&!withdrawRead(failure))setError(codeOf(failure));}
     finally{inFlight.current=false;if(commandAbort.current===controller)commandAbort.current=null;if(alive.current)setBusy(false);}
   }
   const displayingItems = tab === "own" || !!batchId;
@@ -218,8 +234,8 @@ function ScopedCollectionPage({ scope,offlineAvailable,agentAvailable,supplyAvai
     </Card>
     {supplyAvailable ? <ListingCommandFeedback state={supply} /> : null}
     {transferred ? <Button asChild variant="outline" className="mb-4"><Link href={`/workbench/listing/waiting?preparation=${transferred}`}>查看待上传</Link></Button> : null}
-    {foreignPending ? <ConsoleState kind="unavailable" title="原身份下有待核实的操作">请回到原身份与企业后核实，操作键：{pending?.key}</ConsoleState> : pending ? <Card className="mb-4 space-y-3 border-border bg-muted p-4"><h2 className="font-semibold">结果待核实</h2><p className="break-all text-sm">操作键：{pending.key}</p><div className="flex gap-2"><Button disabled={busy} onClick={() => void command(pending.command, pending, true)}>核实原操作</Button>{error === "NOT_FOUND" ? <Button disabled={busy} variant="outline" onClick={() => void command(pending.command, pending)}>重试原请求</Button> : null}</div></Card> : null}
-    {error && error !== "OUTCOME_UNKNOWN" ? <p role="alert" className="mb-4 text-sm text-destructive">{failureText[error] ?? "暂时无法完成请求，请刷新或核实原操作。"}</p> : null}
+    <CollectionCommandFeedback state={commands} checkingBlocked={readBusy} showError={!commandDialog}/>
+    {readError ? <p role="alert" className="mb-4 text-sm text-destructive">{pending?"当前列表读取失败。":null}<span>{failureText[readError] ?? "暂时无法完成请求，请刷新后重试。"}</span></p> : null}
     {notice ? <p role="status" className="mb-4 break-all text-sm text-success-foreground">{notice}</p> : null}
     <Card className="overflow-hidden rounded-xl border-border">
       <div className="flex items-center justify-between border-b border-border px-5 py-4">
@@ -236,10 +252,11 @@ function ScopedCollectionPage({ scope,offlineAvailable,agentAvailable,supplyAvai
         </div>
       ) : displayingItems ?
         <Table><TableHeader className="bg-muted"><TableRow><TableHead>商品</TableHead><TableHead>来源</TableHead><TableHead>保存时间</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{items.map(item => <TableRow key={item.id}><TableCell>{item.source.kind==="own"?<Link className="flex items-center gap-3 text-left" href={`/workbench/data/mine/own/${item.id}`} prefetch={false}>{item.thumbnailUrl ? <Image unoptimized src={`/api/image-proxy?url=${encodeURIComponent(item.thumbnailUrl)}`} width={56} height={56} className="rounded-md object-cover" alt="" /> : <span aria-hidden="true" className="h-14 w-14 rounded-md bg-muted" />}<span><span className="block max-w-sm font-medium">{item.title || "未命名商品"}</span><span className="text-xs text-muted-foreground">{item.source.productKey}</span></span></Link>:<button className="flex items-center gap-3 text-left" onClick={() => void showDetail(item)}>{item.thumbnailUrl ? <Image unoptimized src={`/api/image-proxy?url=${encodeURIComponent(item.thumbnailUrl)}`} width={56} height={56} className="rounded-md object-cover" alt="" /> : <span aria-hidden="true" className="h-14 w-14 rounded-md bg-muted" />}<span><span className="block max-w-sm font-medium">{item.title || "未命名商品"}</span><span className="text-xs text-muted-foreground">{item.source.productKey}</span></span></button>}</TableCell><TableCell>{kindLabels[item.source.kind]}</TableCell><TableCell>{date(item.createdAt)}</TableCell><TableCell><div className="flex gap-2">{item.source.kind==="own"?<Button asChild size="sm" variant="outline"><Link href={`/workbench/data/mine/own/${item.id}`} prefetch={false}>查看</Link></Button>:<Button size="sm" variant="outline" onClick={() => void showDetail(item)}>查看</Button>}{item.source.kind!=="own"?<Button asChild size="sm" variant="ghost"><Link prefetch={false} href={savedCollectionHref(item.batchId,item.id)}>只看已保存资料</Link></Button>:null}<Button size="sm" variant="ghost" disabled={writeBlocked} onClick={() => void showMove(item)}>移动批次</Button><Button size="sm" variant="ghost" disabled={writeBlocked} onClick={() => { setSelectedItem(item); setDialog("archive-item"); }}>归档</Button></div></TableCell></TableRow>)}</TableBody></Table> :
-        <Table><TableHeader className="bg-muted"><TableRow><TableHead>批次名称</TableHead><TableHead>来源方式</TableHead><TableHead>商品总量</TableHead><TableHead>创建时间</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{batches.map(batch => <TableRow key={batch.id}><TableCell><button className="font-medium text-foreground hover:text-primary" onClick={() => changeView("batches", batch.id)}>{batch.name}</button></TableCell><TableCell><span className="rounded-full bg-success px-3 py-1 text-xs text-success-foreground">{kindLabels[batch.kind]}</span></TableCell><TableCell>{batch.count}</TableCell><TableCell>{date(batch.createdAt)}</TableCell><TableCell><div className="flex gap-2">{supplyAvailable && (batch.supplyTransferSupported || batch.kind==="sds_template") ? <Button size="sm" variant="outline" title={!batch.supplyTransferSupported && batch.kind==="sds_template"?"SDS 模板须先定制成品，再转入待上传":undefined} disabled={transferBlocked || batch.count===0 || !batch.supplyTransferSupported} onClick={()=>{setSelectedBatch(batch);setDialog("transfer")}}>转入待上传</Button> : null}<Button size="sm" variant="outline" onClick={() => changeView("batches", batch.id)}>查看商品</Button><Button size="sm" variant="ghost" disabled={writeBlocked} onClick={() => { setSelectedBatch(batch); setName(batch.name); setDialog("rename"); }}>重命名</Button><Button size="sm" variant="ghost" disabled={writeBlocked} onClick={() => { setSelectedBatch(batch); setDialog("archive-batch"); }}>归档</Button></div></TableCell></TableRow>)}</TableBody></Table>}
+        <Table><TableHeader className="bg-muted"><TableRow><TableHead>批次名称</TableHead><TableHead>来源方式</TableHead><TableHead>商品总量</TableHead><TableHead>创建时间</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{batches.map(batch => <TableRow key={batch.id}><TableCell><button className="font-medium text-foreground hover:text-primary" onClick={() => changeView("batches", batch.id)}>{batch.name}</button></TableCell><TableCell><span className="rounded-full bg-success px-3 py-1 text-xs text-success-foreground">{kindLabels[batch.kind]}</span></TableCell><TableCell>{batch.count}</TableCell><TableCell>{date(batch.createdAt)}</TableCell><TableCell><div className="flex gap-2">{supplyAvailable && (canStartTransfer(batch) || batch.kind==="sds_template") ? <Button size="sm" variant="outline" title={!canStartTransfer(batch) && batch.kind==="sds_template"?"SDS 模板须先定制成品，再转入待上传":undefined} disabled={transferBlocked || !canStartTransfer(batch)} onClick={()=>{setSelectedBatch(batch);setDialog("transfer")}}>转入待上传</Button> : null}<Button size="sm" variant="outline" onClick={() => changeView("batches", batch.id)}>查看商品</Button><Button size="sm" variant="ghost" disabled={writeBlocked} onClick={() => { setSelectedBatch(batch); setName(batch.name); setDialog("rename"); }}>重命名</Button><Button size="sm" variant="ghost" disabled={writeBlocked} onClick={() => { setSelectedBatch(batch); setDialog("archive-batch"); }}>归档</Button></div></TableCell></TableRow>)}</TableBody></Table>}
       <div className="flex justify-end gap-2 border-t border-border p-4"><Button size="sm" variant="outline" disabled={!after || loading} onClick={() => { setAfter(undefined); setLoading(true); }}>首页</Button><Button size="sm" variant="outline" disabled={!next || loading} onClick={() => { setAfter(next); setLoading(true); }}>下一页</Button></div>
     </Card>
-    {dialog ? <CollectionDialog title={dialog === "import" ? "Excel 导入自有商品" : dialog === "transfer" ? "转入待上传" : dialog === "manage" ? "批次管理" : dialog === "rename" ? "重命名批次" : dialog === "move" ? "移动批次" : dialog === "detail" ? "原始商品资料" : "归档确认"} onClose={() => { if (!busy) setDialog(null); }}>
+    {dialog ? <CollectionDialog title={dialog === "import" ? "Excel 导入自有商品" : dialog === "transfer" ? "转入待上传" : dialog === "manage" ? "批次管理" : dialog === "rename" ? "重命名批次" : dialog === "move" ? "移动批次" : dialog === "detail" ? "原始商品资料" : "归档确认"} onClose={() => { if (!busy) { if (commandDialog) commands.dismissLockNotice(); setDialog(null); } }}>
+      {commandDialog && <CollectionCommandError error={commands.error}/>}
       {dialog === "manage" ? <><p className="text-sm text-muted-foreground">批次可重命名或归档，原始商品资料保留。</p><form className="flex gap-3" onSubmit={event => { event.preventDefault(); void command({ action: "create_batch", name }); }}><Input aria-label="新批次名称" placeholder="输入新批次名称" value={name} onChange={event => setName(event.target.value)} /><Button type="submit" disabled={writeBlocked || !name.trim()}>新建批次</Button></form><div className="flex flex-wrap gap-2">{batches.map(batch => <Button key={batch.id} variant="outline" disabled={writeBlocked} onClick={() => { setSelectedBatch(batch); setName(batch.name); setDialog("rename"); }}>{batch.name} · 重命名</Button>)}</div></> : null}
       {dialog === "rename" && selectedBatch ? <form className="space-y-4" onSubmit={event => { event.preventDefault(); void command({ action: "rename_batch", batchId: selectedBatch.id, expectedRevision: selectedBatch.revision, name }); }}><Input aria-label="批次名称" value={name} onChange={event => setName(event.target.value)} /><Button type="submit" disabled={writeBlocked || !name.trim()}>保存名称</Button></form> : null}
       {dialog === "archive-batch" && selectedBatch ? <><p>归档“{selectedBatch.name}”后将从列表隐藏，原始资料和发布记录保留。</p>{selectedBatch.kind === "amazon_data" ? <p>若此批次来自服务端抓取，归档不会取消原任务，后续结果仍会保存；需要停止时请取消原任务。</p> : null}<Button disabled={writeBlocked} onClick={() => void command({ action: "archive_batch", batchId: selectedBatch.id, expectedRevision: selectedBatch.revision })}>确认归档</Button></> : null}

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { collectionID } from "../contracts/product-collection";
 import { colorSplitPlanSchema,SUPPLY_MAX_BYTES } from "../contracts/supply-chain";
-import { requiresDraftPurpose,supplyIntentRequestSchema } from "./supply-chain";
+import { supplyIntentRequestSchema } from "./supply-chain";
 import type { SupplyIntent } from "./supply-chain";
 
 const storageKey="listingkit.supply.intent";
@@ -24,12 +24,22 @@ export function parseSupplyIntent(raw:string|null):SupplyIntent|null{
 export function loadSupplyIntent():SupplyIntent|null{
  try{return parseSupplyIntent(sessionStorage.getItem(storageKey))}catch{return null}
 }
-export function saveSupplyIntent(intent:SupplyIntent|null):boolean{
+// All panels in this tab share one sessionStorage entry. Check and update
+// it synchronously. A late read must not replace or clear another command.
+export function saveSupplyIntent(intent:SupplyIntent|null,expected:SupplyIntent|null=null):boolean{
  try{
+  const stored=sessionStorage.getItem(storageKey);
+  if(expected===null){
+   if(stored!==null || intent===null)return false;
+   const raw=JSON.stringify(intent);
+   if(!parseSupplyIntent(raw))return false;
+   sessionStorage.setItem(storageKey,raw);
+   return true;
+  }
+  const prior=parseSupplyIntent(stored);
+  const original=parseSupplyIntent(JSON.stringify(expected));
+  if(!prior||!original||JSON.stringify(prior)!==JSON.stringify(original))return false;
   if(intent===null){sessionStorage.removeItem(storageKey);return true}
-  const raw=JSON.stringify(intent),next=parseSupplyIntent(raw);if(!next)return false;
-  const prior=parseSupplyIntent(sessionStorage.getItem(storageKey));
-  if(prior&&requiresDraftPurpose(prior)&&JSON.stringify(prior)!==JSON.stringify(next))return false;
-  sessionStorage.setItem(storageKey,raw);return true;
+  return JSON.stringify(prior)===JSON.stringify(parseSupplyIntent(JSON.stringify(intent)));
  }catch{return false}
 }

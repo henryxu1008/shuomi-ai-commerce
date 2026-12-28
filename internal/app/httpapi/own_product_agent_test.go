@@ -15,7 +15,7 @@ import (
 
 func TestOwnContentAgentRoutesKeepExplicitFreshBoundaries(t *testing.T) {
 	routes := ownContentAgentRoutes(nil)
-	require.Len(t, routes, 5)
+	require.Len(t, routes, 6)
 	for _, r := range routes {
 		require.Equal(t, "product-agent", r.Module)
 		require.Equal(t, httproute.AuthPolicyVerifiedIdentity, r.AuthPolicy)
@@ -25,7 +25,12 @@ func TestOwnContentAgentRoutesKeepExplicitFreshBoundaries(t *testing.T) {
 			require.Equal(t, authz.PermissionWorkbenchCollectionRead, r.Permission)
 		} else {
 			require.Equal(t, authz.PermissionLocalAgentWrite, r.Permission)
-			require.Equal(t, 2*time.Minute, r.RequestTimeout)
+			if strings.HasSuffix(r.Path, "/model-preview") {
+				require.Equal(t, http.MethodPost, r.Method)
+				require.Equal(t, 15*time.Second, r.RequestTimeout)
+			} else {
+				require.Equal(t, 2*time.Minute, r.RequestTimeout)
+			}
 		}
 		bad := r
 		bad.Permission = ""

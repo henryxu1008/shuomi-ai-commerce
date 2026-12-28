@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 
@@ -33,7 +34,7 @@ func newGoalWire(t *testing.T) *goalWire {
 			http.Error(w, "unexpected route", 400)
 			return
 		}
-		body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 		if err != nil {
 			http.Error(w, "invalid body", 400)
 			return
@@ -52,6 +53,18 @@ func newGoalWire(t *testing.T) *goalWire {
 	t.Cleanup(g.upstream.Close)
 	return g
 }
+
+func TestGoalWireRejectsTruncatedRequestBeforeRecording(t *testing.T) {
+	g := newGoalWire(t)
+	// A valid JSON prefix does not make an over-limit request complete.
+	body := strings.NewReader("{}" + strings.Repeat(" ", 1<<20))
+	req := httptest.NewRequest(http.MethodPost, "/v1/responses", body)
+	rec := httptest.NewRecorder()
+	g.upstream.Config.Handler.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Zero(t, g.count())
+}
+
 func (g *goalWire) count() int { g.mu.Lock(); defer g.mu.Unlock(); return len(g.bodies) }
 func (g *goalWire) serve(fn func(int, http.ResponseWriter, []byte)) {
 	g.mu.Lock()

@@ -39,6 +39,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/goalread"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/selection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/responsewire"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	"github.com/jackc/pgx/v5"
@@ -193,7 +194,7 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 			var count, create atomic.Int32
 			longText := strings.Repeat("## \u957f\u7bc7\u7ecf\u8425\u7b54\u590d\n\n", 850)
 			var localTool, localSample, localCompare, ownPrepare, ownMulti, ownPartial, ownNoSKU, ownCrossFacts, ownNumericGroup, ownWideQuote, ownCroppedQuote atomic.Bool
-			loop := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			loop := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, req *http.Request) {
 				require.Equal(t, "Bearer synthetic-dynamic-B", req.Header.Get("Authorization"))
 				var body goalInputWire
 				require.NoError(t, json.NewDecoder(req.Body).Decode(&body))
@@ -383,12 +384,18 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 			require.Equal(t, startReads+1, docs.reads.Load(), "unavailable documents must not cause a retry storm")
 			docs.unavailable.Store(false)
 			resetDocuments()
-			docs.changed.Store(true)
+			docs.movedSnapshot.Store(true)
 			changed := readView("?prepare=send")
 			require.Nil(t, changed.Offer)
 			require.True(t, changed.Unavailable)
 			require.Empty(t, changed.Messages)
-			require.Equal(t, startReads+3, docs.reads.Load(), "changed card must fail closed")
+			require.Equal(t, startReads+3, docs.reads.Load(), "a different supplier snapshot must fail closed")
+			docs.movedSnapshot.Store(false)
+			resetDocuments()
+			docs.changed.Store(true)
+			editorial := readView("?prepare=send")
+			require.NotNil(t, editorial.Offer, "incidental card edits do not invalidate the tested snapshot")
+			require.Equal(t, startReads+5, docs.reads.Load())
 			docs.changed.Store(false)
 			resetDocuments()
 			view := readView("?limit=50&prepare=send")
@@ -396,7 +403,7 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 			require.False(t, view.NeedsModelRefresh)
 			require.Empty(t, view.Messages)
 			require.Equal(t, view.Offer, readView("").Offer)
-			require.Equal(t, startReads+5, docs.reads.Load(), "one anonymous pricing sheet and one exact model card; warm reads stay local")
+			require.Equal(t, startReads+7, docs.reads.Load(), "one anonymous pricing sheet and one exact model card; warm reads stay local")
 			require.Equal(t, coldKeys, keys.reads.Load())
 			require.Zero(t, count.Load())
 			require.Zero(t, create.Load())
@@ -404,7 +411,7 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 			require.NotEqual(t, view.Offer.Revision, view.Offer.RouteRevision)
 			// A stale or swapped historical acknowledgement cannot start a
 			// configured message. No credential or provider invocation occurs.
-			for _, stale := range []string{view.Offer.Revision, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"} {
+			for _, stale := range []string{view.Offer.Revision, editorial.Offer.RouteRevision, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"} {
 				refused, _ := json.Marshal(map[string]string{"content": "native test question", "plainReply": aiworkbench.PlainReplyVersion, "commerceGoalRouteRevision": stale})
 				code, _, err = acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", uuid.NewString(), string(refused))
 				require.NoError(t, err)

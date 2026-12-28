@@ -14,6 +14,10 @@ type optimizationMerchantFixture struct {
 	binding storecenter.ProductMerchantBinding
 }
 
+func (f optimizationMerchantFixture) StageMerchantCurrent(ctx context.Context, scope collection.Scope, expected storecenter.ProductMerchantBinding) bool {
+	got, err := f.ReadTargetMerchant(ctx, scope, expected.StoreID)
+	return err == nil && expected == got
+}
 func (f optimizationMerchantFixture) ReadTargetMerchant(context.Context, collection.Scope, string) (storecenter.ProductMerchantBinding, error) {
 	return f.binding, nil
 }

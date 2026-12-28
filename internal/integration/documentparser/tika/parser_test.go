@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"strings"
 	"testing"
 )
@@ -25,7 +27,7 @@ func TestParserBoundsMetadataAndPreservesUsefulPartialText(t *testing.T) {
 		{"crashed", "private parser detail", "", "PARSER_UNAVAILABLE", "", 503, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != "PUT" || r.URL.Path != "/rmeta/text" || r.Header.Get("Content-Type") != "application/pdf" {
 					t.Error("wrong parser contract")
 				}

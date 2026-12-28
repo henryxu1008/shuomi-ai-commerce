@@ -43,6 +43,20 @@ type RuntimeCapabilities struct {
 	GoogleMerchant      bool
 }
 
+// Validate checks dependencies only. Database permissions and schema are verified separately.
+func (c RuntimeCapabilities) Validate() error {
+	if !c.Collections && (c.AdoptedSheinDrafts || c.OfflineRecords || c.SupplyChain || c.SupplyMarket || c.AcquisitionPlans || c.CompletionDrafts) {
+		return sourcing.ErrAcquisitionUnavailable
+	}
+	if !c.SupplyMarket && (c.POD || c.PODCatalog) {
+		return sourcing.ErrAcquisitionUnavailable
+	}
+	if !c.SupplyChain && (c.ShopifyChannelTrial || c.WalmartReuseDrafts) {
+		return sourcing.ErrAcquisitionUnavailable
+	}
+	return nil
+}
+
 // GrantAcquisitionPlanPermissions is explicit owner maintenance. Existing
 // Product grants are preserved; this cannot open execution tables or DDL.
 func GrantAcquisitionPlanPermissions(ctx context.Context, db *gorm.DB) error {
@@ -430,8 +444,8 @@ func VerifyRuntimePermissions(ctx context.Context, db *gorm.DB, capabilities ...
 	if len(capabilities) == 1 {
 		capability = capabilities[0]
 	}
-	if (capability.AdoptedSheinDrafts || capability.OfflineRecords || capability.SupplyChain || capability.SupplyMarket || capability.POD || capability.AcquisitionPlans || capability.CompletionDrafts) && !capability.Collections || (capability.POD || capability.PODCatalog) && !capability.SupplyMarket || (capability.ShopifyChannelTrial || capability.WalmartReuseDrafts) && !capability.SupplyChain {
-		return sourcing.ErrAcquisitionUnavailable
+	if err := capability.Validate(); err != nil {
+		return err
 	}
 	var required, forbidden bool
 	if err := pool.QueryRowContext(ctx, runtimePermissionsFor(capability)).Scan(&user, &required, &forbidden); err != nil {

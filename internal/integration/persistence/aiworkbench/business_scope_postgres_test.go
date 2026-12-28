@@ -105,10 +105,31 @@ func TestPlainReplyIsolatedFromOtherTurns(t *testing.T) {
 	late := send("pending", member, false)
 	current := send("list it", member, false)
 	finish(current, "check the product", true)
-	finish(late, "too late", false)
+	t.Run("only delivered replies of the original member", func(t *testing.T) {
+		for _, test := range []struct{ user, member string }{{late.UserMessageID, member}, {current.UserMessageID, "other-member"}} {
+			cmd, input, terminal, e := store.VerifiedPlainReply(ctx, owner, c.ID, test.user, test.member)
+			require.ErrorIs(t, e, aiworkbench.ErrUnavailable)
+			require.Empty(t, cmd)
+			require.Empty(t, input)
+			require.Empty(t, terminal)
+		}
+		cmd, input, terminal, e := store.VerifiedPlainReply(ctx, owner, c.ID, current.UserMessageID, member)
+		require.NoError(t, e)
+		require.Equal(t, current.UserMessageID, cmd.UserMessageID)
+		require.Equal(t, "list it", input)
+		require.Equal(t, "check the product", terminal.AssistantText)
+		require.True(t, terminal.ListingSuggested)
+	})
+	finish(late, aiworkbench.CommerceLongReplyContent, false)
+	// Exact placeholder wording is valid ordinary text. Only the committed
+	// terminal digest establishes whether a Chat reference was actually used.
+	_, _, literal, e := store.VerifiedPlainReply(ctx, owner, c.ID, late.UserMessageID, member)
+	require.NoError(t, e)
+	require.Equal(t, aiworkbench.CommerceLongReplyContent, literal.AssistantText)
+	require.False(t, literal.CommerceGoalRef)
 	require.Equal(t, []string{"hello", "greeting", "list it"}, contents(current))
 	next := send("now?", member, false)
-	require.Equal(t, []string{"hello", "greeting", "pending", "too late", "list it", "check the product", "now?"}, contents(next))
+	require.Equal(t, []string{"hello", "greeting", "pending", aiworkbench.CommerceLongReplyContent, "list it", "check the product", "now?"}, contents(next))
 	ids := []string{old.UserMessageID, current.UserMessageID, late.UserMessageID, next.UserMessageID}
 	hints, err := store.PlainSuggestions(ctx, owner, c.ID, member, ids)
 	require.NoError(t, err)

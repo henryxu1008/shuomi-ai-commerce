@@ -2,6 +2,10 @@
 
 import {useCallback,useMemo,useRef,useState} from "react";
 import Image from "next/image";
+import Link from "next/link";
+import {listingStageHref} from "@/lib/workbench/listing-navigation";
+import {collectionID} from "@/lib/contracts/product-collection";
+import {requiresDraftPurpose} from "@/lib/api/supply-chain";
 import {useRouter} from "next/navigation";
 import {Plus,Trash2,ArrowLeft} from "lucide-react";
 import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
@@ -31,11 +35,33 @@ import {MarketBoundary} from "../supply-market/shared";
 import {packagingFields} from "./own-product-packaging";
 
 const library="/workbench/data/mine?view=own";
+function PendingSupplyNotice({scope}:{scope:CollectionScope}){
+ const {pendingSupplyIntent:pending, permissions}=useWorkbenchContext();
+ if(!pending)return null;
+ if(pending.userId!==scope.userId||pending.organizationId!==scope.organizationId)
+  return <p role="status">已有供应链操作待确认。请切回原账号和企业处理后再保存。</p>;
+ if(!permissions.includes("workbench.supply.read"))
+  return <p role="status">有一项供应链操作待确认，请恢复刊登查看权限后处理。</p>;
+ // Navigate in this tab so the owner keeps its original session-scoped receipt and recovery rules.
+ const input=pending.command as {sourceId?:string;preparationId?:string;storeId?:string;planId?:string;batchId?:string};
+ const source=collectionID.safeParse(pending.draftSourceId??input.sourceId);
+ const batch=collectionID.safeParse(input.batchId);
+ const toCollection=pending.route==="transfer"&&batch.success&&permissions.includes("workbench.collection.read");
+ let href=toCollection?`/workbench/data/mine?batchId=${batch.data}`:listingStageHref("waiting",{preparation:input.preparationId,store:input.storeId,plan:input.planId});
+ if(source.success && pending.route==="save-completion-draft")href=`/workbench/listing/missing/${source.data}`;
+ if(source.success && (pending.draftKind==="local"||requiresDraftPurpose(pending)))
+  href=`/workbench/listing/missing/${source.data}/shein${pending.draftKind==="local"?"?draftKind=local":""}`;
+ return <div className="flex flex-wrap items-center gap-3 text-sm" role="status">
+  <p>有一项供应链操作待确认，处理后再返回保存商品。</p>
+  <Button variant="outline" asChild><Link prefetch={false} href={href}>前往{toCollection?"我的数据":"商品刊登"}处理原操作</Link></Button>
+ </div>;
+}
+
 export function OwnProductEntryPage({continuation}:{continuation?:"official"}){
  const context=useWorkbenchContext();
  const userId=context.user?.id,organizationId=context.effectiveOrganization?.id;
  const scope=useMemo(()=>userId&&organizationId?{userId,organizationId}:null,[userId,organizationId]);
- if(context.isLoading||context.isSwitching)return <ConsoleState kind="loading" title="正在确认当前企业"/>;
+ if(context.isLoading||context.isSwitching||!context.collectionIntentReady)return <ConsoleState kind="loading" title="正在确认当前企业"/>;
  if(!scope||context.selectionRequired||context.error||context.blockingError)return <ConsoleState kind="error" title="请先确认登录身份与当前企业"/>;
  if(!context.permissions.includes("workbench.collection.manage"))return <OwnProductRecovery key={`${scope.userId}:${scope.organizationId}`} scope={scope} continuation={continuation}/>;
  return <OwnProductForm key={`${scope.userId}:${scope.organizationId}`} scope={scope} continuation={continuation}/>;
@@ -50,7 +76,9 @@ export function OwnProductRecovery({scope,continuation}:{scope:CollectionScope;c
 
 export function OwnProductForm({scope,edit,continuation}:{scope:CollectionScope;continuation?:"official";edit?:{detail:CollectionDetail;initial:OwnProductFormState}}){
  const context=useWorkbenchContext(),router=useRouter();
- const [frozen]=useState(()=>{const pending=context.pendingCollectionIntent;if(!pending||pending.userId!==scope.userId||pending.organizationId!==scope.organizationId)return null;if(!edit&&pending.command.action==="create_product")return pending.command;if(edit&&pending.command.action==="revise_product"&&pending.command.itemId===edit.detail.item.id)return pending.command;return null});
+ const [original]=useState(()=>context.pendingCollectionIntent);
+ const frozen=original&&original.userId===scope.userId&&original.organizationId===scope.organizationId&&
+   ((!edit&&original.command.action==="create_product")||(edit&&original.command.action==="revise_product"&&original.command.itemId===edit.detail.item.id))?original.command:null;
  const frozenRevision=frozen?.action==="revise_product"?frozen:null;
  const [initial]=useState<OwnProductFormState|undefined>(()=>(frozen?formFromOwnProduct(frozen.product):edit?.initial));
  const [title,setTitle]=useState(initial?.title??""),[brand,setBrand]=useState(initial?.brand??""),[description,setDescription]=useState(initial?.description??"");
@@ -70,9 +98,12 @@ export function OwnProductForm({scope,edit,continuation}:{scope:CollectionScope;
  const [confirmation,setConfirmation]=useState<"leave"|"reload"|null>(null);
  const keepEditingRef=useRef<HTMLButtonElement>(null);
  const commands=useCollectionCommand(scope,(receipt,intent)=>{
+  if(separateRequest)return;
   if(intent.command.action==="create_product"&&receipt.itemId)router.push(continuation==="official"?`/workbench/supply/official/new?item=${receipt.itemId}`:`${library}&saved=${receipt.itemId}`);
   if(intent.command.action==="revise_product"&&receipt.itemId===intent.command.itemId)router.push(`/workbench/data/mine/own/${intent.command.itemId}`);
  },!!context.pendingSupplyIntent||!context.supplyIntentReady);
+ // A storage event can replace the command while this form still owns a local draft.
+ const separateRequest:boolean=!!commands.pending&&!commands.foreign&&commands.pending!==commands.submitted&&!(frozen&&commands.pending===original);
  const restoredRequestEnded=!!frozen&&!commands.pending;
  const disabled=commands.locked||restoredRequestEnded;
  const stale=mode==="multiple"&&!!rows.length&&generated!==specificationSignature(specs);
@@ -116,7 +147,8 @@ export function OwnProductForm({scope,edit,continuation}:{scope:CollectionScope;
  function returnToDetail(){router.push(edit?`/workbench/data/mine/own/${edit.detail.item.id}`:continuation==="official"?"/workbench/supply/official/new":library)}
  function leave(){if((edit||continuation==="official")&&!commands.pending&&originalForm.current!==formIdentity){setConfirmation("leave");return}returnToDetail()}
  const pageTitle=edit?"编辑自有商品":continuation==="official"?"添加自营商品 · 商品资料":"添加自有商品";
- if(["PERMISSION_DENIED","IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED"].includes(commands.error??""))return <ConsolePage title={pageTitle} description="当前访问资格已变化，请重新确认后读取商品。"><CollectionCommandFeedback state={commands} canRetry={false}/><Button variant="outline" onClick={()=>window.location.reload()}>重新读取最新资料</Button></ConsolePage>;
+ if(commands.accessDenied)return <ConsolePage title={pageTitle} description="当前访问资格已变化，请重新确认后读取商品。"><CollectionCommandFeedback state={commands} canRetry={false}/><Button variant="outline" onClick={()=>window.location.reload()}>重新读取最新资料</Button></ConsolePage>;
+ if(separateRequest)return <ConsolePage title={pageTitle} description="以下请求与当前表单不同。表单内容已暂时隐藏，原请求处理后可回到此页查看。"><CollectionCommandFeedback state={commands}/></ConsolePage>;
  const editor=<>
   <form className="space-y-6" onSubmit={async event=>{
    event.preventDefault();
@@ -131,11 +163,11 @@ export function OwnProductForm({scope,edit,continuation}:{scope:CollectionScope;
     void commands.run(parsed.data);
    }catch(failure){setError((failure as Error).message)}
   }}>
-   <CollectionCommandFeedback state={commands}/>
+   <CollectionCommandFeedback state={commands} matchingProduct/>
    {restoredRequestEnded?<p role="status" className="text-sm text-muted-foreground">原请求已结束。重新读取最新资料后才能继续编辑。</p>:null}
    {(restoredRequestEnded||edit&&commands.error==="REVISION_CONFLICT")?<Button type="button" variant="outline" onClick={()=>setConfirmation("reload")}>重新读取最新资料</Button>:null}
    {edit?<Card className="space-y-2 border-border bg-muted/40 p-4"><p className="text-sm font-medium">基于资料版本 {frozenRevision?.expectedSourceVersion??edit.detail.item.source.version}</p><p className="text-sm text-muted-foreground">保存会追加新版本，已有草稿继续使用它们选定的资料。{frozen?"正在显示待核实请求的原始内容。":""}</p></Card>:null}
-   {context.pendingSupplyIntent?<p className="text-sm text-muted-foreground">有待核实的供应链操作，请先返回“商品刊登”处理后再保存商品。</p>:null}
+   <PendingSupplyNotice scope={scope}/>
    {!context.permissions.includes("workbench.collection.manage")?<p role="alert" className="text-sm text-destructive">当前没有添加自有商品的权限。</p>:null}
    <fieldset disabled={disabled} className="min-w-0 space-y-6 disabled:opacity-70">
     {!edit&&context.permissions.includes("workbench.agent.use")&&context.permissions.includes("local_agent.write")&&context.effectiveMemberId?<OwnProductIntake key={context.effectiveMemberId} scope={scope} member={context.effectiveMemberId} images={images} uploaded={uploaded} disabled={disabled||mediaBlocked} onAdopt={adoptIntake}/>:null}

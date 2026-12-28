@@ -232,7 +232,7 @@ it("shows the original invitation and resends its exact role, contact and key ev
   expect(panel).not.toHaveTextContent("管理员");
   expect(panel).toHaveTextContent(id);
   expect(post).not.toHaveBeenCalled();
-  const retry = within(panel).getByRole("button", { name: "核实原邀请" });
+  const retry = within(panel).getByRole("button", { name: "按原请求发送邀请" });
   expect(retry).toHaveAccessibleDescription(/可能.*发送.*邮件/);
   await userEvent.click(retry);
   await waitFor(() => expect(sessionStorage.getItem(storageKey)).toBeNull());
@@ -252,7 +252,7 @@ it.each([
   { assignable: [admin.id] },
 ])("keeps the original invitation when the role is not uniquely available %o", async options => {
   const post = reopenInvitation(options);
-  const retry = await screen.findByRole("button", { name: "核实原邀请" });
+  const retry = await screen.findByRole("button", { name: "按原请求发送邀请" });
   expect(retry).toBeDisabled();
   expect(retry).toHaveAccessibleDescription(/角色/);
   await userEvent.click(retry);
@@ -263,7 +263,7 @@ it.each([
 it.each([{ role: admin.id }, { contact: "other@example.test" }, { creatorId: "another" }])(
   "keeps the invitation when a same-key receipt contradicts its original details %o", async change => {
     const post = reopenInvitation({ receipt: { ...invitation, ...change } });
-    await userEvent.click(await screen.findByRole("button", { name: "核实原邀请" }));
+    await userEvent.click(await screen.findByRole("button", { name: "按原请求发送邀请" }));
     expect(post).toHaveBeenCalledOnce();
     expect(sessionStorage.getItem(storageKey)).toBe(JSON.stringify(original));
     expect(await screen.findByRole("alert")).toHaveTextContent("未确认");
@@ -272,7 +272,7 @@ it.each([{ role: admin.id }, { contact: "other@example.test" }, { creatorId: "an
 
 it("does not submit an outdated invitation if storage has changed since display", async () => {
   const post = reopenInvitation();
-  const retry = await screen.findByRole("button", { name: "核实原邀请" });
+  const retry = await screen.findByRole("button", { name: "按原请求发送邀请" });
   const replacement = JSON.stringify({ ...original, input: { ...original.input, role: admin.id } });
   sessionStorage.setItem(storageKey, replacement);
   await userEvent.click(retry);

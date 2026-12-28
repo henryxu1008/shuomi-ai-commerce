@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"reflect"
 	"testing"
 )
@@ -13,7 +15,7 @@ func TestLocalRuntimeProjectChecksRemainExplicitAcrossProvision(t *testing.T) {
 	for _, explicit := range []bool{false, true} {
 		t.Run(map[bool]string{false: "default", true: "local_opt_in"}[explicit], func(t *testing.T) {
 			var bodies []map[string]any
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/management/v1/projects/_search":
 					writeJSON(t, w, map[string]any{"result": []any{}})
@@ -66,7 +68,7 @@ func TestLocalRuntimeProjectChecksRemainExplicitAcrossProvision(t *testing.T) {
 
 func TestLocalRuntimeOriginAndRefreshApplyToCreateAndUpdate(t *testing.T) {
 	var calls int
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		var b map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
 			t.Fatal(err)
