@@ -232,6 +232,29 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 	}
 	pending(first, "MODEL_EVIDENCE_MISSING")
 	pending(second, "MODEL_EVIDENCE_MISSING")
+	t.Run("Chat omits known image-only drafts but retains mixed and unknown models", func(t *testing.T) {
+		// Directory preview just loaded text prices for both fixtures. Start
+		// cold so only the explicitly supplied capabilities classify them.
+		warm, old := platform.TextTests, platform.DirectoryHint
+		defer func() { platform.TextTests, platform.DirectoryHint = warm, old }()
+		cold, err := q.NewOwnedCommerceActionTests(platform.ProjectID, ledger, secrets, wire, docs)
+		require.NoError(t, err)
+		platform.TextTests = cold
+		reads := documentReads
+		unknown, err := service.ModelPurposes(ctx, actor.Organization, purpose)
+		require.NoError(t, err)
+		require.Len(t, unknown.Options, 2)
+		platform.DirectoryHint = func(_ string, _ int64, model string) q.DirectoryHint {
+			return q.DirectoryHint{Generation: true, Text: model == second}
+		}
+		v, err := service.ModelPurposes(ctx, actor.Organization, purpose)
+		require.NoError(t, err)
+		require.Len(t, v.Options, 1)
+		require.Equal(t, second, v.Options[0].Model)
+		require.Equal(t, reads, documentReads)
+		require.Zero(t, sends)
+		require.EqualValues(t, 1, secrets.reads.Load())
+	})
 	var withoutSnapshot struct{ Result q.TextTestView }
 	require.NoError(t, json.Unmarshal([]byte(request(200, actor.Organization, "GET", path+"/text-test?ability="+ai.CommerceActionTestAbility+"&offerKey="+uuid.NewString()+"&model="+first, "", nil)), &withoutSnapshot))
 	require.Equal(t, "unsupported-protocol", withoutSnapshot.Result.Reason)
@@ -278,6 +301,12 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 	capacityMode = "complete"
 	platform.TextTests, err = q.NewOwnedCommerceActionTests(platform.ProjectID, ledger, secrets, wire, docs)
 	require.NoError(t, err)
+	// Even on cold startup a conflicting image hint must not bury a real
+	// action receipt that is waiting for its public capacity documents.
+	priorHint := platform.DirectoryHint
+	platform.DirectoryHint = func(string, int64, string) q.DirectoryHint { return q.DirectoryHint{Editing: true} }
+	pending(first, "MODEL_CAPACITY_MISSING")
+	platform.DirectoryHint = priorHint
 	purposeLive := &imagePurposeLiveResolver{}
 	purposeRequest := newPurposeHTTPClient(t, service, purposeLive)
 	const purposePath = "/enterprise/model-purposes"
