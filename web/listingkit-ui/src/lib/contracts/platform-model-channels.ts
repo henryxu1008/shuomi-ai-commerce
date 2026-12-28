@@ -63,6 +63,12 @@ export const registeredChatProfile=z.strictObject({connectionId:uc,model:registe
 const registeredChatOption=registeredChatProfile.extend({ready:z.boolean(),savedLegacyReady:z.literal(true).optional()});
 const credentialRevision=z.string().regex(/^[1-9][0-9]{0,18}$/);
 export const bailianPlainChatDraftProfile="bailian-plain-chat-draft-v1";
+const pendingTextPrice=z.strictObject({model:platformTextModelId,modelVersion:routeFact});
+export const recoverTextPriceInput=pendingTextPrice.extend({credentialRevision,expectedMemberId:routeFact});
+export const recoveredTextPrice=z.strictObject({...receipt,result:pendingTextPrice.extend({
+ connectionId:uc,credentialRevision,status:z.enum(["linked","pending","changed","conflict","unconfirmed"]),
+})});
+
 const bailianChatDraft=z.strictObject({model:platformTextModelId,version:routeFact.refine(v=>v!=="NONE"),credentialRevision});
 const bailianChatDraftView=z.strictObject({
  revision:routeFact,models:z.array(bailianChatDraft).max(32),canRegister:z.boolean(),unavailable:z.literal(true).optional(),
@@ -128,6 +134,7 @@ export const platformChannelList = z.strictObject({...context, providerOperation
  }).optional(), publication: publication.optional(), revision: routeFact, sellingPointsConfigured:z.array(routeFact).max(32).optional(), sellingPointsAvailable:z.array(routeFact).max(32).optional(), planningConfigured:z.array(routeFact).max(32).optional(), planningAvailable:z.array(routeFact).max(32).optional(), verifiedTextModels:z.array(routeFact).max(32).optional(),
  verifiedPurposes:z.array(z.strictObject({model:routeFact,plainChatReady:z.literal(true).optional(),purposes:z.array(routeFact).min(1).max(128)})).max(32).optional(),
  plainChatVerificationAvailable:z.boolean().optional(),
+ pendingTextPrices:z.array(pendingTextPrice).max(128).refine(rows=>new Set(rows.map(row=>row.model)).size===rows.length).optional(),
  modelAbilities:z.array(z.strictObject({model:routeFact,abilities:modelAbilities})).max(128).refine(rows=>new Set(rows.map(row=>row.model)).size===rows.length).optional(),
  verifiedOpenAITextProbes:z.array(platformTextModelId).max(32).optional(),modelDraft:platformModelDraftView.optional(),registeredText:registeredTextView.optional(),
  bailianChatDrafts:bailianChatDraftView.optional(),bailianEnterpriseText:z.boolean().optional()})).max(128),
@@ -439,6 +446,7 @@ export function selectionEndpoint(parts: string[], method: string) {
  if (post && length === 2 && first === "create") return {input:platformCreate,output:platformCreateReceipt};
  if (get && length === 4 && first==="create" && second==="receipts" && routeFact.safeParse(third).success) return {output:platformCreateReceipt,receiptKey:third};
  if (!uc.safeParse(first).success) return;
+ if (post && length===3 && second==="recover-text-price") return {input:recoverTextPriceInput,output:recoveredTextPrice,connectionId:first};
  if (length === 3 && second === "bailian-verification") {
   if (get) return {output:currentBailianVerification,connectionId:first};
   if (post) return {input:bailianVerificationInput,output:bailianVerificationReceipt,connectionId:first};

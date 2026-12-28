@@ -1,5 +1,5 @@
 "use client";
-import {useId,useState} from "react";
+import {useId,useLayoutEffect,useState} from "react";
 import {Braces,Crosshair,RotateCcw,ScanEye,Wrench} from "lucide-react";
 import {Button} from "@/components/ui/button";
 import type {PlatformModelSettings} from "@/lib/contracts/platform-model-settings-draft";
@@ -9,9 +9,9 @@ const caps=[["tools","工具调用",Wrench],["vision","视觉输入",ScanEye],["
 const modes=[[undefined,"自动"],["allow","支持"],["deny","不支持"]] as const;
 type View={originVersion:string;revision:string;settings:PlatformModelSettings};
 type Edit={revision:string;originVersion:string;value:PlatformModelSettings;manual:boolean;length:string};
-type Props={view?:View;busy?:boolean;pending?:boolean;error?:string;save?:(v:PlatformModelSettings)=>Promise<void>;recover?:()=>Promise<void>;refresh?:()=>Promise<void>;canStopWaiting?:boolean;stopWaiting?:()=>Promise<void>;model:string;unavailable?:string};
+type Props={onEditingChange?:(editing:boolean)=>void;view?:View;busy?:boolean;pending?:boolean;error?:string;save?:(v:PlatformModelSettings)=>Promise<void>;recover?:()=>Promise<void>;refresh?:()=>Promise<void>;canStopWaiting?:boolean;stopWaiting?:()=>Promise<void>;model:string;unavailable?:string};
 const eq=(a:PlatformModelSettings,b:PlatformModelSettings)=>caps.every(([k])=>a[k]===b[k])&&a.contextWindow===b.contextWindow&&a.effort===b.effort;
-export function PreferencesForm({view,busy,pending,error,save,recover,refresh,canStopWaiting,stopWaiting,unavailable}:Props){
+export function PreferencesForm({onEditingChange,view,busy,pending,error,save,recover,refresh,canStopWaiting,stopWaiting,unavailable}:Props){
  const id=useId(),[edit,setEdit]=useState<Edit>(),[result,setResult]=useState("");
  const initial:Edit={revision:view?.revision??"",originVersion:view?.originVersion??"",value:view?.settings??{},length:String(view?.settings.contextWindow??""),manual:view?.settings.contextWindow!==undefined};
  const current=edit??initial,values=current.value;
@@ -21,6 +21,12 @@ export function PreferencesForm({view,busy,pending,error,save,recover,refresh,ca
  if(current.manual)v.contextWindow=Number(current.length);else delete v.contextWindow;
  const invalid=current.manual&&(!/^[1-9][0-9]{0,11}$/.test(current.length));
  const changed=!!view&&!eq(v,view.settings);
+ const editing=!!pending||!!edit&&(changed||invalid||stale);
+ useLayoutEffect(()=>{
+  if(!editing||!onEditingChange)return;
+  onEditingChange(true);
+  return ()=>onEditingChange(false);
+ },[editing,onEditingChange]);
  function revise(p:Partial<Edit>){if(disabled)return;setResult("");setEdit({...current,...p});}
  function patch(key:typeof caps[number][0],value:undefined|"allow"|"deny"){
    const copy={...values};if(value)copy[key]=value;else delete copy[key];if(key==="reason"&&value==="deny")delete copy.effort;revise({value:copy});

@@ -65,7 +65,7 @@ func (s *PlatformChannels) RefreshEnterprisePrices(ctx context.Context) error {
 			continue
 		}
 		k := ai.ScopedCommandID("", "refresh-text-rate", row.ConnectionID, head.ID, row.Model+r.Until.UTC().Format(time.RFC3339Nano))
-		if _, e = s.applyEnterprisePrice(ctx, t, r, k, maintenanceActor, true, allow); e != nil {
+		if _, e = s.applyEnterprisePrice(ctx, t, r, k, maintenanceActor, renewPrice, allow); e != nil {
 			failed = e
 		}
 	}
@@ -99,9 +99,18 @@ func findAuto(snapshot *d.PlatformPricesSnapshot, conn, model string) *d.Automat
 	return nil
 }
 
-// The original request is the only entry point for enrolling an unpriced model.
-// Refresh can only touch an existing automatic row or the single pinned adoption.
-func (s *PlatformChannels) applyEnterprisePrice(ctx context.Context, t textTestTarget, r testrates.Observation, key, actor string, refresh bool, allow func(context.Context) bool) (string, error) {
+type priceWriteMode uint8
+
+const (
+	initialPrice priceWriteMode = iota
+	renewPrice
+	recoverPrice
+)
+
+// Initial publication and its authorized continuation share one command key.
+// Unattended maintenance may only renew an existing row or the pinned adoption.
+func (s *PlatformChannels) applyEnterprisePrice(ctx context.Context, t textTestTarget, r testrates.Observation, key, actor string, mode priceWriteMode, allow func(context.Context) bool) (string, error) {
+	refresh := mode == renewPrice
 	p := s.TextTests
 	if p == nil || s.Writer == nil || !p.cfg.EnterpriseRates || !allow(ctx) || r.EnterpriseMaxInput <= 0 ||
 		r.Model != t.model || r.Provider != t.meta.Provider || r.Input <= 0 || r.Output <= 0 || r.Input > 1e12 || r.Output > 1e12 {
@@ -214,6 +223,9 @@ func (s *PlatformChannels) applyEnterprisePrice(ctx context.Context, t textTestT
 			link, linkErr := readPriceLink(ctx, tx, t, reg.Template)
 			if linkErr != nil {
 				return d.Payload{}, linkErr
+			}
+			if mode == recoverPrice && (!link.unpriced(t.model) || priceExists(old, conn, t.model)) {
+				return d.Payload{}, d.ErrConflict
 			}
 			row := d.PublishedModelPrice{ID: link.price, PlatformConnectionID: conn, Region: m.Region, Channel: m.Channel, Model: t.model, Provider: m.Provider, ServiceType: "standard-sync", Currency: currency, UsageVersion: ai.ReferenceTextTotalsV1,
 				Rates: ai.OfficialModelRates{InputText: r.Input, OutputText: r.Output}, SourceURL: r.Source, VerifiedAt: observed, EffectiveFrom: observed, EffectiveUntil: until}

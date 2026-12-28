@@ -22,7 +22,7 @@ func (s *PlatformChannels) testVerified(ctx context.Context, t textTestTarget, r
 		q, err := s.commerceTestQualification(ctx, t, "")
 		return q.BoundEvidenceVersion != "", err
 	case t.ability != "":
-		proof, err := p.abilityProof(ctx, t, rate)
+		proof, err := s.abilityProof(ctx, t, rate)
 		return proof != "", err
 	case t.meta.OrganizationID != cred.PlatformOwner:
 		proof, err := s.ownedTextEvidence(ctx, t, nil)
@@ -43,18 +43,10 @@ func (s *PlatformChannels) testVerified(ctx context.Context, t textTestTarget, r
 	if !ok {
 		return s.platformReply(ctx, t, rate)
 	}
-	if f.TenantID != op.Organization || f.UserID != op.Actor || f.MemberID != op.Member {
+	if !p.matchesPlatformTextTest(t, f) {
 		return false, nil
 	}
-
-	// Reconstruct the original output limit. A price change alone does not
-	// invalidate a successful test but switching to a structured protocol does.
-	output := f.MaximumCompletionTokens
-	if m.Provider == "bailian" {
-		output -= ai.BailianPlainChatVerificationOutputTolerance
-	}
-	wire, ok := p.textTestWire(t, m.BaseURL, "", int(output), false)
-	if !ok || f.InputHash != wire.Digest() {
+	if rate != nil && snapshotChanged(f.PlatformVerification.TextTest.TextSnapshot, *rate) {
 		return false, nil
 	}
 	if t.enterpriseOpenAI && p.cfg.EnterpriseRates {
@@ -67,7 +59,7 @@ func (s *PlatformChannels) testVerified(ctx context.Context, t textTestTarget, r
 		a := findAuto(book.Payload.PlatformPrices, m.ConnectionID, t.model)
 		if a != nil && a.ModelVersion == t.version && a.CredentialRevision == m.Revision {
 			if a.OpenAIProtocol == ai.PlatformOpenAITextPolicy {
-				return rate == nil || a.OpenAISnapshot == rate.Snapshot, nil
+				return rate == nil || rate.ConfirmedSnapshot == "" && rate.Snapshot == "" || a.OpenAISnapshot == rate.Snapshot, nil
 			}
 			if book.PublishedAt.After(f.FinishedAt) {
 				return false, nil
@@ -163,4 +155,24 @@ func (s *PlatformChannels) nextTestVersion(ctx context.Context, t textTestTarget
 		return ""
 	}
 	return next.version
+}
+
+// The ledger has already checked account, registration, version and settled usage.
+func (p *TextTests) matchesPlatformTextTest(t textTestTarget, f ai.InvocationRecord) bool {
+	op := p.cfg.Operator
+	if f.TenantID != op.Organization || f.UserID != op.Actor || f.MemberID != op.Member {
+		return false
+	}
+
+	// Reconstruct the original output limit. A price change alone does not
+	// invalidate a successful test but switching to a structured protocol does.
+	output := f.MaximumCompletionTokens
+	if t.meta.Provider == "bailian" {
+		output -= ai.BailianPlainChatVerificationOutputTolerance
+	}
+	wire, ok := p.textTestWire(t, t.meta.BaseURL, "", int(output), false)
+	if !ok || f.InputHash != wire.Digest() {
+		return false
+	}
+	return true
 }

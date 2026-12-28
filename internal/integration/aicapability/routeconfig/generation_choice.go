@@ -93,7 +93,7 @@ func (c *SharedCatalog) LockGenerationImage(ctx context.Context, tx d.Credential
 				return none, d.ErrConflict
 			}
 		}
-		proof, err := p.abilityProof(ctx, t, &r.Rate)
+		proof, err := locked.abilityProof(ctx, t, &r.Rate)
 		if err != nil {
 			return none, err
 		}

@@ -25,6 +25,7 @@ type Target={
 type Props=Target&{
  children:ReactNode;heading?:ReactNode;category?:ModelCategory;canChoose?:boolean;
  textStep?:TestStep;commerceStep?:TestStep;automaticPriceOnly?:boolean;
+ onBusyChange?:(busy:boolean)=>void;
  refreshModel:()=>Promise<boolean|"advanced">;
 };
 const reasons={
@@ -83,7 +84,7 @@ export function useDeferredModelCategories(scope:ModelRouteScope,owner:Target["o
  },[client,scope,owner,category]);
 }
 
-export function ModelAbilities({children,heading,category="all",textStep,commerceStep,automaticPriceOnly,refreshModel,...target}:Props){
+export function ModelAbilities({children,heading,category="all",textStep,commerceStep,automaticPriceOnly,refreshModel,onBusyChange,...target}:Props){
  const {scope,member,owner,model,modelVersion,connectionId,revision,disabled,renderAccess}=target;
  const owned=owner==="enterprise";
  const client=useQueryClient();
@@ -119,6 +120,11 @@ export function ModelAbilities({children,heading,category="all",textStep,commerc
  const refresh=async()=>!(await query.refetch({cancelRefetch:false})).error;
  const data=query.isError?undefined:query.data;
  const [editing,setEditing]=useState<AbilityItem>();
+ useLayoutEffect(()=>{
+  if(!editing||!onBusyChange)return;
+  onBusyChange(true);
+  return ()=>onBusyChange(false);
+ },[editing,onBusyChange]);
  const [notice,setNotice]=useState<{ability:AbilityItem["ability"];message:string}>();
  const busy=disabled||query.isFetching||query.isPlaceholderData;
  if(!data)return <>
@@ -134,7 +140,7 @@ export function ModelAbilities({children,heading,category="all",textStep,commerc
  const rows=data.abilities.filter(row=>matchesCategory([row.ability],selected));
  // Filtering changes the detail cards, never the checks bound to this model.
  const steps:TestStep[]=[];
- if(data.text&&textStep)steps.push({...textStep,verified:owned?textStep.verified:data.textVerified===true});
+ if(data.text&&textStep)steps.push({...textStep,verified:owned?textStep.verified:textStep.verified||data.textVerified===true});
  const action=owned?commerceStep:data.commerceActionTestEnabled?commerceTestStep(target,data.commerceActionCurrent):undefined;
  if(data.text&&action)steps.push(action);
  for(const row of data.abilities)steps.push({ability:row.ability,terms:terms(row,target),verified:row.verified,unavailable:testBlock(row)});
@@ -150,7 +156,7 @@ export function ModelAbilities({children,heading,category="all",textStep,commerc
   <div className={css.block}>
    <PlatformTextTest owner={owner} scope={scope} member={member} connectionId={connectionId} revision={revision}
     model={model} modelVersion={modelVersion} steps={steps} automaticPriceOnly={automaticPriceOnly}
-    disabled={busy} onVerified={refreshAfterTest}/>
+    disabled={busy} onBusyChange={onBusyChange} onVerified={refreshAfterTest}/>
    {showText&&!owned&&action?.verified&&<span role="status">{data.commerceDocumentsPending?
     "经营动作已验证，正在自动核对规格和费率。确认前暂停使用，无需重复测试。":"经营动作已验证（含商品录入）。"}</span>}
   </div>

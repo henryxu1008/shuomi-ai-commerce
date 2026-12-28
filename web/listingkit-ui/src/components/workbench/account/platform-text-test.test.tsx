@@ -1,5 +1,5 @@
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
-import {cleanup,render,screen,waitFor} from "@testing-library/react";
+import {act,cleanup,render,screen,waitFor,within} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
 import {PlatformChannelConfiguration} from "./model-channel-configuration";
@@ -1294,4 +1294,114 @@ it.each([false,true])("uses a confirmed reply for text and asks only for missing
  expect(button).toHaveAccessibleDescription(/看图理解/);
  expect(button).not.toHaveAccessibleDescription(/回复 OK|经营动作/);
  expect(t.calls).toEqual([]);
+});
+
+it.each(["overview","account"] as const)("continues a completed text test on %s with a price-only request before offering enterprise access",async entry=>{
+ const t=enterpriseOpenAI(entry);
+ t.post.mockImplementationOnce(async key=>{
+  Object.assign(t.row,{pendingTextPrices:[{model:t.model,modelVersion:t.target.modelVersion}]});
+  return t.reply({...t.result,enterprisePrice:"pending"},key);
+ });
+ const recover=vi.fn((init:RequestInit)=>{
+  t.link();
+  Object.assign(t.row,{pendingTextPrices:undefined});
+  return Response.json({organizationId:scope.organizationId,actorId:scope.userId,
+   requestKey:new Headers(init.headers).get("Idempotency-Key"),result:{...t.target,status:"linked"}});
+ });
+ vi.stubGlobal("fetch",(url:string,init:RequestInit)=>url.endsWith("/recover-text-price")?recover(init):t.fetch(url,init));
+ t.mount();await t.select();
+ await t.user.click(screen.getByRole("button",{name:"测试模型"}));
+ expect(await screen.findByRole("button",{name:"设置开放企业"})).toBeEnabled();
+ expect(recover).toHaveBeenCalledTimes(1);
+ expect(t.post).toHaveBeenCalledTimes(1);
+ expect(t.quote).toHaveBeenCalledTimes(1);
+ expect(t.publish).not.toHaveBeenCalled();
+});
+
+it("reconciles a concurrent first link even when another tab wins the publication",async()=>{
+ const t=enterpriseOpenAI("overview");
+ Object.assign(t.row,{pendingTextPrices:[{model:t.model,modelVersion:t.target.modelVersion}]});
+ const recover=vi.fn((init:RequestInit)=>{
+  t.link();
+  Object.assign(t.row,{pendingTextPrices:undefined});
+  return Response.json({organizationId:scope.organizationId,actorId:scope.userId,
+   requestKey:new Headers(init.headers).get("Idempotency-Key"),result:{...t.target,status:"conflict"}});
+ });
+ vi.stubGlobal("fetch",(url:string,init:RequestInit)=>url.endsWith("/recover-text-price")?recover(init):t.fetch(url,init));
+ t.mount();await t.select();
+ expect(await screen.findByRole("button",{name:"设置开放企业"})).toBeEnabled();
+ expect(recover).toHaveBeenCalledTimes(1);
+ expect(t.calls).toHaveLength(0);
+});
+
+it("permits manual verification after an explicitly changed snapshot",async()=>{
+ const t=enterpriseOpenAI("overview");
+ Object.assign(t.row,{pendingTextPrices:[{model:t.model,modelVersion:t.target.modelVersion}]});
+ t.post.mockImplementationOnce(async key=>t.reply({...t.result,enterprisePrice:"pending"},key));
+ const recover=vi.fn((init:RequestInit)=>{
+  const changed=t.post.mock.calls.length===0;
+  if(!changed){
+   t.link();
+   Object.assign(t.row,{pendingTextPrices:undefined});
+  }
+  return Response.json({organizationId:scope.organizationId,actorId:scope.userId,
+   requestKey:new Headers(init.headers).get("Idempotency-Key"),result:{...t.target,status:changed?"changed":"linked"}});
+ });
+ vi.stubGlobal("fetch",(url:string,init:RequestInit)=>url.endsWith("/recover-text-price")?recover(init):t.fetch(url,init));
+ t.mount();await t.select();
+ await waitFor(()=>expect(recover).toHaveBeenCalledTimes(1));
+ await waitFor(()=>expect(screen.getByRole("button",{name:"测试模型"})).toBeEnabled());
+ expect(t.calls).toHaveLength(0);
+ await t.user.click(screen.getByRole("button",{name:"测试模型"}));
+ expect(await screen.findByRole("button",{name:"设置开放企业"})).toBeEnabled();
+ expect(t.post).toHaveBeenCalledTimes(1);
+ expect(recover).toHaveBeenCalledTimes(2);
+});
+
+it("preserves verification when recovery cannot confirm the original snapshot",async()=>{
+ const t=enterpriseOpenAI("overview");
+ Object.assign(t.row,{pendingTextPrices:[{model:t.model,modelVersion:t.target.modelVersion}]});
+ const recover=vi.fn((init:RequestInit)=>Response.json({organizationId:scope.organizationId,actorId:scope.userId,
+   requestKey:new Headers(init.headers).get("Idempotency-Key"),result:{...t.target,status:"unconfirmed"}}));
+ vi.stubGlobal("fetch",(url:string,init:RequestInit)=>url.endsWith("/recover-text-price")?recover(init):t.fetch(url,init));
+ t.mount();await t.select();
+ expect(await screen.findByText(/无法核实原报价/)).toBeVisible();
+ expect(screen.queryByRole("button",{name:"设置开放企业"})).toBeNull();
+ expect(screen.queryByRole("button",{name:"测试模型"})).not.toBeEnabled();
+ expect(recover).toHaveBeenCalledTimes(1);
+ expect(t.calls).toHaveLength(0);
+});
+
+it("resumes on reconnect without replacing an unsaved capability draft, then bounds pending retries",async()=>{
+ const t=enterpriseOpenAI("account"),network=vi.spyOn(navigator,"onLine","get").mockReturnValue(false);
+ Object.assign(t.row,{pendingTextPrices:[{model:t.model,modelVersion:t.target.modelVersion}]});
+ const context={organizationId:scope.organizationId,actorId:scope.userId};
+ const recover=vi.fn((init:RequestInit)=>Response.json({...context,requestKey:new Headers(init.headers).get("Idempotency-Key"),result:{...t.target,status:"pending"}}));
+ vi.stubGlobal("fetch",(url:string,init:RequestInit)=>{
+  if(url.includes("/model-settings-draft?"))return Response.json({...context,memberId:member,result:{connectionId,model:t.model,source:"registered-text",
+   revision:"NONE",settings:{},originVersion:"ms-origin-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1"}});
+  return url.endsWith("/recover-text-price")?recover(init):t.fetch(url,init);
+ });
+ try{
+  t.mount();await t.select();
+  const tools=within(await screen.findByRole("group",{name:"工具调用"}));
+  await waitFor(()=>expect(tools.getByRole("button",{name:"支持"})).toBeEnabled());
+  await t.user.click(tools.getByRole("button",{name:"支持"}));
+  vi.useFakeTimers();
+  network.mockReturnValue(true);
+  await act(async()=>{window.dispatchEvent(new Event("online"));await vi.advanceTimersByTimeAsync(500)});
+  expect(recover).not.toHaveBeenCalled();
+  expect(screen.getByText("配置尚未保存")).toBeVisible();
+  vi.useRealTimers();
+  await t.user.click(tools.getByRole("button",{name:"自动"}));
+  await waitFor(()=>expect(recover).toHaveBeenCalledTimes(1));
+  await screen.findByText(/参考价暂未关联/);
+  vi.useFakeTimers();
+  for(let i=0;i<5;i++){
+   await act(async()=>{window.dispatchEvent(new Event("online"));await vi.advanceTimersByTimeAsync(500)});
+   await act(async()=>{await vi.advanceTimersByTimeAsync(100)});
+  }
+  expect(recover).toHaveBeenCalledTimes(3);
+  expect(t.calls).toHaveLength(0);
+ }finally{vi.useRealTimers();network.mockRestore()}
 });
