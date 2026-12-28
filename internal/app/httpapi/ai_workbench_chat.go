@@ -825,7 +825,7 @@ func (a *aiWorkbenchApplication) postPlainChoiceMessage(c *gin.Context, ctx cont
 	return true
 }
 
-func (a *aiWorkbenchApplication) confirmProposal(c *gin.Context, ctx context.Context, scope aiworkbench.Scope) {
+func (a *aiWorkbenchApplication) confirmProposal(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, receiptOnly bool) {
 	conversationID, proposalID := c.Param("conversation_id"), c.Param("proposal_id")
 	if !acquisitionHTTPUUID(conversationID) || !acquisitionHTTPUUID(proposalID) || c.Request.URL.RawQuery != "" {
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
@@ -855,7 +855,21 @@ func (a *aiWorkbenchApplication) confirmProposal(c *gin.Context, ctx context.Con
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}
-	task, replay, err := a.service.Confirm(ctx, scope, conversationID, proposalID, key)
+	var task aiworkbench.BusinessTask
+	var replay bool
+	if receiptOnly {
+		task, replay, err = a.service.ReadConfirmationReceipt(ctx, scope, conversationID, proposalID, key)
+		if err != nil {
+			writeAIWorkbenchError(c, err)
+			return
+		}
+		if !replay {
+			workbenchReply(c, http.StatusOK, gin.H{"task": nil})
+			return
+		}
+	} else {
+		task, replay, err = a.service.Confirm(ctx, scope, conversationID, proposalID, key)
+	}
 	if err != nil && task.ID == "" {
 		switch {
 		case errors.Is(err, aiworkbench.ErrRevisionMismatch):
@@ -883,6 +897,10 @@ func (a *aiWorkbenchApplication) confirmProposal(c *gin.Context, ctx context.Con
 	}
 	if accessErr := (workbenchExecution{agent: a.agent}).AuthorizeReceipt(ctx, scope); accessErr != nil {
 		writeAIWorkbenchError(c, accessErr)
+		return
+	}
+	if receiptOnly {
+		workbenchReply(c, http.StatusOK, gin.H{"task": view})
 		return
 	}
 	workbenchReply(c, http.StatusOK, gin.H{"task": view, "replay": replay})

@@ -135,6 +135,26 @@ func (x *confirmExecution) Start(context.Context, BusinessTask) error {
 	return nil
 }
 
+func TestReadConfirmationReceiptAdoptsCompetingCommitWithoutStarting(t *testing.T) {
+	for _, present := range []bool{false, true} {
+		store := &confirmRepository{lookupFound: present, task: BusinessTask{ID: "task"}}
+		execute := &confirmExecution{startRevokes: true}
+		service := Service{Store: store, Execute: execute}
+		task, found, err := service.ReadConfirmationReceipt(context.Background(), Scope{}, "conversation", "proposal", "key")
+		if err != nil || !found || task.ID != "task" || store.confirmCalls != 0 || execute.revoked {
+			t.Fatalf("confirmation read changed owner state: task=%+v found=%t err=%v", task, found, err)
+		}
+		if !present && store.replayCalls != 1 {
+			t.Fatal("initial miss did not read again under the T1 lock")
+		}
+		execute.revoked = true
+		task, _, err = service.ReadConfirmationReceipt(context.Background(), Scope{}, "conversation", "proposal", "key")
+		if !errors.Is(err, errReceiptRevoked) || task.ID != "" {
+			t.Fatalf("released a receipt after revocation: task=%+v err=%v", task, err)
+		}
+	}
+}
+
 func TestConfirmDoesNotReleaseReceiptAfterAccessRevocation(t *testing.T) {
 	for _, tc := range []struct {
 		name         string

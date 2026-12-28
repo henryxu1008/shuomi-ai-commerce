@@ -355,10 +355,13 @@ func (s *Store) LookupTask(ctx context.Context, scope aiworkbench.Scope, convers
 			if err != nil {
 				return aiworkbench.BusinessTask{}, false, err
 			}
+			// T1 may have committed between the key and proposal reads. Only
+			// reject after checking the exact fingerprint under T1's key lock.
+			rejection := aiworkbench.ErrRevisionMismatch
 			if conversation.Lifecycle != "ACTIVE" {
-				return aiworkbench.BusinessTask{}, false, aiworkbench.ErrConversationArchived
+				rejection = aiworkbench.ErrConversationArchived
 			}
-			return aiworkbench.BusinessTask{}, false, aiworkbench.ErrRevisionMismatch
+			return s.ReplayOrFail(ctx, scope, conversationID, proposalID, key, rejection)
 		}
 	}
 	return result, found, nil
