@@ -12,24 +12,31 @@ import (
 	pg "github.com/testcontainers/testcontainers-go/modules/postgres"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
+	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 )
 
-// Commit the other transaction after the real Preflight lock is released,
-// before the original caller can read the proposal revision.
+// The real Preflight has released its operation lock. Commit just before or
+// after reading the proposal, without relying on scheduler timing.
 type afterPolicyMiss struct {
 	review.Store
-	commit func()
+	commit    func()
+	afterRead bool
 }
 
-func (s *afterPolicyMiss) Preflight(ctx context.Context, op review.Operation) (review.View, bool, error) {
-	v, found, err := s.Store.Preflight(ctx, op)
-	if err == nil && !found && s.commit != nil {
+func (s *afterPolicyMiss) Read(ctx context.Context, scope review.Scope, id string) (review.Record, error) {
+	if s.commit != nil {
 		commit := s.commit
 		s.commit = nil
-		commit()
+		if s.afterRead {
+			defer commit()
+		} else {
+			commit()
+		}
 	}
-	return v, found, err
+	return s.Store.Read(ctx, scope, id)
 }
 
 func TestPolicyAdoptionConcurrentReplayPostgres(t *testing.T) {
@@ -44,32 +51,55 @@ func TestPolicyAdoptionConcurrentReplayPostgres(t *testing.T) {
 	require.NoError(t, err)
 	t.Setenv("ISSUE382_TEST_DSN", fmt.Sprintf("host=%s port=%s dbname=review user=review password=%s sslmode=disable", host, port.Port(), password))
 
-	for _, scenario := range []string{"same command", "other key", "changed revision", "source revoked", "member changed"} {
+	for _, scenario := range []string{"same command", "other key", "changed revision", "source revoked", "member changed", "policy tightened after read", "activation changed after read", "workbench revoked", "workbench authorized"} {
 		t.Run(scenario, func(t *testing.T) {
 			service, repo, snapshots, _, ctx, base, input := contentPostgresFixture(t)
+			if scenario == "workbench revoked" || scenario == "workbench authorized" {
+				input.Execution.WorkbenchContextRef = agent.WorkbenchContextRef{Contract: agent.WorkbenchContextContract, ConversationID: "conversation", CommandKey: "message", Digest: input.Execution.Mode.Digest}
+			}
 			proposal, err := service.CreateFromCandidate(ctx, "agent:"+input.Execution.RunID, input)
 			require.NoError(t, err)
 			mode := agent.ModeFullAccess
-			winner, _ := contentPolicyFixture(t, repo, snapshots, &mode)
+			winner, resolve := contentPolicyFixture(t, repo, snapshots, &mode)
+			source, err := repo.sourceReaderFactory(repo.db)
+			require.NoError(t, err)
+			auth, err := authz.NewListingKitAuthorizer(nil, nil)
+			require.NoError(t, err)
 			command := review.PolicyAdoptionCommand{ProposalID: proposal.ID, ExpectedRevision: proposal.Revision, Execution: *input.Execution}
 			var saved review.View
 			scope := review.CandidateExecutionScope{OrganizationID: "org", ActorID: "owner", MemberID: "member"}
-			store := &afterPolicyMiss{Store: repo, commit: func() {
+			afterRead := scenario == "policy tightened after read" || scenario == "activation changed after read"
+			store := &afterPolicyMiss{Store: repo, afterRead: afterRead, commit: func() {
 				var decision agent.ExecutionPolicyDecision
 				saved, decision, err = winner.Adopt(ctx, "native-apply", command)
 				require.NoError(t, err)
 				require.Equal(t, agent.PolicyAllow, decision.Outcome)
 				require.Equal(t, "applied", saved.State)
+				if afterRead {
+					mode = agent.ModeReadOnly
+				}
 				if scenario == "member changed" {
 					scope.MemberID = "other"
 				}
 				if scenario == "source revoked" {
-					source, err := repo.sourceReaderFactory(repo.db)
-					require.NoError(t, err)
 					source.(*contentSourceFixture).denied = true
 				}
 			}}
-			late, _ := contentPolicyWithStore(t, repo, snapshots, &mode, store, &scope)
+			late, err := review.NewPolicyAdoptionService(snapshots, source.(review.SourcePublicationGateway), store, auth, func(context.Context) (review.CandidateExecutionScope, error) {
+				return scope, nil
+			}, func(ctx context.Context, execution review.ExecutionProvenance, candidate reviewproposal.Candidate, human bool) (review.PolicyProvenance, error) {
+				if scenario == "activation changed after read" {
+					return review.PolicyProvenance{}, agentconfig.ErrChanged
+				}
+				return resolve(ctx, execution, candidate, human)
+			})
+			require.NoError(t, err)
+			late.WithWorkbenchAccess(func(context.Context, review.ExecutionProvenance) error {
+				if scenario == "workbench revoked" && saved.State == "applied" {
+					return review.ErrForbidden
+				}
+				return nil
+			})
 			key, request := "native-apply", command
 			switch scenario {
 			case "other key":
@@ -79,7 +109,7 @@ func TestPolicyAdoptionConcurrentReplayPostgres(t *testing.T) {
 			}
 			got, decision, err := late.Adopt(ctx, key, request)
 			require.Nil(t, store.commit, "test must perform the competing commit")
-			if scenario == "same command" {
+			if scenario == "same command" || afterRead || scenario == "workbench authorized" {
 				require.NoError(t, err)
 				require.Equal(t, saved, got)
 				require.Equal(t, agent.PolicyAllow, decision.Outcome)
@@ -88,16 +118,16 @@ func TestPolicyAdoptionConcurrentReplayPostgres(t *testing.T) {
 				require.Empty(t, got.Content.Decisions)
 			} else {
 				want := review.ErrConflict
-				if scenario == "source revoked" || scenario == "member changed" {
+				if scenario == "source revoked" || scenario == "member changed" || scenario == "workbench revoked" {
 					want = review.ErrForbidden
 				}
 				require.ErrorIs(t, err, want)
 				require.Equal(t, agent.PolicyDeny, decision.Outcome)
 				require.Empty(t, got)
-				if scenario == "changed revision" {
-					// A mismatch must also be denied on the initial lookup.
+				if scenario == "changed revision" || scenario == "workbench revoked" || scenario == "member changed" {
+					// The initial lookup must enforce the same restrictions.
 					got, decision, err = late.Adopt(ctx, key, request)
-					require.ErrorIs(t, err, review.ErrConflict)
+					require.ErrorIs(t, err, want)
 					require.Equal(t, agent.PolicyDeny, decision.Outcome)
 					require.Empty(t, got)
 				}

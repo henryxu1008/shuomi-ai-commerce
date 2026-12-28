@@ -109,6 +109,10 @@ func NewPolicyAdoptionService(reader catalog.VersionedSnapshotReader, source Sou
 	}
 	return &PolicyAdoptionService{service: service, scope: scope, resolve: resolve}, nil
 }
+func (p *PolicyAdoptionService) WithWorkbenchAccess(check func(context.Context, ExecutionProvenance) error) {
+	p.service.WithWorkbenchAccess(check)
+}
+
 func adoptionAction(r Record) (agent.ExecutionAction, string) {
 	id, version := "product.title.policy.adopt", TitlePolicyAdoptionVersion
 	if r.Policy == reviewproposal.ContentPolicyVersion {
@@ -169,19 +173,25 @@ func (p *PolicyAdoptionService) Adopt(ctx context.Context, key string, in Policy
 		return View{}, denied, mapSourceReadError(err)
 	}
 	committed := agent.ExecutionPolicyDecision{Outcome: agent.PolicyAllow, Reason: "committed_receipt"}
+	actor := agent.ExecutionIdentity{OrganizationID: identity.OrganizationID, ActorID: identity.ActorID, MemberID: identity.MemberID}
+	replay := func(ctx context.Context, v View) (View, agent.ExecutionPolicyDecision, error) {
+		if v.PolicyAdoption == nil || v.PolicyAdoption.Identity != actor || v.PolicyAdoption.Execution != in.Execution {
+			return View{}, denied, ErrForbidden
+		}
+		if err := p.service.authorizeWorkbench(ctx, &in.Execution); err != nil {
+			return View{}, denied, err
+		}
+		return v, committed, nil
+	}
 	if v, found, e := p.service.store.Preflight(ctx, op); e != nil {
 		return View{}, denied, e
 	} else if found {
-		return v, committed, nil
+		return replay(ctx, v)
 	}
-	record, err := p.service.store.Read(ctx, scope, in.ProposalID)
-	if err != nil {
-		return View{}, denied, err
-	}
-	if record.Execution == nil || *record.Execution != in.Execution || record.Revision != in.ExpectedRevision || !originalNativeCandidate(record) {
-		// Preflight releases the operation lock before Read. The change may
-		// be our own concurrent adoption. Only replay its exact receipt after
-		// checking the current member and source access again.
+	// Preflight releases its lock before checking the proposal and policy.
+	// A concurrent adoption can finish before either check. A subsequent
+	// change can block a new write, but not an authorized read of that result.
+	recheck := func(view View, decision agent.ExecutionPolicyDecision, cause error) (View, agent.ExecutionPolicyDecision, error) {
 		current, err := p.scope(ctx)
 		if err != nil || current != identity {
 			return View{}, denied, ErrForbidden
@@ -193,16 +203,23 @@ func (p *PolicyAdoptionService) Adopt(ctx context.Context, key string, in Policy
 		if v, found, e := p.service.store.Preflight(authorized, op); e != nil {
 			return View{}, denied, e
 		} else if found {
-			return v, committed, nil
+			return replay(authorized, v)
 		}
-		return View{}, denied, ErrConflict
+		return view, decision, cause
+	}
+	record, err := p.service.store.Read(ctx, scope, in.ProposalID)
+	if err != nil {
+		return View{}, denied, err
+	}
+	if record.Execution == nil || *record.Execution != in.Execution || record.Revision != in.ExpectedRevision || !originalNativeCandidate(record) {
+		return recheck(View{}, denied, ErrConflict)
 	}
 	proof, err := p.resolve(ctx, in.Execution, reviewproposal.Candidate{Changes: record.Original.Changes}, false)
 	if err != nil {
-		return record.View(), denied, err
+		return recheck(record.View(), denied, err)
 	}
 	action, actionVersion := adoptionAction(record)
-	if proof.Identity != (agent.ExecutionIdentity{OrganizationID: identity.OrganizationID, ActorID: identity.ActorID, MemberID: identity.MemberID}) || proof.Execution != in.Execution || proof.PolicyVersion != agent.ExecutionModePolicyVersion || proof.ActionVersion != actionVersion {
+	if proof.Identity != actor || proof.Execution != in.Execution || proof.PolicyVersion != agent.ExecutionModePolicyVersion || proof.ActionVersion != actionVersion {
 		return View{}, denied, ErrForbidden
 	}
 	proof.RequiresHuman = proof.RequiresHuman || contentNeedsHuman(record)
@@ -212,7 +229,7 @@ func (p *PolicyAdoptionService) Adopt(ctx context.Context, key string, in Policy
 	}
 	decision := agent.EvaluateExecutionPolicy(proof.Mode, action, agent.ExecutionPolicyChecks{OwnerAuthorized: true, ContentValid: record.Original.Validation.Valid, Automatic: rule})
 	if decision.Outcome != agent.PolicyAllow {
-		return record.View(), decision, nil
+		return recheck(record.View(), decision, nil)
 	}
 	proof.ProposalDigest = proposalDigest(record)
 	if !proof.Valid() {
@@ -224,12 +241,16 @@ func (p *PolicyAdoptionService) Adopt(ctx context.Context, key string, in Policy
 	}
 	release, err := p.service.acquireExecutionGate(ctx, &in.Execution)
 	if err != nil {
-		return View{}, denied, err
+		return recheck(View{}, denied, err)
 	}
 	defer release()
 	view, err := p.service.store.Run(ctx, op, func(tx Tx) (View, error) {
-		if v, found, e := tx.Replay(); e != nil || found {
-			return v, e
+		if v, found, e := tx.Replay(); e != nil {
+			return View{}, e
+		} else if found {
+			var err error
+			v, decision, err = replay(ctx, v)
+			return v, err
 		}
 		r, e := tx.Load(in.ProposalID)
 		if e != nil {
