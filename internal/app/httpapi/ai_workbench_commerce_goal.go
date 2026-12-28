@@ -158,6 +158,16 @@ func (a *aiWorkbenchApplication) verifyDeliveredReply(ctx context.Context, run a
 	}
 	project, ok := goalProject(c.FrozenScope, p)
 	history := []aiworkbench.Message{{ID: c.UserMessageID, Author: aiworkbench.AuthorUser, Content: user}}
+	if c.WorkScope.HistoryStartSequence != c.SourceSequence {
+		prefix, original, err := a.store.HistoryForCommand(ctx, scope, c.IdempotencyKey)
+		if err != nil || len(prefix) < 3 || original.TerminalDigest != c.TerminalDigest ||
+			original.UserMessageID != c.UserMessageID || original.MemberID != f.MemberID ||
+			original.InputHash != c.InputHash || prefix[len(prefix)-1].Content != user ||
+			!p.AllowsOrdinaryHistory(c.WorkScope, id, c.ConversationID) {
+			return aiworkbench.ErrUnavailable
+		}
+		history = prefix
+	}
 	if !ok || project != b.MessageGoal.ProjectID || run.State.Request != commercegoal.Request(c.UserMessageID, b, user, p.Limits, p.Model) ||
 		c.InputHash != p.InputDigest(*c.FrozenScope, c.PlannerInvocationID, history) {
 		return aiworkbench.ErrUnavailable
@@ -167,6 +177,9 @@ func (a *aiWorkbenchApplication) verifyDeliveredReply(ctx context.Context, run a
 		return aiworkbench.ErrUnavailable
 	}
 	terminal, err := commercePlainTerminal(p, run, result)
+	if delivered.DirectReplyBinding != "" && goalresult.SettledInlineReply(run) {
+		terminal.DirectReplyBinding = c.DirectReplyBinding()
+	}
 	if err != nil || terminal != delivered {
 		return aiworkbench.ErrUnavailable
 	}
@@ -389,8 +402,8 @@ func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiwork
 		return refusal, governed.ErrNotDispatched
 	}
 	models := a.commerceGoals.models
-	if profile.Qualified() {
-		prior = nil // ordinary task consent does not include earlier conversations
+	if profile.Qualified() && len(prior) > 0 && (!models.dynamic || c.DirectReplyBinding() == "") {
+		return refusal, governed.ErrNotDispatched
 	}
 	localDiscovery := a.configuredCommerceChat(c.Scope.OrganizationID) && configuredCommerceProfile(profile) && c.WorkScope.CommerceGoalRouteRevision != ""
 	gateway := goalToolAccess{app: a, authority: auth, localDiscovery: localDiscovery}
@@ -479,7 +492,11 @@ func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiwork
 	if asks {
 		return aiworkbench.PlanTerminal{AssistantText: question, Mode: aiworkbench.PlanClarify}, nil
 	}
-	return commercePlainTerminal(profile, run, result)
+	terminal, err := commercePlainTerminal(profile, run, result)
+	if err == nil && models.dynamic && !terminal.CommerceGoalRef && goalresult.SettledInlineReply(run) {
+		terminal.DirectReplyBinding = c.DirectReplyBinding()
+	}
+	return terminal, err
 }
 
 func commercePlainTerminal(profile CommerceGoalProfile, run agent.Record, result goalresult.Result) (aiworkbench.PlanTerminal, error) {

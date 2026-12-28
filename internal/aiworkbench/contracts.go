@@ -267,13 +267,15 @@ func PlainRevisionHints() []string {
 }
 
 type PlanTerminal struct {
-	CommerceGoalRef  bool   `json:",omitempty"`
-	RevisionHint     string `json:",omitempty"`
-	ListingSuggested bool   `json:",omitempty"`
-	AssistantText    string
-	Mode             PlanMode
-	GoalSummary      string
-	Proposal         *ExecutionProposal
+	// Set only by the completing shared Chat run, never by the model or client.
+	DirectReplyBinding string `json:",omitempty"`
+	CommerceGoalRef    bool   `json:",omitempty"`
+	RevisionHint       string `json:",omitempty"`
+	ListingSuggested   bool   `json:",omitempty"`
+	AssistantText      string
+	Mode               PlanMode
+	GoalSummary        string
+	Proposal           *ExecutionProposal
 }
 
 // ExecutionProposal is immutable business intent for one Product title

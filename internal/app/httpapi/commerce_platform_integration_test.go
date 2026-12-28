@@ -56,6 +56,8 @@ func retainedPlatformMessage(t *testing.T, content, action, purpose string) {
 				require.JSONEq(t, ai.CommerceDecisionFormatV2, string(wire["text"]))
 				require.JSONEq(t, `"future-openai"`, string(wire["model"]))
 				require.NotContains(t, string(wire["input"]), "private-project")
+				require.NotContains(t, string(wire["input"]), "ordinaryHistory")
+				require.NotContains(t, string(wire["input"]), "Platform Chat answer.")
 				rec := httptest.NewRecorder()
 				switch req.URL.Path {
 				case "/v1/responses/input_tokens":
@@ -64,7 +66,7 @@ func retainedPlatformMessage(t *testing.T, content, action, purpose string) {
 					fmt.Fprint(rec, `{"object":"response.input_tokens","input_tokens":80}`)
 				case "/v1/responses":
 					require.Equal(t, "true", string(wire["stream"]))
-					require.EqualValues(t, 1, counts.Load())
+					require.Equal(t, creates.Load()+1, counts.Load())
 					goalWireStreamReply(t, rec, int(creates.Add(1)), "future-openai", action)
 				default:
 					return nil, fmt.Errorf("unexpected Chat operation")
@@ -168,6 +170,27 @@ func retainedPlatformMessage(t *testing.T, content, action, purpose string) {
 			require.EqualValues(t, 1, counts.Load())
 			require.EqualValues(t, 1, creates.Load())
 			require.Equal(t, want, readGoalBalance(t, f))
+			if purpose == "chat_reply" {
+				// A configured paid chat may continue, but the grant for carrying
+				// previous ordinary answers applies only to enterprise-owned usage.
+				key = uuid.NewString()
+				body["content"] = "Another short question."
+				body["commerceGoalRouteRevision"] = read().Offer.RouteRevision
+				second := send()
+				var next goalReceipt
+				require.NoError(t, json.Unmarshal(second, &next))
+				require.Equal(t, "COMPLETE", next.State)
+				require.NotEqual(t, ack.UserMessageID, next.UserMessageID)
+				require.JSONEq(t, string(second), string(send()))
+				require.Len(t, read().Messages, 4)
+				require.EqualValues(t, 2, counts.Load())
+				require.EqualValues(t, 2, creates.Load())
+				want.Available -= debit
+				want.Consumed += debit
+				want.MemberConsumed += debit
+				want.DirectReceipts++
+				require.Equal(t, want, readGoalBalance(t, f))
+			}
 		},
 	})
 }

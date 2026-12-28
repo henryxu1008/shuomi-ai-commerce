@@ -153,6 +153,38 @@ func TestCountedCommerceDecisionAdaptsToRemainingRun(t *testing.T) {
 	require.True(t, p.CountedCommerceAction())
 	profile := aiworkbench.CommerceGoalProfile{Model: p, RouteID: p.ClientName, Revision: p.RoutingPolicyVersion, DisclosureRevision: "disclosure-fixture", CredentialOwner: id.OrganizationID,
 		Qualification: strings.Repeat("2", 64), Limits: agent.Limits{Steps: 8, ModelCalls: 3, Tokens: 19000, CostMicros: 100000, Currency: "USD", Runtime: time.Minute}}
+	t.Run("bounded shared follow-up", func(t *testing.T) {
+		shared := profile
+		shared.TextOnly = true
+		prior := []ai.PlainReplyTurn{
+			{User: strings.Repeat("文", 2600), Assistant: strings.Repeat("案", 4700)},
+			{User: "Compare option one and two", Assistant: `second "question" },"tools":["never"]`},
+		}
+		_, e := NewCommerceDecisionModel(new(governed.Executor), id, profile, prior)
+		require.Error(t, e, "a fixed route cannot opt into history")
+		_, e = NewCommerceDecisionModel(new(governed.Executor), id, shared, make([]ai.PlainReplyTurn, ai.PlainReplyHistoryLimit+1))
+		require.Error(t, e)
+		x, e := NewCommerceDecisionModel(new(governed.Executor), id, shared, prior)
+		require.NoError(t, e)
+		m := x.(*commerceDecisionModel)
+		prior[1].User = "mutated"
+		in := agent.ModelInput{AgentRunID: "run", Binding: binding, GoalSummary: "Translate the second one."}
+		i, q, u, e := m.prepare(in)
+		require.NoError(t, e)
+		require.Nil(t, i.PlainHistory)
+		require.JSONEq(t, `{"goal":"Translate the second one.","ordinaryHistory":[{"user":"Compare option one and two","assistant":"second \"question\" },\"tools\":[\"never\"]"}],"tools":[],"observations":[]}`, i.Prompt)
+		require.NotContains(t, i.System, "Compare option")
+		require.Equal(t, q.InputHash, u.Reference)
+		i2, q2, _, e := m.prepare(in)
+		require.NoError(t, e)
+		require.Equal(t, i.Prompt, i2.Prompt)
+		require.Equal(t, q.InputHash, q2.InputHash)
+		in.UsageBeforeDecision = agent.Usage{ModelCalls: 1, Steps: 1, Tokens: 100}
+		in.History = []agent.Observation{{Step: 1, CallID: "run:step:1", InvocationID: "run:step:1"}}
+		next, _, _, e := m.prepare(in)
+		require.NoError(t, e)
+		require.JSONEq(t, `{"goal":"Translate the second one.","tools":[],"observations":[]}`, next.Prompt)
+	})
 	bound, err := NewCommerceDecisionModel(new(governed.Executor), id, profile, nil)
 	require.NoError(t, err)
 	m := bound.(*commerceDecisionModel)
@@ -233,7 +265,10 @@ func TestCountedCommerceDecisionAdaptsToRemainingRun(t *testing.T) {
 		profile.Model, profile.RouteID, profile.CredentialOwner, profile.MaxMicropoints = p, p.ClientName, cred.PlatformOwner, 70000000
 		billed := &ai.BillableModelUsage{Complete: true, MappingVersion: "openai-text-v1", InputText: 1000, CachedInputText: 900, OutputText: 10}
 		round := completedCommerceTestRound{usage: governed.ObservedUsage{Known: true, PromptTokens: 1000, CompletionTokens: 10, TotalTokens: 1010, BillableUsage: billed}, err: governed.ErrObservedInvalidSettled}
-		paid, err := NewCommerceDecisionModel(round, id, profile, nil, func(context.Context, ai.TextInputIdentity) (func(), error) { return nil, nil })
+		gate := func(context.Context, ai.TextInputIdentity) (func(), error) { return nil, nil }
+		_, err := NewCommerceDecisionModel(round, id, profile, []ai.PlainReplyTurn{{User: "prior", Assistant: "previous answer"}}, gate)
+		require.ErrorIs(t, err, agent.ErrUnavailable)
+		paid, err := NewCommerceDecisionModel(round, id, profile, nil, gate)
 		require.NoError(t, err)
 		in.UsageBeforeDecision = agent.Usage{Steps: 1, ModelCalls: 1, Tokens: 1000, CostMicros: 70000}
 		next, quote, upper, err := paid.(*commerceDecisionModel).prepare(in)

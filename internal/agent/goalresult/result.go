@@ -165,12 +165,29 @@ func LongPlainText(r agent.Record) (string, bool) {
 	if !ok || r.State.Request.PolicyVersion != LongReplyPolicy || !settledLongPlain(r.State.Request, result, r.State.History) {
 		return "", false
 	}
-	state := r.State
-	o := state.History[0]
-	if state.Usage.ModelCalls != 1 || state.Usage.Steps != 2 || state.Repairs != 0 || state.RejectedPayload != nil || len(state.Unresolved) != 0 || o.CallID != agent.StepCallID(state.RunID, 1) || state.Usage.Tokens != o.ObservedUsage.Tokens || state.Usage.CostMicros != o.ObservedUsage.CostMicros {
+	if !singleSettledReply(r.State) {
 		return "", false
 	}
 	return result.Text, true
+}
+
+// SettledInlineReply only admits a single usage-only observation for future
+// ordinary history. Paid replies can be read but never grant that disclosure.
+func SettledInlineReply(r agent.Record) bool {
+	result, ok := FromRecord(r)
+	return ok && len(result.Text) > 0 && len(result.Text) <= InlineReplyBytes &&
+		result.Preparation == nil && len(result.Sources) == 0 &&
+		singleSettledReply(r.State) && r.State.History[0].ObservedUsage.UsageOnly
+}
+
+func singleSettledReply(s agent.State) bool {
+	if len(s.History) != 1 || !settledPreparationObservation(s.Request, s.History[0]) {
+		return false
+	}
+	o := s.History[0]
+	return s.Usage.ModelCalls == 1 && s.Usage.Steps == 2 && s.Repairs == 0 && s.RejectedPayload == nil &&
+		len(s.Unresolved) == 0 && o.CallID == agent.StepCallID(s.RunID, 1) &&
+		s.Usage.Tokens == o.ObservedUsage.Tokens && s.Usage.CostMicros == o.ObservedUsage.CostMicros
 }
 
 func settledLongPlain(req agent.Request, r Result, history []agent.Observation) bool {

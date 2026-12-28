@@ -61,6 +61,7 @@ func TestLongOrdinaryReplyIsFrozenAndBounded(t *testing.T) {
 	got, ok := LongPlainText(r)
 	require.True(t, ok)
 	require.Equal(t, text, got)
+	require.False(t, SettledInlineReply(r))
 	paid := r
 	paid.State.History = []agent.Observation{o}
 	paid.State.History[0].ObservedUsage = &agent.ObservedUsage{Known: true, Tokens: 5000, CostMicros: 220, Currency: "USD"}
@@ -98,6 +99,45 @@ func TestLongOrdinaryReplyIsFrozenAndBounded(t *testing.T) {
 	require.False(t, ok)
 	require.False(t, ValidReplyText(LongReplyPolicy, text+"a"))
 	require.False(t, ValidReplyText(LongReplyPolicy, strings.Repeat("\u4e2d", MaxReplyTextBytes/3+1)))
+}
+
+func TestSettledInlineReplyRequiresOriginalSingleModelObservation(t *testing.T) {
+	bind, err := agent.NewMessageGoalBinding("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "member", "")
+	require.NoError(t, err)
+	req := agent.Request{Binding: bind, Key: bind.ContextID, PolicyVersion: LongReplyPolicy}
+	text := "regular response"
+	o := agent.Observation{Step: 1, CallID: agent.StepCallID("run", 1), InvocationID: agent.StepCallID("run", 1), ObservedUsage: &agent.ObservedUsage{Known: true, UsageOnly: true, Tokens: 5000}}
+	payload, err := json.Marshal(Result{Text: text})
+	require.NoError(t, err)
+	proposal := agent.DomainProposal{Kind: Kind, Payload: payload}
+	raw, err := json.Marshal(proposal)
+	require.NoError(t, err)
+	hash := sha256.Sum256(raw)
+	r := agent.Record{State: agent.State{RunID: "run", Request: req, Phase: agent.HumanReviewRequired, Usage: agent.Usage{Steps: 2, ModelCalls: 1, Tokens: 5000}, History: []agent.Observation{o}, DomainProposal: &proposal, Validation: &agent.Validation{Valid: true, PolicyVersion: LongReplyPolicy, CandidateHash: hex.EncodeToString(hash[:])}}}
+	require.True(t, SettledInlineReply(r))
+	for name, change := range map[string]func(*agent.State){
+		"paid reply is not eligible history": func(s *agent.State) {
+			s.Request.PromptVersion = "commerce-chat-v2"
+			s.Request.Limits = agent.Limits{Currency: "USD", CostMicros: 300}
+			s.Usage.CostMicros = 220
+			s.History[0].ObservedUsage = &agent.ObservedUsage{Known: true, Tokens: 5000, CostMicros: 220, Currency: "USD"}
+		},
+		"missing usage":   func(s *agent.State) { s.History[0].ObservedUsage = nil },
+		"other run":       func(s *agent.State) { s.History[0].CallID = agent.StepCallID("other", 1) },
+		"repaired":        func(s *agent.State) { s.Repairs = 1 },
+		"usage mismatch":  func(s *agent.State) { s.Usage.Tokens++ },
+		"extra call":      func(s *agent.State) { s.Usage.ModelCalls++ },
+		"extra step":      func(s *agent.State) { s.History = append(s.History, agent.Observation{Step: 3}) },
+		"lost validation": func(s *agent.State) { s.Validation = nil },
+		"interrupted":     func(s *agent.State) { s.StopReason = "interrupted" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			mutated := r
+			mutated.State.History = []agent.Observation{o}
+			change(&mutated.State)
+			require.False(t, SettledInlineReply(mutated))
+		})
+	}
 }
 
 func TestLongSourceProjectionMustFitWithoutTruncation(t *testing.T) {

@@ -59,11 +59,11 @@ func (g retainedRouteAdmissionGap) Admit(ctx context.Context, scope aiworkbench.
 // statements in this disposable PostgreSQL fixture are synthetic.
 func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
 	startIsolatedChatPostgres(t)
-	for _, scenario := range []string{ai.CommerceDecisionSchema, ai.CommerceDecisionSchemaV2, "v2-no-original-capacity"} {
+	for _, scenario := range []string{ai.CommerceDecisionSchema, ai.CommerceDecisionSchemaV2, "v2-no-original-capacity", "v2-followups"} {
 		t.Run(scenario, func(t *testing.T) {
 			version := scenario
 			protocolOnly := scenario == "v2-no-original-capacity"
-			if protocolOnly {
+			if protocolOnly || scenario == "v2-followups" {
 				version = ai.CommerceDecisionSchemaV2
 			}
 			var oldCalls, counts, creates atomic.Int32
@@ -401,6 +401,92 @@ func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
 					answer, _, _ := send("Retained business question")
 					checkAnswer(answer.UserMessageID, true)
 					checkReuse(true, false)
+					if scenario == "v2-followups" {
+						// The provider fixture checks Count/Create byte inputs, while send
+						// replays each original key and checkAnswer verifies delivery.
+						checkInput := func(goal string, prior []string) {
+							t.Helper()
+							var raw string
+							require.NoError(t, json.Unmarshal(frozen["input"], &raw))
+							var data struct {
+								Goal    string                             `json:"goal"`
+								History []struct{ User, Assistant string } `json:"ordinaryHistory"`
+							}
+							require.NoError(t, json.Unmarshal([]byte(raw), &data))
+							require.Equal(t, goal, data.Goal)
+							require.Len(t, data.History, len(prior))
+							for i, user := range prior {
+								require.Equal(t, user, data.History[i].User)
+								require.Equal(t, "Configured commerce answer.", data.History[i].Assistant)
+							}
+						}
+						prior := []string{"Retained business question"}
+						checkInput(prior[0], nil)
+						for i := 1; i <= 7; i++ {
+							next := fmt.Sprintf("把第二个方案改成英文 %d", i)
+							ack, key, _ := send(next)
+							if i == 2 {
+								scope := aiworkbench.Scope{OrganizationID: tenant.org, ActorID: tenant.actor}
+								h, cmd, e := app.store.HistoryForCommand(ctx, scope, key)
+								require.NoError(t, e)
+								require.Len(t, h, 5)
+								require.NotEmpty(t, cmd.DirectReplyBinding())
+								profile, ok := aiworkbench.DecodeCommerceGoalProfile(cmd.ModelProfile)
+								require.True(t, ok)
+								id := agent.ExecutionIdentity{OrganizationID: tenant.org, ActorID: tenant.actor, MemberID: tenant.member}
+								single := cmd.WorkScope
+								single.CommerceGoalApproval = profile.OfferRevision(id, cmd.ConversationID)
+								single.CommerceGoalRouteRevision = ""
+								require.True(t, profile.MatchesMessageRoute(single, id, cmd.ConversationID))
+								require.False(t, profile.AllowsOrdinaryHistory(single, id, cmd.ConversationID))
+								// A lost middle turn must stop reconstruction of the frozen input.
+								// It must never bridge to the earlier valid pair.
+								for name, change := range map[string]struct {
+									sql string
+									id  string
+								}{
+									"other member":                       {"UPDATE ai_workbench.commands SET member_id='different-member' WHERE user_message_id=?", h[2].ID},
+									"damaged receipt":                    {"UPDATE ai_workbench.commands SET terminal_digest=repeat('f',64) WHERE user_message_id=?", h[2].ID},
+									"different account":                  {`UPDATE ai_workbench.commands SET planner_model_profile=jsonb_set(planner_model_profile,'{profile,credentialOwner}','"other-owner"',false) WHERE user_message_id=?`, h[2].ID},
+									"same enterprise rotated credential": {`UPDATE ai_workbench.commands SET planner_model_profile=jsonb_set(planner_model_profile,'{profile,model,CredentialVersion}','"another-version"',false) WHERE user_message_id=?`, h[2].ID},
+									"first reply still missing when current question arrived": {"UPDATE ai_workbench.messages SET sequence=sequence+100 WHERE id=?", h[1].ID},
+								} {
+									t.Run(name, func(t *testing.T) {
+										tx := f.owner.Begin()
+										require.NoError(t, tx.Error)
+										defer tx.Rollback()
+										res := tx.Exec(change.sql, change.id)
+										require.NoError(t, res.Error)
+										require.EqualValues(t, 1, res.RowsAffected)
+
+										reader, e := workstore.New(tx)
+										require.NoError(t, e)
+										candidate, _, e := reader.HistoryForCommand(ctx, scope, key)
+										require.ErrorIs(t, e, aiworkbench.ErrUnavailable)
+										require.Empty(t, candidate)
+									})
+								}
+							}
+							checkInput(next, prior)
+							checkAnswer(ack.UserMessageID, true)
+							require.EqualValues(t, i+1, counts.Load())
+							require.EqualValues(t, i+1, creates.Load())
+							prior = append(prior, next)
+							if len(prior) > aiworkbench.PlainReplyPairs {
+								prior = prior[1:]
+							}
+						}
+						localTool.Store(true)
+						tool, _, _ := send("Consult my existing local research projects")
+						checkAnswer(tool.UserMessageID, false)
+						localTool.Store(false)
+						post, _, _ := send("Which part is in English?")
+						checkInput("Which part is in English?", nil)
+						checkAnswer(post.UserMessageID, true)
+						require.EqualValues(t, 10, counts.Load())
+						require.EqualValues(t, 10, creates.Load())
+						return
+					}
 					if tenant.withTextTests {
 						// Simulate the next day for the saved proof and public document gate.
 						// Never touch the original message, test receipt, or invocation ledger.
