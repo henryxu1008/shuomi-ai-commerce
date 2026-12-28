@@ -61,6 +61,9 @@ func TestScheduledReportTwoDatabaseProtocol(t *testing.T) {
 	})
 	t.Run("origin column alone does not enable daily reports", func(t *testing.T) {
 		require.NoError(t, reportOwner.Exec("ALTER TABLE report_center.saved_reports ADD COLUMN scheduled_origin jsonb").Error)
+		t.Cleanup(func() {
+			require.NoError(t, reportOwner.Exec("ALTER TABLE report_center.saved_reports DROP COLUMN scheduled_origin").Error)
+		})
 		requireDailyUnavailable(t, ctx, reportDB, reportstore.VerifyDailyReportSchema, rc.ErrUnavailable)
 	})
 	require.NoError(t, reportstore.InstallDailyReportSchema(reportOwner))
@@ -102,6 +105,9 @@ func TestScheduledReportTwoDatabaseProtocol(t *testing.T) {
 	})
 	t.Run("report spec without execution table", func(t *testing.T) {
 		require.NoError(t, owner.Exec("ALTER TABLE ai_workbench.scheduled_plans ADD COLUMN report_spec jsonb").Error)
+		t.Cleanup(func() {
+			require.NoError(t, owner.Exec("ALTER TABLE ai_workbench.scheduled_plans DROP COLUMN report_spec").Error)
+		})
 		requireDailyUnavailable(t, ctx, db, VerifyDailyReportSchema, aiworkbench.ErrUnavailable)
 	})
 	require.NoError(t, InstallDailyReportSchema(owner))
