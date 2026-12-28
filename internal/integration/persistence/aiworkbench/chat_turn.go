@@ -80,7 +80,14 @@ func (s *Store) ReadChatTurn(ctx context.Context, scope aiworkbench.Scope, conve
 	if err != nil {
 		return aiworkbench.ChatTurnCommand{}, err
 	}
-	if !found || row.Operation != routeOperation || row.ConversationID != conversation || row.MemberID == nil || *row.MemberID != member || row.UserMessageID == nil || len(row.TurnInput) == 0 {
+	if !found {
+		return aiworkbench.ChatTurnCommand{}, aiworkbench.ErrNotFound
+	}
+	return s.chatTurnFromCommand(ctx, scope, conversation, member, row)
+}
+
+func (s *Store) chatTurnFromCommand(ctx context.Context, scope aiworkbench.Scope, conversation, member string, row commandRow) (aiworkbench.ChatTurnCommand, error) {
+	if row.Operation != routeOperation || row.ConversationID != conversation || row.MemberID == nil || *row.MemberID != member || row.UserMessageID == nil || len(row.TurnInput) == 0 {
 		return aiworkbench.ChatTurnCommand{}, aiworkbench.ErrNotFound
 	}
 	envelope, err := decodeTurn(row.TurnInput)
@@ -115,19 +122,21 @@ func (s *Store) ReplayChatTurn(ctx context.Context, scope aiworkbench.Scope, con
 		if lookupErr != nil {
 			return command, false, lookupErr
 		}
-		if found && row.MemberID != nil && *row.MemberID == member {
-			return command, false, aiworkbench.ErrIdempotencyConflict
-		}
 		if !found {
 			return command, false, nil
 		}
-		return command, false, err
+		// A concurrent send may have committed after ReadChatTurn missed.
+		// Validate the observed row as a turn before classifying a key collision.
+		command, err = s.chatTurnFromCommand(ctx, scope, conversation, member, row)
+		if errors.Is(err, aiworkbench.ErrNotFound) && row.MemberID != nil && *row.MemberID == member {
+			return command, false, aiworkbench.ErrIdempotencyConflict
+		}
 	}
 	if err != nil {
 		return command, false, err
 	}
 	if command.Route.Fingerprint != turnFingerprint(conversation, input) {
-		return command, false, aiworkbench.ErrIdempotencyConflict
+		return aiworkbench.ChatTurnCommand{}, false, aiworkbench.ErrIdempotencyConflict
 	}
 	return command, true, nil
 }
