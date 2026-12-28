@@ -1,10 +1,7 @@
 package routeconfig
 
 import (
-	"encoding/base64"
-	"encoding/hex"
 	"slices"
-	"strings"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
@@ -70,33 +67,4 @@ func (m PlatformTextModel) Reference(connection string) ModelBindingReference {
 		return ModelBindingReference{}
 	}
 	return ModelBindingReference{ID: aicapability.PlatformTextBindingID(connection, m.Model), Version: m.Version}
-}
-func platformTextConnection(id string) string {
-	first, second, ok := strings.Cut(strings.TrimPrefix(id, "pmt-"), ".")
-	if !ok {
-		return ""
-	}
-	decode := func(value string) (string, bool) {
-		if len(value) != 22 {
-			return "", false
-		}
-		data, err := base64.RawURLEncoding.Strict().DecodeString(value)
-		if err != nil || len(data) != 16 {
-			return "", false
-		}
-		raw := hex.EncodeToString(data)
-		id := raw[:8] + "-" + raw[8:12] + "-" + raw[12:16] + "-" + raw[16:20] + "-" + raw[20:]
-		if !aicapability.IsScopedCommandID("", id) {
-			return "", false
-		}
-		return id, true
-	}
-	connection, ok := decode(first)
-	if !ok {
-		return ""
-	}
-	if _, ok := decode(second); !ok {
-		return ""
-	}
-	return "uc-" + connection
 }

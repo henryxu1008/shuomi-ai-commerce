@@ -104,7 +104,7 @@ func newWalmartPostgresFixture(t *testing.T, count int) walmartPostgresFixture {
 	readBack, e := recordReader.ReadTargetHead(ctx, scope, saved.TargetID)
 	require.NoError(t, e)
 	require.Equal(t, collection.Digest(saved), collection.Digest(readBack))
-	repo, e := effectsstore.NewOfficialEffectsRepository(db)
+	repo, e := effectsstore.NewOfficialEffectsRepository(t.Context(), db)
 	require.NoError(t, e)
 	kernel, e := submission.NewExecutionKernel(repo)
 	require.NoError(t, e)
@@ -221,7 +221,7 @@ func TestPostgresWalmartFeedAdmissionAndPartialRepairAreAtomic(t *testing.T) {
 	require.EqualValues(t, 3, occupied)
 
 	t.Run("rejected repair retains its owner and admits only the approved payload", func(t *testing.T) {
-		attempts, err := effectsstore.NewOfficialEffectsRepository(db)
+		attempts, err := effectsstore.NewOfficialEffectsRepository(t.Context(), db)
 		require.NoError(t, err)
 		claim := submission.ExecutionClaim{Scope: repair.Scope, AttemptID: next.Attempt.AttemptID, FenceEpoch: next.Attempt.FenceEpoch, OwnerID: next.Permit.ClaimOwnerID, Token: next.Permit.ClaimToken}
 		evidence, err := submission.NewWalmartRejectionEvidence(repairIntent, next.Attempt, time.Now())

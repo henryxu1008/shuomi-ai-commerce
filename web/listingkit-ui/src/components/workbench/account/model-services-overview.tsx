@@ -1,3 +1,4 @@
+import {reasonLabels} from "./model-unavailable-reasons";
 import {Fragment} from "react";
 import type { z } from "zod";
 import Link from "next/link";
@@ -46,15 +47,11 @@ function modelStatus(model: ModelOption | undefined, status: Props["current"], c
   if (status?.status === "UNCONFIGURED") return "尚未发布模型";
   if (!model) return status?.revision?.payload.sharedModels?.schemaVersion===2 && status.preview ? "尚未选择" : "模型配置暂时无法确认";
   if (model.ready) return "模型配置符合条件";
-  if (model.reason === "PLATFORM_ACCESS_WITHDRAWN") return "平台已收回授权，请切换。不会自动改用其他账号。";
-  if (model.reason === "PLATFORM_BINDING_REPLACED") return "平台已更新型号配置，请重新选择。";
-  if (model.reason === "PLATFORM_CHANNEL_UNAVAILABLE") return "平台账号暂不可用，请切换。";
-  if (model.reason === "MODEL_EVIDENCE_MISSING") return "该用途还未核验，请联系平台管理员。";
   if (model.reason === "OFFICIAL_PRICE_MISSING") return "缺少适用参考价";
   if (model.reason && priceReasons.has(model.reason)) return "参考价或汇率暂不适用";
   if (model.reason === "CREDENTIAL_NOT_ADMITTED") return "渠道暂不可用，请核对渠道配置";
   if (model.reason === "PROTOCOL_AND_COST_BOUND_MISSING") return "还不能生成图片，请先设置图片服务";
-  return "暂不能使用，请查看原因";
+  return reasonLabels[model.reason??""]??"当前型号不可用，请重新读取状态或改选其他型号";
 }
 
 const chatLabels: Record<ChatStatus, string> = {
@@ -85,7 +82,7 @@ export function ModelServicesOverview({ current, checking, chat, credentials, pl
   if(compact)return <section className={styles.prototypeDefaults} data-paired={imageDefaults||undefined} aria-label="企业默认模型" role="region">{rows.map(({category,model,qualification})=>{
     const content=<><span>企业默认 · {category==="text"?"文本模型":category==="multimodal"?"图片理解":"商品图片"}<PencilLine size={15} aria-hidden="true"/></span>
      {model?<><ModelName model={model}> · {serviceSourceLabel(model.source)}</ModelName>
-      <small>{model.ready?businessFeeLabel(model):qualification+" · 费用待确认"}</small></>:<strong>{qualification}</strong>}</>;
+      <small>{model.ready?businessFeeLabel(model):qualification}</small></>:<strong>{qualification}</strong>}</>;
     if(defaultEditor)return <Fragment key={category}>{defaultEditor.render(category,content)}</Fragment>;
     return linkDefaults&&!disabled&&!checking?<Link prefetch={false} className={styles.prototypeDefaultCard} key={category}
       aria-label={"修改"+labels[category]} href={modelServicesPath+"?view="+(category==="text"?"text":"images#"+defaultModelEditorId(category))}>{content}</Link>:

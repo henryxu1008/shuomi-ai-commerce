@@ -112,13 +112,17 @@ func (f *temuOrderFixture) ReadObservation(ctx context.Context, s storecenter.Ob
 	}
 	return m, nil
 }
-func (f *temuOrderFixture) ListStores(_ context.Context, s o.Scope, k o.Kind, platform string) ([]string, error) {
+func (f *temuOrderFixture) ListStores(_ context.Context, s o.Scope, k o.Kind, filter o.DirectoryFilter) ([]string, error) {
+	platform := filter.Platform
 	if s != f.scope || k != o.Orders {
 		return nil, o.ErrForbidden
 	}
 	ids := []string{}
 	if platform == "" || platform == "temu" {
 		for id := range f.materials {
+			if filter.StoreID != "" && filter.StoreID != id {
+				continue
+			}
 			ids = append(ids, id)
 		}
 	}

@@ -74,17 +74,27 @@ func PrivateDraftReadRoutes(app *listingapp.Application, bind func(context.Conte
 	return out
 }
 
+// ListingRouteOptions describes optional Shopify operations. Admission uses the
+// configured capabilities, registration uses the services actually constructed.
+type ListingRouteOptions struct {
+	ShopifyChannel    bool
+	ShopifyMediaTrial bool
+}
+
 func ListingRoutes(app *listingapp.Application, bind func(context.Context, string) (context.Context, error)) []httproute.Descriptor {
-	return listingRoutes(app, bind, app.ShopifyMediaConfirmationEnabled())
+	return listingRoutes(app, bind, ListingRouteOptions{
+		ShopifyChannel:    app != nil && app.ShopifyChannel != nil,
+		ShopifyMediaTrial: app.ShopifyMediaConfirmationEnabled(),
+	})
 }
 
 // ListingRouteContracts describes the mounted routes for admission checks that
 // do not have a live application to evaluate.
-func ListingRouteContracts(shopifyMediaTrial bool) []httproute.Descriptor {
-	return listingRoutes(nil, nil, shopifyMediaTrial)
+func ListingRouteContracts(options ListingRouteOptions) []httproute.Descriptor {
+	return listingRoutes(nil, nil, options)
 }
 
-func listingRoutes(app *listingapp.Application, bind func(context.Context, string) (context.Context, error), shopifyMediaConfirmation bool) []httproute.Descriptor {
+func listingRoutes(app *listingapp.Application, bind func(context.Context, string) (context.Context, error), options ListingRouteOptions) []httproute.Descriptor {
 	specs := []struct{ method, path, action, permission string }{
 		{"GET", "/collection-items/:item_id/walmart-us-drafts/:store_id", "walmart-copy-draft", preparation.PermissionRead},
 		{"POST", "/collection-items/:item_id/walmart-us-drafts/:store_id", "save-walmart-copy-draft", preparation.PermissionManage},
@@ -110,12 +120,12 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 		{"GET", "", "list", preparation.PermissionRead}, {"POST", "/transfer", "transfer", preparation.PermissionManage}, {"GET", "/transfers/by-key/:key", "transfer-read", preparation.PermissionRead},
 		{"GET", "/:preparation_id/sources", "sources", preparation.PermissionRead}, {"GET", "/sources/:source_id", "source", preparation.PermissionRead},
 		{"GET", "/:preparation_id/stages", "stages", preparation.PermissionRead},
-		{"GET", "/cockpit-metrics", "cockpit-metrics", preparation.PermissionRead},
+		{"POST", "/cockpit-metrics", "cockpit-metrics", preparation.PermissionRead},
 		{"GET", "/walmart-feed-metrics", "walmart-feed-metrics", preparation.PermissionRead},
 		{"GET", "/tiktok-publish-metrics", "tiktok-publish-metrics", preparation.PermissionRead},
 		{"GET", "/shein-publish-metrics", "shein-publish-metrics", preparation.PermissionRead},
 		{"GET", "/temu-create-metrics", "temu-create-metrics", preparation.PermissionRead},
-		{"GET", "/submission-overview-metrics", "submission-overview-metrics", preparation.PermissionRead},
+		{"POST", "/submission-overview-metrics", "submission-overview-metrics", preparation.PermissionRead},
 		{"POST", "/shein-sales-mapping-preview", "shein-sales-mapping-preview", preparation.PermissionManage},
 		{"POST", "/shopify-channel/delivery", "shopify-channel-delivery", preparation.PermissionSubmit},
 		{"POST", "/shopify-channel/preview", "shopify-channel-preview", preparation.PermissionSubmit},
@@ -156,13 +166,17 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 		if strings.HasPrefix(spec.path, "/amazon-listings/") && (app == nil || app.Amazon == nil) {
 			continue
 		}
-		if spec.action == "shopify-draft-media-confirm" && !shopifyMediaConfirmation {
+		if spec.action == "shopify-draft-media-confirm" && !options.ShopifyMediaTrial {
 			continue
 		}
-		if strings.HasPrefix(spec.path, "/shopify-channel/") && app != nil && app.ShopifyChannel == nil {
+		if strings.HasPrefix(spec.path, "/shopify-channel/") && !options.ShopifyChannel {
 			continue
 		}
 		budget := 20 * time.Second
+		multiStoreRead := spec.action == "cockpit-metrics" || spec.action == "submission-overview-metrics"
+		if multiStoreRead {
+			budget = 12 * time.Second
+		}
 		if spec.action == "walmart-rule-capture-save" {
 			budget = 40 * time.Second
 		}
@@ -199,7 +213,7 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 					return
 				}
 			}
-			if spec.action != "shopify-history" && spec.action != "submission-overview-metrics" && spec.action != "cockpit-metrics" && spec.action != "walmart-feed-metrics" && spec.action != "tiktok-publish-metrics" && spec.action != "shein-publish-metrics" && spec.action != "temu-create-metrics" && spec.action != "upload-plans" && spec.action != "optimization-options" && spec.action != "list" && spec.action != "sources" && spec.action != "stages" && spec.action != "operation-items" && spec.action != "operations" && c.Request.URL.RawQuery != "" {
+			if spec.action != "shopify-history" && spec.action != "walmart-feed-metrics" && spec.action != "tiktok-publish-metrics" && spec.action != "shein-publish-metrics" && spec.action != "temu-create-metrics" && spec.action != "upload-plans" && spec.action != "optimization-options" && spec.action != "list" && spec.action != "sources" && spec.action != "stages" && spec.action != "operation-items" && spec.action != "operations" && c.Request.URL.RawQuery != "" {
 				listingError(c, preparation.ErrInvalid)
 				return
 			}
@@ -236,7 +250,13 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 				output, err = handleAmazonListing(ctx, app, spec.action, c.Request)
 			case "submission-overview-metrics", "cockpit-metrics", "walmart-feed-metrics", "tiktok-publish-metrics", "shein-publish-metrics", "temu-create-metrics":
 				now := time.Now()
-				filter, e := workbenchmetrics.Parse(c.Request.URL.RawQuery, now)
+				var filter workbenchmetrics.Filter
+				var e error
+				if multiStoreRead {
+					filter, e = workbenchmetrics.ParseRead(c.Request, now)
+				} else {
+					filter, e = workbenchmetrics.Parse(c.Request.URL.RawQuery, now)
+				}
 				if e != nil {
 					listingError(c, preparation.ErrInvalid)
 					return
@@ -278,7 +298,11 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 						listingError(c, preparation.ErrInvalid)
 						return
 					}
-					output, err = app.UploadPlans.List(ctx, q)
+					var page collection.Page[preparation.UploadPlan]
+					page, err = app.UploadPlans.List(ctx, q)
+					if err == nil {
+						output = collection.Page[uploadPlanView]{Items: uploadPlanViews(ctx, app.Sources, page.Items), Total: page.Total, NextCursor: page.NextCursor}
+					}
 				case "upload-plan":
 					output, err = app.UploadPlans.Read(ctx, c.Param("plan_id"))
 				case "upload-plan-key":
@@ -430,7 +454,11 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 				}
 				output, err = app.OptimizationOptions(ctx, q)
 			case "preparation":
-				output, err = app.Preparations.Read(ctx, c.Param("preparation_id"))
+				var item preparation.Preparation
+				item, err = app.Preparations.Read(ctx, c.Param("preparation_id"))
+				if err == nil {
+					output = preparationViews(ctx, app.Sources, []preparation.Preparation{item})[0]
+				}
 			case "stages":
 				values, e := url.ParseQuery(c.Request.URL.RawQuery)
 				if e != nil || len(values["storeId"]) != 1 || !collection.ValidID(values.Get("storeId")) || len(values["stage"]) != 1 || !validStage(values.Get("stage")) || len(values["planId"]) > 1 || values.Has("planId") && !collection.ValidID(values.Get("planId")) || len(values["sourceKind"]) > 1 || values.Has("sourceKind") && !collection.ValidSourceKind(values.Get("sourceKind")) {
@@ -475,7 +503,11 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 				}
 				switch spec.action {
 				case "list":
-					output, err = app.Preparations.List(ctx, q)
+					var page collection.Page[preparation.Preparation]
+					page, err = app.Preparations.List(ctx, q)
+					if err == nil {
+						output = collection.Page[preparationView]{Items: preparationViews(ctx, app.Sources, page.Items), Total: page.Total, NextCursor: page.NextCursor}
+					}
 				case "sources":
 					output, err = app.Preparations.ListSources(ctx, c.Param("preparation_id"), q)
 				case "operation-items":

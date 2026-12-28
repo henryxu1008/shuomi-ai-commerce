@@ -24,8 +24,9 @@ import type {AssessmentRef} from "@/lib/contracts/research-assessment";
 import {researchStep} from "@/lib/workbench/research-navigation";
 import styles from "./research-panel.module.css";
 import type {ResearchInspection} from "@/lib/contracts/research-analysis";
+import {canStartTransfer} from "@/lib/contracts/product-collection";
 import {readCollectionBatch} from "@/lib/api/product-collection";
-import {verifyResearchHandoff} from "@/lib/api/research-handoff";
+import {HandoffChanged,stopHandoff,verifyResearchHandoff} from "@/lib/api/research-handoff";
 import {advanceHandoffRevision,candidateMatchesJob,handoffToken,researchHandoffAllowed,type ResearchHandoff} from "@/lib/workbench/research-handoff";
 import {researchHandoffScope,useResearchHandoff} from "./research-handoff-provider";
 import {ConfirmedOpportunity,ResearchOpportunity} from "./research-opportunity";
@@ -126,12 +127,12 @@ export function ResearchPanel({scope,projectId,archived,view="embedded",sample="
     readCollectionBatch(scope,active.job.batchId,AbortSignal.any([controller.signal,AbortSignal.timeout(10_000)])),
    ]);
    if (controller.signal.aborted || store.getSnapshot()!==active) return;
-   if (batch.id!==active.job.batchId || batch.archivedAt || !batch.supplyTransferSupported ||
-       active.transfer && active.transfer.revision!==batch.revision) throw new Error("Batch changed");
+   if (batch.id!==active.job.batchId || !canStartTransfer(batch) ||
+       active.transfer && active.transfer.revision!==batch.revision) throw new HandoffChanged();
    const next=active.transfer?active:{...active,transfer:{key:crypto.randomUUID(),revision:batch.revision}};
    if (store.replace(active,next)) return "/workbench/data/mine/research-transfer?handoff="+handoffToken(next);
-  } catch {
-   if (!controller.signal.aborted && store.getSnapshot()===active) store.start(active.scope,active.projectId,active.job);
+  } catch (error) {
+   if (!controller.signal.aborted) stopHandoff(store,active,error);
   } finally {
    if (transferFlight.current===controller) transferFlight.current=null;
    if (!controller.signal.aborted) setBusy(false);
@@ -146,8 +147,8 @@ export function ResearchPanel({scope,projectId,archived,view="embedded",sample="
   try{
    if (active) {
     try {await verifyResearchHandoff(scope,active,controller.signal);}
-    catch {
-     if (!controller.signal.aborted && store?.getSnapshot()===active) store.start(active.scope,active.projectId,active.job);
+    catch (error) {
+     if (!controller.signal.aborted && store) stopHandoff(store,active,error);
      return;
     }
     if (controller.signal.aborted || store?.getSnapshot()!==active) return;

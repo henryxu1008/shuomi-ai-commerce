@@ -243,11 +243,17 @@ jobs:
 
       - *test-fixture-docker-mirror
 
+      - name: Verify product policy adoption replay after a concurrent publication
+        run: go test -race -tags integration ./internal/integration/persistence/product/review -run '^TestPolicyAdoptionConcurrentReplayPostgres$' -count=1 -v
+
       - name: Verify commercial reads stay bound to public PostgreSQL facts
         run: go test -race -tags integration ./internal/app/httpapi -run '^TestCommercialReadVerifiedPublicSchemaPostgres$' -count=1 -v
 
       - name: Verify startup schema cancellation and request context isolation
         run: go test -race -tags integration ./internal/app/httpapi -run '^TestCurrentApplicationStartupSchemaContextPostgres$' -count=1 -v
+
+      - name: Verify concurrent referral settlements and withdrawal receipts
+        run: go test -race -tags integration ./internal/integration/persistence/referral -run '^(TestConcurrentSettlementNotifications|TestConcurrentWithdrawalReceiptPrecedesVersionCheck)$' -count=1 -v
 
       - name: Verify immutable browser kernel catalog and serving authority
         run: go test -race -tags integration ./internal/integration/persistence/browserkernel ./internal/app/httpapi -run '^(TestKernelCatalogPostgres|TestCurrentApplicationKernelCatalogPostgres)$' -count=1 -v
@@ -255,8 +261,11 @@ jobs:
       - name: Verify normal application Knowledge preclaim crash recovery
         run: go test -race -tags integration ./internal/app/httpapi -run '^TestCurrentApplicationKnowledgePreclaimCrashRecovery$' -count=1 -v -timeout 8m
 
-      - name: Verify immutable settlement reversal concurrency
-        run: go test -race -tags integration ./internal/integration/persistence/money -run '^(TestOrdinaryReversalPostgresRuntime|TestProviderTopUpPostgresConcurrentReceiptsAndZeroEarnings)$' -count=1 -v
+      - name: Verify Chat concurrency, receipt replay and daily report readiness
+        run: go test -race -tags integration ./internal/integration/persistence/aiworkbench -run '^(TestChatTurnReplayDuringInitialLookup|TestConfirmationReplayDuringInitialReceiptLookup|TestConfirmPreflightFailureAdoptsConcurrentCommittedTask|TestConfirmReceiptPrecedesLaterStalenessAndKeepsOneTask|TestScheduledReportTwoDatabaseProtocol)$' -count=1 -v
+
+      - name: Verify settlement, wallet and payout method concurrency
+        run: go test -race -tags integration ./internal/integration/persistence/money -run '^(TestOrdinaryReversalPostgresRuntime|TestProviderTopUpPostgresConcurrentReceiptsAndZeroEarnings|TestWalletFinishConcurrentReplayPostgres|TestPayoutMethodConcurrentReplayPostgres|TestPaymentSettlementConcurrentReplayPostgres)$' -count=1 -v
 
       - name: Run StoreCenter receipt concurrency race test
         run: |

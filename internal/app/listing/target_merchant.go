@@ -12,6 +12,11 @@ type TargetMerchantReader interface {
 	ReadTargetMerchant(context.Context, collection.Scope, string) (storecenter.ProductMerchantBinding, error)
 }
 
+type StageMerchantReader interface {
+	TargetMerchantReader
+	StageMerchantCurrent(context.Context, collection.Scope, storecenter.ProductMerchantBinding) bool
+}
+
 type OfficialTargetMerchantStore struct {
 	Access *storeapp.OfficialProductAccess
 }
@@ -21,6 +26,12 @@ func (s OfficialTargetMerchantStore) ReadTargetMerchant(ctx context.Context, sco
 		return storecenter.ProductMerchantBinding{}, record.ErrUnavailable
 	}
 	return s.Access.ReadTargetMerchantBinding(ctx, storecenter.ProductExecutionSubject{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: scope.MemberID, Purpose: storecenter.ProductPurposeListingTarget}, storeID)
+}
+
+func (s OfficialTargetMerchantStore) StageMerchantCurrent(ctx context.Context, scope collection.Scope, expected storecenter.ProductMerchantBinding) bool {
+	return s.Access != nil && s.Access.SavedTargetMerchantCurrent(ctx, storecenter.ProductExecutionSubject{
+		OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: scope.MemberID, Purpose: storecenter.ProductPurposeListingTarget,
+	}, expected)
 }
 
 func validTargetMerchant(scope collection.Scope, storeID string, b storecenter.ProductMerchantBinding) bool {

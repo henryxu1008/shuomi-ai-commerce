@@ -41,14 +41,14 @@ func testStandaloneSourceMediaStorage(t *testing.T, trial bool) {
 		data, exists := objects[r.URL.Path]
 		switch r.Method {
 		case http.MethodPut:
-			if r.Header.Get("If-None-Match") != "*" || exists {
-				w.WriteHeader(412)
-				return
-			}
 			var e error
-			data, e = io.ReadAll(io.LimitReader(r.Body, collection.MaxMediaBytes+1))
+			data, e = io.ReadAll(http.MaxBytesReader(w, r.Body, collection.MaxMediaBytes))
 			if e != nil {
 				w.WriteHeader(500)
+				return
+			}
+			if r.Header.Get("If-None-Match") != "*" || exists {
+				w.WriteHeader(412)
 				return
 			}
 			objects[r.URL.Path] = data
@@ -72,6 +72,17 @@ func testStandaloneSourceMediaStorage(t *testing.T, trial bool) {
 		}
 	}))
 	defer server.Close()
+	// The failed precondition is a response to a complete PUT. With a
+	// single-use connection the server cannot rely on a later body drain.
+	upload := bytes.NewReader(bytes.Repeat([]byte("x"), 16<<10))
+	missingPrecondition := httptest.NewRequest(http.MethodPut, "/source-products/probe", upload)
+	missingPrecondition.Close = true
+	missingPrecondition.Header.Set("Authorization", "synthetic")
+	rec := httptest.NewRecorder()
+	server.Config.Handler.ServeHTTP(rec, missingPrecondition)
+	require.Equal(t, http.StatusPreconditionFailed, rec.Code)
+	require.Zero(t, upload.Len())
+
 	base := "https://files.example.org/images"
 	if trial {
 		base = "https://localhost:39744/source-media-assets/source-products"

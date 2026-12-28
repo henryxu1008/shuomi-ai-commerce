@@ -18,6 +18,7 @@ import (
 	prepstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/preparation"
 	recordstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/record"
 	submissionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/submission"
+	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
 	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
@@ -90,7 +91,7 @@ func (s listingModule) Register(r *modulecontract.Registry) error {
 	return nil
 }
 
-func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d ListingDependencies, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, apps *storeapp.OfficialApplicationRegistry, cfg *config.Config, productAgent *productAgentApplication, capabilities storecenter.RuntimeCapabilities, marketPOD ...bool) (listingModule, error) {
+func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d ListingDependencies, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, apps *storeapp.OfficialApplicationRegistry, cfg *config.Config, productAgent *productAgentApplication, capabilities storecenter.RuntimeCapabilities, productCapabilities acquisitionstore.RuntimeCapabilities) (listingModule, error) {
 	var empty listingModule
 	resolver, ok := deps.organizationResolver.(*workbenchcontext.Resolver)
 	if !ok || resolver == nil || permissions == nil || d.AssetDB == nil || apps == nil || productDB == nil || storeDB == nil || cfg == nil || cfg.ListingKit.Zitadel.TenantDirectoryToken == "" {
@@ -122,7 +123,7 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 	if err := storecenter.VerifyRuntimePermissionsForCapabilities(ctx, storeDB, capabilities); err != nil {
 		return empty, err
 	}
-	core, err := buildNativeDraftReadCore(ctx, productDB, deps, permissions, nil, marketPOD...)
+	core, err := buildNativeDraftBase(ctx, productDB, deps, permissions, nil, productCapabilities)
 	if err != nil {
 		return empty, err
 	}
@@ -178,7 +179,7 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 	}
 	imageProbe := listingapp.NewPublicImageProbe()
 	var completionVersions record.TargetCompletionVersionReader
-	if len(marketPOD) > 4 && marketPOD[4] {
+	if productCapabilities.CompletionDrafts {
 		versions, e := completionstore.NewRepository(ctx, productDB)
 		if e != nil {
 			return empty, e
@@ -201,7 +202,7 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 			return empty, err
 		}
 	}
-	effects, err := submissionstore.NewOfficialEffectsRepository(productDB)
+	effects, err := submissionstore.NewOfficialEffectsRepository(ctx, productDB)
 	if err != nil {
 		return empty, err
 	}
@@ -253,6 +254,7 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 		if !hasShopifyProducts {
 			return empty, preparation.ErrUnavailable
 		}
+		app.ReadShopifyDraftContent = shopifyProducts.AdoptedContent
 		currentShopifyContent = shopifyProducts.RequireCurrentShopifyContent
 	}
 	uploader, err := listingapp.NewUploadService(listingapp.UploadDependencies{ShopifyInventoryReady: func(ctx context.Context) error { return officialstore.VerifyShopifyChannelSchema(ctx, productDB) }, ShopifyCurrentContent: currentShopifyContent, ShopifyGeneratedImages: d.shopifyGeneratedImages, ShopifyManualImages: d.shopifyManualImages, Sources: sources, Products: effective, Assets: assets, Rules: rules, TemuRules: temuRules, TemuImages: imageProbe, TikTokRules: tiktokRules, TikTokImages: imageProbe, WalmartRules: walmartRules, WalmartImages: imageProbe, ShopifyStores: listingapp.OfficialShopifyExecutionStore{Access: access}, TikTokStores: listingapp.OfficialTikTokExecutionStore{Access: access}, WalmartStores: listingapp.OfficialWalmartExecutionStore{Access: access}, WalmartReadStores: walmartStores, Records: records, Authorization: executionAuth, Stores: listingapp.OfficialExecutionStore{Access: access}, TemuStores: listingapp.OfficialTemuExecutionStore{Access: access}, Images: imageProbe, Kernel: kernel, Intents: official, Receipts: official, ReviewGate: stageProjection.RequireUploadReady})
@@ -481,8 +483,8 @@ func (a googleListingStoreAccess) AuthorizeStoreMember(ctx context.Context, org 
 	return a.member.AuthorizeStoreMember(authidentity.WithAuthenticatedIdentity(ctx, identity), org)
 }
 
-func validateListingDescriptor(route httproute.Descriptor, shopifyMediaTrial bool) error {
-	for _, expected := range append(append(listinghttp.ListingRouteContracts(shopifyMediaTrial), listinghttp.SourceMaterialRoutes(nil, nil)...), listinghttp.GoogleRoutes(nil, nil)...) {
+func validateListingDescriptor(route httproute.Descriptor, options listinghttp.ListingRouteOptions) error {
+	for _, expected := range append(append(listinghttp.ListingRouteContracts(options), listinghttp.SourceMaterialRoutes(nil, nil)...), listinghttp.GoogleRoutes(nil, nil)...) {
 		if route.Method == expected.Method && route.Path == expected.Path {
 			if route.Module != expected.Module || route.Permission != expected.Permission || route.AuthPolicy != expected.AuthPolicy || route.OrganizationAccessPolicy != expected.OrganizationAccessPolicy || route.OrganizationTargetResolver != nil || route.RequestTimeout != expected.RequestTimeout || route.RejectUnreadRequestBody != expected.RejectUnreadRequestBody || route.Handler == nil {
 				return errors.New("supply route loses live private source boundary")

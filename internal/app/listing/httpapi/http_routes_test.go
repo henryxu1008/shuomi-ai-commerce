@@ -95,6 +95,27 @@ func TestSupplyOptimizationRequiresConfiguredAdmission(t *testing.T) {
 	require.Contains(t, response.Body.String(), "NOT_READY")
 }
 
+func TestTransferCannotInterpretAnExplicitEmptySelectionAsTheWholeBatch(t *testing.T) {
+	const id = "11111111-1111-4111-8111-111111111111"
+	for _, tc := range []struct {
+		suffix string
+		valid  bool
+	}{
+		{"", true}, {`,"itemIds":["` + id + `"]`, true},
+		{`,"itemIds":null`, false}, {`,"itemIds":[]`, false},
+		{`,"itemIds":[],"itemIds":["` + id + `"]`, false}, {`,"itemIDs":[]`, false},
+	} {
+		t.Run(tc.suffix, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, ListingBasePath+"/transfer", strings.NewReader(`{"batchId":"`+id+`","expectedRevision":1`+tc.suffix+"}"))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Idempotency-Key", id)
+			var input preparation.TransferInput
+			_, err := listingBody(req, &input, true)
+			require.Equal(t, tc.valid, err == nil && input.Validate() == nil)
+		})
+	}
+}
+
 func TestSupplyRejectsMalformedQueryInsteadOfSilentlyDroppingIt(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/", nil)
 	request.URL.RawQuery = "keyword=%ZZ"
@@ -135,4 +156,33 @@ func TestOptimizationOptionsAcceptsBoundedCurrentPageQuery(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, response.Code)
 		require.False(t, called)
 	}
+}
+
+func TestMultiStoreCockpitRoutesAreReadOnlyPosts(t *testing.T) {
+	seen := map[string]bool{}
+	for _, r := range ListingRoutes(&listingapp.Application{}, func(ctx context.Context, _ string) (context.Context, error) { return ctx, nil }) {
+		switch r.Path {
+		case ListingBasePath + "/cockpit-metrics", ListingBasePath + "/submission-overview-metrics":
+			seen[r.Path] = true
+			require.Equal(t, http.MethodPost, r.Method)
+			require.Equal(t, preparation.PermissionRead, r.Permission)
+			require.Equal(t, 12*time.Second, r.RequestTimeout)
+			for _, query := range []string{"", "?storeId=extra"} {
+				rec := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(rec)
+				c.Request = httptest.NewRequest("POST", r.Path+query, strings.NewReader(`{"startDate":"2025-01-01","endDate":"2025-01-02","storeIds":["8ceec001-3e70-4811-9e05-000000000001"]}`))
+				c.Request.Header.Set("Content-Type", "application/json")
+				r.Handler(c)
+				want := 503 // Only a valid read reaches the unavailable application dependencies.
+				if query != "" {
+					want = 400
+				}
+				require.Equal(t, want, rec.Code, rec.Body.String())
+				require.Contains(t, rec.Header().Get("Cache-Control"), "no-store")
+			}
+		case ListingBasePath + "/shein-publish-metrics", ListingBasePath + "/walmart-feed-metrics", ListingBasePath + "/tiktok-publish-metrics", ListingBasePath + "/temu-create-metrics":
+			require.Equal(t, http.MethodGet, r.Method)
+		}
+	}
+	require.Len(t, seen, 2)
 }

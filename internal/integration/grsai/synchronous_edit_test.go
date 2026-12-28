@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 )
 
 func TestSynchronousProductEditUsesExactGRSAIWireBeforeDownloads(t *testing.T) {
@@ -23,7 +24,7 @@ func TestSynchronousProductEditUsesExactGRSAIWireBeforeDownloads(t *testing.T) {
 					var submits, queries, downloads, observations atomic.Int32
 					var observed GenerationObservation
 					var server *httptest.Server
-					server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					server = httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 						if r.URL.Path == "/image" {
 							downloads.Add(1)
 							if observations.Load() != 1 {

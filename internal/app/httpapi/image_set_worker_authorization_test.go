@@ -17,6 +17,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	imagetemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/temporal"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 
 	"github.com/stretchr/testify/require"
 )
@@ -66,7 +67,7 @@ func TestFullImageTemporalV3AuthorizesDurableSubjectAndOriginalSourceWithoutBrow
 	var role atomic.Value
 	role.Store("listingkit_admin")
 	var iamCalls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, _ *http.Request) {
 		iamCalls.Add(1)
 		member := "member"
 		if replaced.Load() {

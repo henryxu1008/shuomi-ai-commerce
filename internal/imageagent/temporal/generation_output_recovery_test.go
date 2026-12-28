@@ -28,6 +28,7 @@ import (
 	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	productimage "github.com/henryxu1008/shuomi-ai-commerce/internal/product/image"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 )
 
 type generationOutputResourceAuth struct{}
@@ -117,7 +118,7 @@ func TestGenerationOutputRestartRecoversBothV3Entrypoints(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, won)
 			posts, gets := 0, 0
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodPost {
 					posts++
 					_ = json.NewEncoder(w).Encode(map[string]any{"id": "generated-1", "status": "succeeded", "results": []map[string]string{{"url": "https://output.example/result.png?signature=private"}}})

@@ -73,7 +73,7 @@ func TestPostgresShopifyDraftRetainsOriginalAttemptAndBlocksDuplicate(t *testing
 	verifyRestored := prepareShopifyGuardRestore(t, ctx, container, db, live, saved.Merchant)
 	scope := collection.Scope{OrganizationID: prior.OrganizationID, ActorID: "actor-a", MemberID: "member-a"}
 	executionScope := submission.ExecutionScope{OrganizationID: scope.OrganizationID}
-	repository, err := effectsstore.NewOfficialEffectsRepository(db)
+	repository, err := effectsstore.NewOfficialEffectsRepository(t.Context(), db)
 	require.NoError(t, err)
 	const liveClaimToken = "isolated-live-claim"
 	kernel, err := submission.NewExecutionKernel(repository, submission.WithExecutionClaimTokenGenerator(func() (string, error) {
@@ -171,10 +171,11 @@ func TestPostgresShopifyDraftRetainsOriginalAttemptAndBlocksDuplicate(t *testing
 	preparationRepo, err := prepstore.NewRepository(ctx, db)
 	require.NoError(t, err)
 	readStage := func() []preparation.SourceStageFacts {
-		stage, err := preparationRepo.ListStageFacts(ctx, scope, saved.Source.PreparationID, saved.Merchant.StoreID, shopKey, saved.Merchant.SupplierIdentityHash, "")
+		stage, err := preparationRepo.ReadStageWindow(ctx, scope, preparation.StageQuery{PreparationID: saved.Source.PreparationID,
+			StoreID: saved.Merchant.StoreID, ShopifyShopKey: shopKey, SupplierHash: saved.Merchant.SupplierIdentityHash, Stage: "all", Page: collection.Query{Limit: 20}}, nil)
 		require.NoError(t, err)
-		require.Len(t, stage, 1)
-		return stage
+		require.Len(t, stage.Items, 1)
+		return stage.Items
 	}
 	require.Equal(t, saved.ID, readStage()[0].PublishedRecordID)
 	verifyOldOperation := prepareOldShopifyOperation(t, ctx, db, scope, saved)

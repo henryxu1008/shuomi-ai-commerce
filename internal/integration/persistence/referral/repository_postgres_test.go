@@ -28,7 +28,7 @@ import (
 
 func TestDatabaseLeaseAndCreatePermission(t *testing.T) {
 	owner, runtime := ownedDatabase(t)
-	r, err := New(runtime)
+	r, err := New(t.Context(), runtime)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestPostgresWireCommitAcknowledgementLossReplaysReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal("fault connection failed")
 	}
-	r, err := New(db)
+	r, err := New(t.Context(), db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestPostgresWireCommitAcknowledgementLossReplaysReceipt(t *testing.T) {
 	if _, err = r.Consume(ctx, i, now); !errors.Is(err, d.ErrUnknown) {
 		t.Fatalf("lost COMMIT acknowledgement=%v", err)
 	}
-	observer, err := New(runtime)
+	observer, err := New(t.Context(), runtime)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestPostgresWireCommitAcknowledgementLossReplaysReceipt(t *testing.T) {
 
 func TestConcurrentAdmissionAndConsumptionHaveSingleFact(t *testing.T) {
 	_, db := ownedDatabase(t)
-	r, err := New(db)
+	r, err := New(t.Context(), db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func TestConcurrentAdmissionAndConsumptionHaveSingleFact(t *testing.T) {
 
 func TestConsumptionCannotCrossExpiryWhileWaitingForLock(t *testing.T) {
 	owner, db := ownedDatabase(t)
-	r, err := New(db)
+	r, err := New(t.Context(), db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +302,7 @@ func admitted(t *testing.T, r *Repository, key string, now time.Time) d.Intent {
 }
 func TestConsumptionFailureRollsBackRelationReceiptAndWipe(t *testing.T) {
 	owner, db := ownedDatabase(t)
-	r, err := New(db)
+	r, err := New(t.Context(), db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,7 +342,7 @@ func TestConsumptionFailureRollsBackRelationReceiptAndWipe(t *testing.T) {
 }
 func TestExpiryCleanupIsBoundedAndRetainsIdentityKeys(t *testing.T) {
 	_, db := ownedDatabase(t)
-	r, err := New(db)
+	r, err := New(t.Context(), db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +385,7 @@ func TestPostgresRejectOwnerPrivileges(t *testing.T) {
 func TestPostgresAdmissionAndAtomicConsumption(t *testing.T) {
 	_, db := ownedDatabase(t)
 	ctx := context.Background()
-	r, err := New(db)
+	r, err := New(t.Context(), db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,7 +452,7 @@ func TestWithdrawalReplayReadsExactCommittedOperationWithoutEligibilityDependenc
 	).Error; err != nil {
 		t.Fatal(err)
 	}
-	repository, err := New(runtime)
+	repository, err := New(t.Context(), runtime)
 	if err != nil {
 		t.Fatal(err)
 	}

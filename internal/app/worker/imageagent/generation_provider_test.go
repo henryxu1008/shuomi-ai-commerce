@@ -29,6 +29,7 @@ import (
 	openai "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/openai"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/skillimage"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/skill"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 )
 
 func TestOwnedGRSaiImageAdmissionMatchesWireContract(t *testing.T) {
@@ -274,7 +275,7 @@ func TestGenerationProviderFactoryUsesPinnedGRSAIProtocol(t *testing.T) {
 			var pngBytes bytes.Buffer
 			require.NoError(t, png.Encode(&pngBytes, image.NewRGBA(image.Rect(0, 0, 1024, 1024))))
 			dispatches, observed, downloads := 0, 0, 0
-			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewTLSServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				dispatches++
 				require.Equal(t, "/v1/api/generate", r.URL.Path)
 				var body map[string]any

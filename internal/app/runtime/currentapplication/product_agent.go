@@ -86,14 +86,13 @@ func (p *ProductAgentConfig) validate(cfg *Config) error {
 	if p.ContentConfigurationOnly || p.ContentImageConfigurationOnly {
 		chat := cfg.AIWorkbench
 		if !p.Enabled || !p.ContentOnly || chat == nil || !chat.Enabled || chat.ConversationOnly || !chat.ContentTasks ||
-			len(p.AllowedOrganizationIDs) != 1 || len(chat.AllowedOrganizationIDs) != 1 ||
-			p.AllowedOrganizationIDs[0] != chat.AllowedOrganizationIDs[0] ||
+			!agentconfig.SharedContentScope(p.AllowedOrganizationIDs, chat.AllowedOrganizationIDs, p.ContentTextPolicies, chat.PlanningTextPolicies) ||
 			p.ContentConfigurationOnly && (cfg.ImageAgent != nil || p.ContentImageConfigurationOnly) || cfg.AgentCustomizationDatabase != nil {
-			return errors.New("content configuration scope requires one shared content organization without additional consumers")
+			return errors.New("content configuration scope requires matching admitted organizations without additional consumers")
 		}
 		if p.ContentImageConfigurationOnly {
 			i := cfg.ImageAgent
-			if i == nil || i.WorkerConfigFile == "" || len(i.AllowedOrganizationIDs) != 1 || i.AllowedOrganizationIDs[0] != p.AllowedOrganizationIDs[0] ||
+			if i == nil || i.WorkerConfigFile == "" || len(i.AllowedOrganizationIDs) != 1 || !slices.Contains(p.AllowedOrganizationIDs, i.AllowedOrganizationIDs[0]) ||
 				cfg.AccountAuditUsage == nil || cfg.SupplyChain == nil || i.AssetDatabase != cfg.SupplyChain.AssetDatabase || !sameDatabaseTarget(i.Database, i.AssetDatabase) ||
 				i.DeliveryStorage != nil || i.DeliveryTaskStartEnabled || i.DeliveryBatchEnabled || p.ImagePlanningTrial != nil || len(p.ImageAnalysisPolicies) > 0 {
 				return errors.New("content and image configuration requires one shared manual image consumer with its current audit reader")
@@ -186,12 +185,9 @@ func (p *ProductAgentConfig) validatePolicyMetadata() error {
 	if len(p.AllowedOrganizationIDs) == 0 || len(p.AllowedOrganizationIDs) > 64 {
 		return errors.New("product agent organization allowlist required")
 	}
-	seen := map[string]bool{}
-	for _, id := range p.AllowedOrganizationIDs {
-		if !agent.ValidID(id) || seen[id] {
-			return errors.New("product agent organization allowlist invalid")
-		}
-		seen[id] = true
+	seen := agentconfig.OrganizationSet(p.AllowedOrganizationIDs)
+	if seen == nil {
+		return errors.New("product agent organization allowlist invalid")
 	}
 	if len(p.TextPolicies)+len(p.ContentTextPolicies)+len(p.MaterialsTextPolicies)+len(p.ResearchTextPolicies)+len(p.SelectionTextPolicies)+len(p.DiagnosisTextPolicies)+len(p.ImageAnalysisPolicies)+len(p.ImagePlanningPolicies)+len(p.OwnIntakePolicies) == 0 || len(p.TextPolicies) > len(seen) {
 		return errors.New("product agent text policies invalid")

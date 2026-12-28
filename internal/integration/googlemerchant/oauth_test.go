@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"net/url"
 	"strings"
 	"testing"
@@ -82,7 +84,7 @@ func TestOAuthExchangeAndRefreshRetainOnlyConfirmedCredentials(t *testing.T) {
 }
 
 func TestOAuthRejectsConsentWithoutMerchantScope(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"access_token":"test-access","refresh_token":"test-refresh","token_type":"Bearer","expires_in":3600,"scope":"openid"}`))
 	}))
@@ -144,7 +146,7 @@ func TestOAuthRefreshDistinguishesConfirmedRefusalAndUncertainExchange(t *testin
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			calls := 0
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				calls++
 				w.Header().Set("Retry-After", "4")
 				w.WriteHeader(test.status)

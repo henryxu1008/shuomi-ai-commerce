@@ -64,19 +64,15 @@ const acquisitionBodyReadTimeout = 5 * time.Second
 
 // Browser construction stays in the existing admitted Product composition owner.
 // Its routes and transport DTO validation live in the Browser-specific file.
-func buildBrowserCaptureModule(ctx context.Context, db *gorm.DB, dependencies routeAuthDependencies, authorizer *authz.ListingKitAuthorizer, collections ...bool) (modulecontract.Module, error) {
+func buildBrowserCaptureModule(ctx context.Context, db *gorm.DB, dependencies routeAuthDependencies, authorizer *authz.ListingKitAuthorizer, capability acquisitionstore.RuntimeCapabilities) (modulecontract.Module, error) {
 	if dependencies.organizationResolver == nil || authorizer == nil {
 		return nil, sourcing.ErrAcquisitionUnavailable
-	}
-	capability, options, err := collectionAcquisitionOptions(collections)
-	if err != nil {
-		return nil, err
 	}
 	if err := acquisitionstore.VerifyRuntimePermissions(ctx, db, capability); err != nil {
 		return nil, err
 	}
 	live := &productReviewLiveOrganizationAccess{resolver: dependencies.organizationResolver, now: time.Now}
-	service, err := productsourcing.NewBrowserAcquisition(ctx, db, live, authorizer, options...)
+	service, err := productsourcing.NewBrowserAcquisition(ctx, db, live, authorizer, collectionPublicationOptions(capability)...)
 	if err != nil {
 		return nil, err
 	}
@@ -400,17 +396,14 @@ func (m productAcquisitionModule) Register(reg *modulecontract.Registry) error {
 	return nil
 }
 
-func buildProductAcquisitionModule(ctx context.Context, db *gorm.DB, dependencies routeAuthDependencies, authorizer *authz.ListingKitAuthorizer, provider sourcing.PublicAcquirer, browserService bool, charges orgresource.ConsumerChargePort, collections ...bool) (modulecontract.Module, error) {
+func buildProductAcquisitionModule(ctx context.Context, db *gorm.DB, dependencies routeAuthDependencies, authorizer *authz.ListingKitAuthorizer, provider sourcing.PublicAcquirer, browserService bool, charges orgresource.ConsumerChargePort, capability acquisitionstore.RuntimeCapabilities) (modulecontract.Module, error) {
 	if dependencies.organizationResolver == nil || authorizer == nil || browserService && provider == nil {
 		return nil, sourcing.ErrAcquisitionUnavailable
-	}
-	capability, options, err := collectionAcquisitionOptions(collections)
-	if err != nil {
-		return nil, err
 	}
 	if err := acquisitionstore.VerifyRuntimePermissions(ctx, db, capability); err != nil {
 		return nil, err
 	}
+	options := collectionPublicationOptions(capability)
 	// Reuse the existing request-local live organization capability, not Review
 	// domain behavior and not cached request roles or another IAM implementation.
 	live := &productReviewLiveOrganizationAccess{resolver: dependencies.organizationResolver, now: time.Now}
@@ -435,22 +428,30 @@ func buildProductAcquisitionModule(ctx context.Context, db *gorm.DB, dependencie
 	return productAcquisitionModule{routes: productAcquisitionRoutes(service, binder.Bind), noticeReader: reader, service: service, provider: provider}, nil
 }
 
-// Collection occupies the first of these Product capability positions.
-const collectionAcquisitionCapabilityCount = 12
+// acquisitionCapabilities describes the union expected on the shared Product pool.
+// Route admission remains specific to each module and serving mode.
+func (o currentApplicationOptions) acquisitionCapabilities() acquisitionstore.RuntimeCapabilities {
+	return acquisitionstore.RuntimeCapabilities{
+		Collections:         o.productCollections > 0,
+		SupplyChain:         o.listings > 0 || o.privateDraftTrials > 0 || o.controlledLocalDrafts > 0,
+		SupplyMarket:        o.supplyMarkets > 0,
+		POD:                 o.pods > 0,
+		ImageSets:           o.fullImages != nil,
+		AcquisitionPlans:    o.acquisitionPlans > 0,
+		CompletionDrafts:    o.listingCompletionDrafts > 0,
+		OfflineRecords:      o.offlineRecords > 0,
+		ShopifyChannelTrial: o.listingRouteOptions().ShopifyChannel,
+		AdoptedSheinDrafts:  o.adoptedSheinDrafts,
+		WalmartReuseDrafts:  o.walmartReuseDrafts,
+		PODCatalog:          o.supplyMarket != nil && o.supplyMarket.CatalogProtection != nil,
+	}
+}
 
-func collectionAcquisitionOptions(enabled []bool) (acquisitionstore.RuntimeCapabilities, []productsourcing.AcquisitionPublicationOption, error) {
-	if len(enabled) > collectionAcquisitionCapabilityCount {
-		return acquisitionstore.RuntimeCapabilities{}, nil, sourcing.ErrAcquisitionUnavailable
-	}
-	capability := acquisitionstore.RuntimeCapabilities{Collections: len(enabled) >= 1 && enabled[0], SupplyChain: len(enabled) >= 2 && enabled[1], SupplyMarket: len(enabled) >= 3 && enabled[2], POD: len(enabled) >= 4 && enabled[3], ImageSets: len(enabled) >= 5 && enabled[4], AcquisitionPlans: len(enabled) >= 6 && enabled[5], CompletionDrafts: len(enabled) >= 7 && enabled[6], OfflineRecords: len(enabled) >= 8 && enabled[7], ShopifyChannelTrial: len(enabled) >= 9 && enabled[8], AdoptedSheinDrafts: len(enabled) >= 10 && enabled[9], WalmartReuseDrafts: len(enabled) >= 11 && enabled[10], PODCatalog: len(enabled) >= 12 && enabled[11]}
-	if (capability.AdoptedSheinDrafts || capability.OfflineRecords || capability.SupplyChain || capability.SupplyMarket || capability.POD || capability.AcquisitionPlans || capability.CompletionDrafts) && !capability.Collections || (capability.POD || capability.PODCatalog) && !capability.SupplyMarket || (capability.ShopifyChannelTrial || capability.WalmartReuseDrafts) && !capability.SupplyChain {
-		return acquisitionstore.RuntimeCapabilities{}, nil, sourcing.ErrAcquisitionUnavailable
-	}
-	var options []productsourcing.AcquisitionPublicationOption
+func collectionPublicationOptions(capability acquisitionstore.RuntimeCapabilities) []productsourcing.AcquisitionPublicationOption {
 	if capability.Collections {
-		options = append(options, productsourcing.WithCollectionPublication())
+		return []productsourcing.AcquisitionPublicationOption{productsourcing.WithCollectionPublication()}
 	}
-	return capability, options, nil
+	return nil
 }
 
 // The image consumer reads current acquisition receipts through the admitted

@@ -4,6 +4,8 @@ import (
 	"context"
 	"strconv"
 	"time"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 )
 
 type RouteOutcome string
@@ -61,6 +63,12 @@ func PlatformVerificationInvocationID(reference, startRevision, probeVersion str
 type InvocationTaskBudget struct {
 	MaxMicropoints int64
 	Qualification  string
+	// The original Chat task's reference USD limit, only for billed v2.
+	MaxCostMicros int64 `json:",omitempty"`
+	// CNY tariffs settle directly in points. This separate USD conversion is
+	// frozen for the task allowance only. Older grants keep their exact JSON.
+	CommerceFXMicros  int64  `json:",omitempty"`
+	CommerceFXVersion string `json:",omitempty"`
 }
 
 type CommerceGoalUsage struct {
@@ -160,9 +168,10 @@ const CommerceCountWithoutGenerationCode = "commerce_count_without_generation"
 // is not model generation or generated billable usage; do not describe this
 // terminal as if the input never left the organization.
 func (r InvocationRecord) CommerceCountWithoutGeneration() bool {
-	return r.ValidCommerceGoalBinding() && r.BillingMode == ModelUsageOnly && IsScopedCommandID("um-commerce-", r.RoutingKey) &&
+	paid := r.BillingMode == ModelPlatformPoints && r.PromptKey == CommerceDecisionSchemaV2
+	return r.ProviderID == "openai" && r.ValidCommerceGoalBinding() && (paid || r.BillingMode == ModelUsageOnly && IsScopedCommandID("um-commerce-", r.RoutingKey)) &&
 		r.Outcome == InvocationFailed && !r.FinishedAt.IsZero() && r.ErrorCode == CommerceCountWithoutGenerationCode &&
-		!r.UsageKnown && !r.EstimatedCostKnown && r.EstimatedCostMicros == 0 && r.BillableUsage == nil && r.TotalTokens == 0 && r.PromptTokens == 0 && r.CompletionTokens == 0 &&
+		r.UsageKnown == paid && r.EstimatedCostKnown == paid && r.EstimatedCostMicros == 0 && r.BillableUsage == nil && r.TotalTokens == 0 && r.PromptTokens == 0 && r.CompletionTokens == 0 &&
 		r.ProviderRequestID == "" && r.UpstreamJobID == "" && r.OutputHash == "" && !r.FinishedAt.Before(r.StartedAt)
 }
 func (r InvocationRecord) NotSent() bool {
@@ -217,10 +226,20 @@ func (b InvocationTaskBudget) ValidForCommerceGoal(r InvocationRecord) bool {
 	if !r.ValidCommerceGoalBinding() || !validTextDigest(b.Qualification) {
 		return false
 	}
-	if r.BillingMode == ModelUsageOnly {
-		return b.MaxMicropoints == 0
+	t := r.OfficialTariff
+	if t.Currency == "CNY" {
+		_, _, ok := CommerceUSDRates(t.Rates.InputText, t.Rates.OutputText, b.CommerceFXMicros)
+		if !ok || !validTextFact(b.CommerceFXVersion, 128) ||
+			r.PolicyVersion != CommerceCostVersion(r.ProviderID, PlatformTextConnection(r.RoutingKey), t.PriceVersion, b.CommerceFXVersion) {
+			return false
+		}
+	} else if b.CommerceFXMicros != 0 || b.CommerceFXVersion != "" {
+		return false
 	}
-	return b.MaxMicropoints > 0
+	if r.BillingMode == ModelUsageOnly {
+		return b.MaxMicropoints == 0 && b.MaxCostMicros == 0
+	}
+	return b.MaxMicropoints > 0 && (r.PromptKey == CommerceDecisionSchemaV2 && b.MaxCostMicros > 0 || r.PromptKey == CommerceDecisionSchema && b.MaxCostMicros == 0)
 }
 
 // ValidCommerceGoalBinding checks the invocation identity, not spend authorization.
@@ -230,22 +249,53 @@ func (r InvocationRecord) ValidCommerceGoalBinding() bool {
 		!validTextFact(r.AgentRunID, 128) ||
 		r.BusinessTaskID != "" || r.PlatformVerification != nil ||
 		r.TextEstimate != (TextEstimate{}) || r.ProviderRejectionProof != nil || r.ImageCount != 0 ||
-		!validTextFact(r.RoutingKey, 128) || r.ProviderID != "openai" ||
+		!validTextFact(r.RoutingKey, 128) ||
 		!CommerceProtocolMatches(r.PromptKey, r.PromptVersion) ||
 		!validTextFact(r.ModelID, 128) || !validTextFact(r.ConfigurationVersion, 128) ||
 		!validTextFact(r.CredentialReference, 256) || !r.ValidPointInvocationCapacity() {
 		return false
+	}
+	if r.ProviderID != "openai" {
+		return r.validBoundedCommerceBinding()
 	}
 	switch r.BillingMode {
 	case ModelUsageOnly:
 		return (r.PromptKey == CommerceDecisionSchema || IsScopedCommandID("um-commerce-", r.RoutingKey)) && r.SettlementVersion == "" && r.OfficialTariff == (OfficialModelTariff{}) && r.PolicyVersion == "openai-text-v1" && (IsScopedCommandID("um-", r.RoutingKey) || IsScopedCommandID("um-commerce-", r.RoutingKey))
 	case ModelPlatformPoints:
 		t := r.OfficialTariff
-		return r.PromptKey == CommerceDecisionSchema && r.SettlementVersion == InvocationDirectSettlementV1 && t.MatchesWireModel(r.ModelID) && t.Valid() &&
+		current := r.PromptKey == CommerceDecisionSchemaV2 && ValidRegisteredPlatformTextModel(r.ModelID) &&
+			r.RoutingKey == PlatformTextBindingID(PlatformTextConnection(r.RoutingKey), r.ModelID)
+		return (r.PromptKey == CommerceDecisionSchema || current) && r.SettlementVersion == InvocationDirectSettlementV1 && t.MatchesWireModel(r.ModelID) && t.Valid() &&
 			t.Rates.InputText > 0 && t.Rates.OutputText > 0 && t.Rates.CachedInputText <= t.Rates.InputText &&
 			t.Rates == (OfficialModelRates{InputText: t.Rates.InputText, OutputText: t.Rates.OutputText, CachedInputText: t.Rates.CachedInputText}) &&
 			t.UsageVersion == "openai-text-v1" && t.Channel == "openai-direct" && t.Currency == "USD" &&
 			r.PolicyVersion == t.PriceVersion && r.Currency == t.Currency
 	}
 	return false
+}
+
+func (r InvocationRecord) validBoundedCommerceBinding() bool {
+	if r.PromptKey != CommerceDecisionSchemaV2 || !ValidRegisteredPlatformTextModel(r.ModelID) {
+		return false
+	}
+	if r.BillingMode == ModelUsageOnly {
+		p, known := providerpreset.PlatformTextService(r.ProviderID)
+		return (r.ProviderID == "bailian" || known && p.SupportsBoundedCommerce()) &&
+			IsScopedCommandID("um-commerce-", r.RoutingKey) && r.PolicyVersion == ReferenceTextTotalsV1 &&
+			r.SettlementVersion == "" && r.Currency == "" && r.OfficialTariff == (OfficialModelTariff{})
+	}
+	t := r.OfficialTariff
+	if r.BillingMode != ModelPlatformPoints || r.SettlementVersion != InvocationDirectSettlementV1 ||
+		r.RoutingKey != PlatformTextBindingID(PlatformTextConnection(r.RoutingKey), r.ModelID) ||
+		!t.Valid() || t.Model != r.ModelID || t.WireModel != "" || !t.IsReferenceEstimate() || r.Currency != "USD" ||
+		t.Rates != (OfficialModelRates{InputText: t.Rates.InputText, OutputText: t.Rates.OutputText}) ||
+		!(t.Currency == "USD" && r.PolicyVersion == t.PriceVersion ||
+			t.Currency == "CNY" && t.CNYMicrosPerCurrencyUnit == 1_000_000 && IsScopedCommandID("cost-", r.PolicyVersion)) {
+		return false
+	}
+	if r.ProviderID == "bailian" {
+		return t.Channel == providerpreset.PlatformBailianTextSetup && t.Currency == "CNY"
+	}
+	p, ok := providerpreset.PlatformTextProfile(t.Channel)
+	return ok && p.SupportsBoundedCommerce() && p.BillingService == r.ProviderID && p.Currency == t.Currency
 }

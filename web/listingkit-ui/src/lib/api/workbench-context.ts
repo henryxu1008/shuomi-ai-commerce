@@ -38,6 +38,7 @@ const workbenchContextSchema = z
     aiWorkbenchAvailable: z.boolean().optional(),
     aiWorkbenchGeneralComposeAvailable: z.boolean().optional(),
     aiWorkbenchCommerceRouteState: z.enum(["SELECTED", "UNSELECTED", "UNAVAILABLE"]).optional(),
+    imageAnalysisAvailable: z.boolean().optional(),
     imageDeliveryTasksAvailable: z.boolean().optional(),
     storageCapacityAvailable: z.boolean().optional(),
  projectCenterAvailable:z.boolean().optional(),

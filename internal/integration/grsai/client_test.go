@@ -3,6 +3,7 @@ package grsai
 import (
 	"context"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -14,7 +15,7 @@ func TestSourceEditDisablesGRSAISubmitReplay(t *testing.T) {
 	for _, mode := range []string{"lost_response", "partial_response", "307", "308", "running", "http_error"} {
 		t.Run(mode, func(t *testing.T) {
 			var submits, queries, redirects, observations atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			reply := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodPost {
 					queries.Add(1)
 					http.Error(w, "no query", 500)
@@ -48,7 +49,11 @@ func TestSourceEditDisablesGRSAISubmitReplay(t *testing.T) {
 				default:
 					http.Error(w, "unknown", 500)
 				}
-			}))
+			})
+			if mode != "lost_response" {
+				reply = httpfixture.AfterUpload(reply)
+			}
+			server := httptest.NewServer(reply)
 			defer server.Close()
 			hc := server.Client()
 			hc.CheckRedirect = func(*http.Request, []*http.Request) error { redirects.Add(1); return nil }

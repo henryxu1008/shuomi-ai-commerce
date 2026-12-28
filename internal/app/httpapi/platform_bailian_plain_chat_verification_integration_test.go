@@ -22,6 +22,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/stretchr/testify/require"
 )
 
@@ -83,7 +84,7 @@ func runPlatformBailianPlainChatVerification(t *testing.T, f responsesFixture, m
 		p[acc.ConnectionID] = aicapability.SharedPlatformSendPolicy{Account: fmt.Sprintf("same-fixture-bailian-payer-%d", i), Window: time.Hour, ActualLimitMicropoints: 1_000_000, MaxInFlight: 1}
 	}
 	var sends, reads atomic.Int64
-	sim := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	sim := httptest.NewTLSServer(httpfixture.AfterUpload(func(w http.ResponseWriter, req *http.Request) {
 		sends.Add(1)
 		var body struct {
 			Model    string                           `json:"model"`

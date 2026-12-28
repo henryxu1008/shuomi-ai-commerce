@@ -6,12 +6,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"testing"
 )
 
 func TestLocalMembershipWriterGrantsOnlyOrganizationAAndReadsBack(t *testing.T) {
 	granted, writes, reads := false, 0, 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer test-pat" {
 			t.Errorf("missing configured credential")
 		}
@@ -78,7 +80,7 @@ func TestLocalMembershipWriterRejectsUnexpectedIdentityAndRoleWithoutMutation(t 
 	for _, scenario := range []string{"wrong-user", "human", "invalid-machine", "wrong-home", "wrong-name", "inactive", "wrong-role", "wrong-org", "other-member", "other-member-home", "duplicate", "incomplete", "missing-envelope", "null-envelope", "unavailable"} {
 		t.Run(scenario, func(t *testing.T) {
 			writes := 0
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/v2/users/writer":
 					user := map[string]any{"userId": "writer", "username": "local-membership-write", "state": "USER_STATE_ACTIVE", "machine": map[string]any{}, "details": map[string]string{"resourceOwner": "home"}}

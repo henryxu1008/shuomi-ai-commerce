@@ -1,4 +1,30 @@
 import {z} from "zod";
+import {workScopeSelection} from "./ai-workbench";
+
+// The address bar can describe a picker with no selection yet. A list or
+// summary may only use the complete filter, with exactly one matching ID.
+export type TaskScopeKind = "all" | "general" | "unrecorded" | "project" | "store";
+type TaskFilter = {kind: TaskScopeKind | "invalid"; id?: string};
+export function taskFilter(query: URLSearchParams): TaskFilter {
+  const kind = query.get("scopeKind") ?? "all";
+  const invalid = {kind:"invalid"} as const;
+  if (["scopeKind","projectId","storeId"].some(name=>query.getAll(name).length>1)) return invalid;
+  if (!query.has("projectId") && !query.has("storeId")) {
+    if (kind==="all" || kind==="general" || kind==="unrecorded" || kind==="project" || kind==="store") return {kind};
+    return invalid;
+  }
+  const parsed=workScopeSelection.safeParse({kind,
+    ...(query.has("projectId")?{projectId:query.get("projectId")}:{}),
+    ...(query.has("storeId")?{storeId:query.get("storeId")}:{})});
+  if (!parsed.success || parsed.data.kind==="general") return invalid;
+  return {kind:parsed.data.kind,id:parsed.data.kind==="project"?parsed.data.projectId:parsed.data.storeId};
+}
+
+export function taskFilterQuery({kind,id}:TaskFilter) {
+  const query=new URLSearchParams({scopeKind:kind});
+  if (id && (kind==="project" || kind==="store")) query.set(kind+"Id",id);
+  return query;
+}
 
 const taskSummaryStates=["WAITING_CONFIRMATION","RUNNING","COMPLETED","ERROR","PAUSED"] as const;
 type TaskSummaryState=typeof taskSummaryStates[number];

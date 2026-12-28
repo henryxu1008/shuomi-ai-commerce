@@ -1,3 +1,4 @@
+import type { CockpitCapabilities } from "@/lib/contracts/operations-cockpit";
 import { z } from "zod";
 import { cockpitEndpoint, cockpitID } from "@/lib/contracts/operations-cockpit";
 import { readBoundedStrictJSON } from "@/lib/api/strict-json-response";
@@ -20,9 +21,13 @@ export async function proxyCockpit(request: Request, token: string, userId: stri
  request.signal.addEventListener("abort", abort, { once: true }); if (request.signal.aborted) abort();
  const timer = setTimeout(abort, 12000); let dispatched = false;
  try {
-  const allowed = write || ["capabilities", "goals/head"].includes(path) || /^facts\/[0-9a-f-]{36}$/.test(path) ? [] : path.endsWith("history") ? ["beforeRevision"] : path === "facts" ? ["storeId", "page"] : ["startDate", "endDate", "storeId", "page", "state", "search", "sort", "level", "kind"];
+  const allowed = path === "capabilities" ? ["storeId", "storePage"] : write || path === "goals/head" || /^facts\/[0-9a-f-]{36}$/.test(path) ? [] : path.endsWith("history") ? ["beforeRevision"] : path === "facts" ? ["storeId", "page"] : ["startDate", "endDate", "storeId", "page", "state", "search", "sort", "level", "kind"];
   if (path === "stores") allowed.push("platform", "region");
   for (const key of url.searchParams.keys()) if (!allowed.includes(key) || key !== "storeId" && url.searchParams.getAll(key).length !== 1) return cockpitFailure(400, "INVALID_REQUEST");
+  const storeId = url.searchParams.get("storeId"), page = url.searchParams.get("storePage");
+  if (path === "capabilities" && (url.searchParams.size > 1 ||
+    (storeId !== null && !cockpitID.safeParse(storeId).success) ||
+    (page !== null && !/^(?:[1-9][0-9]{0,3}|10000)$/.test(page)))) return cockpitFailure(400, "INVALID_REQUEST");
   const headers = new Headers({ Accept: "application/json", Authorization: "Bearer " + token, "X-Requested-Organization-ID": org });
   let body: string | undefined, intent: Record<string, unknown> | undefined;
   if (write) {
@@ -44,6 +49,14 @@ export async function proxyCockpit(request: Request, token: string, userId: stri
   }
   const parsed = route.output.safeParse(payload); if (!parsed.success) throw new Error();
   if (!write) {
+   if (path === "capabilities") {
+    const { access, stores, nextStorePage } = parsed.data as CockpitCapabilities;
+    if (page && !access.storesRead ||
+        storeId && !access.storesRead && !access.alertsRead && !access.adviceRead ||
+        storeId && (stores.length !== 1 || stores[0].id !== storeId) ||
+        page && stores.length > 100 ||
+        nextStorePage !== undefined && (!page || nextStorePage !== Number(page) + 1)) throw new Error();
+   }
    const parts=path.split("/");
    if(parts[0]==="facts" && cockpitID.safeParse(parts[1]).success) {
     const records=Array.isArray(parsed.data)?parsed.data:[parsed.data];
@@ -53,7 +66,7 @@ export async function proxyCockpit(request: Request, token: string, userId: stri
     const detail=parsed.data as {store:{id:string};aggregate:{storeId:string}};
     if(detail.store.id!==parts[1]||detail.aggregate.storeId!==parts[1])throw new Error();
    }
-   if(path==="facts") {const storeId=url.searchParams.get("storeId");if((parsed.data as {storeId:string}[]).some(v=>v.storeId!==storeId))throw new Error();}
+   if(path==="facts") {if((parsed.data as {storeId:string}[]).some(v=>v.storeId!==storeId))throw new Error();}
   }
   if (write) {
    const receipt = parsed.data as { commandId: string; id: string; operation: string; revision: string }, operation = path === "goals/restore" ? "goal_restore" : `${path === "facts" ? "fact" : "goal"}_${intent?.expectedRevision === "0" ? "create" : "update"}`;

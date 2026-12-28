@@ -402,7 +402,7 @@ it.each([
   const fetch = vi.fn(async (_url: unknown, _init?: RequestInit) => { void _url; void _init; return Response.json({items: [{...item, parameterSchema, agent: {...item.agent, agentId}, capabilities: [{id: capabilityId, support: "REQUIRED", readiness: "AVAILABLE", reason: "", observedAt: "2026-10-14T00:00:00Z"}]}], nextCursor: ""}); });
   vi.stubGlobal("fetch", fetch);
   render(<AgentPage mode={mode}/>);
-  expect(await screen.findByRole("link", {name: label})).toHaveAttribute("href", `/workbench/agents/mine/${agentId}`);
+  expect(await screen.findByRole("link", {name: label})).toHaveAttribute("href", `/workbench/agents/mine/${agentId}?view=use`);
   expect(screen.getByText(agentId === "product.selection.agent" ? "项目资料分析 · 独立商品对比 · 人工决定" : "经营事实诊断 · 有引用建议")).toBeInTheDocument();
   expect(screen.queryByText("标题优化 · 人工审核")).toBeNull();
   expect(screen.queryByRole("link", {name: "进入使用 →"})).toBeNull();
@@ -469,6 +469,61 @@ it("waits for a committed enable receipt and refetches the shared fact", async (
   await waitFor(() => expect(screen.getByText(/^已启用 ·/)).toBeInTheDocument());
   const call = fetch.mock.calls.find(([, init]) => init?.method === "POST")!;
   expect(new Headers(call[1]?.headers).get("If-None-Match")).toBe("*");
+});
+
+it.each(["product.selection.agent","shop.operations-diagnosis.agent","pod.design.agent"])("opens the actual task on the usage link for %s",async agentId=>{
+ scope.permissions.push("workbench.cockpit.stores.read","workbench.cockpit.advice.read","workbench.collection.read");
+ const current=marketEntries().find(entry=>entry.agent.agentId===agentId)!;
+ const entry={...current,agent:{...current.agent,activation:"ENABLED",revision:"2",activationEpoch:"1"},canUse:true,canConfigure:false};
+ const fetch=vi.fn(async(input:unknown,init?:RequestInit)=>{
+  if(init?.method&&init.method!=="GET")throw Error("unexpected write");
+  const path=String(input);
+  if(path.includes("mine?"))return Response.json({items:[entry],nextCursor:""});
+  return Response.json(path.endsWith("/agents/"+agentId)?entry:{items:[],nextCursor:""});
+ });
+ vi.stubGlobal("fetch",fetch);
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const page=(id?:string)=><QueryClientProvider client={client}><AgentPage mode="mine" id={id} useView={!!id}/></QueryClientProvider>;
+ const view=render(page());
+ expect(await screen.findByRole("link",{name:"进入使用"})).toHaveAttribute("href","/workbench/agents/mine/"+agentId+"?view=use");
+ view.rerender(page(agentId));
+ await screen.findByText(agentId==="product.selection.agent"?"业务流程刷新：0":agentId==="shop.operations-diagnosis.agent"?"店铺经营诊断":"AI 生成新图案");
+ expect(screen.getByRole("link",{name:"返回我的智能体"})).toHaveAttribute("href","/workbench/agents/mine");
+ expect(screen.queryByRole("link",{name:"能力配置"})).toBeNull();
+ expect(screen.queryByText(/智能体配置|本次分析参数|默认模板|版本化模板/)).toBeNull();
+ expect(fetch.mock.calls.filter(([url])=>String(url).includes("/templates?"))).toHaveLength(agentId==="pod.design.agent"?1:0);
+ expect(fetch.mock.calls.every(([,init])=>!init?.method||init.method==="GET")).toBe(true);
+ client.clear();
+});
+it("leaves the original business permission check in force when opening the diagnosis directly",async()=>{
+ const definition=marketEntries().find(entry=>entry.agent.agentId==="shop.operations-diagnosis.agent")!;
+ const fetch=vi.fn(async()=>Response.json({...definition,canUse:true,canConfigure:false,agent:{...definition.agent,activation:"ENABLED",revision:"1",activationEpoch:"1"}}));
+ vi.stubGlobal("fetch",fetch);
+ render(<AgentPage mode="mine" id={definition.agent.agentId} useView/>);
+ expect(await screen.findByText(/经营明细与经营建议读取权限/)).toBeVisible();
+ expect(screen.queryByRole("link",{name:"能力配置"})).toBeNull();
+ expect(fetch).toHaveBeenCalledTimes(1);
+});
+it("does not offer inspection using another operation's readiness",async()=>{
+ const entry={...item,agent:{...item.agent,agentId:"product.selection.agent"},parameterSchema:"product-selection-config-v1",
+  capabilities:[{id:"product.research.inspect",support:"REQUIRED",readiness:"AVAILABLE",reason:"",observedAt:"2026-10-14T00:00:00Z"}]};
+ vi.stubGlobal("fetch",vi.fn(async()=>Response.json({items:[entry],nextCursor:""})));
+ render(<AgentPage mode="mine"/>);
+ await screen.findByText("智能选品智能体");
+ expect(screen.queryByRole("link",{name:"查看商品事实 →"})).toBeNull();
+});
+
+it("keeps fact inspection separate from enabling and configuring the comparison",async()=>{
+ const entry={...item,name:"选品对比",agent:{...item.agent,agentId:"product.selection.agent"},parameterSchema:"product-selection-config-v1",
+  capabilities:[{id:"product.selection.inspect",support:"REQUIRED",readiness:"AVAILABLE",reason:"",observedAt:"2026-10-14T00:00:00Z"}]};
+ const fetch=vi.fn(async()=>Response.json(entry));
+ vi.stubGlobal("fetch",fetch);
+ render(<AgentPage mode="mine" id={entry.agent.agentId} useView/>);
+ await screen.findByText("业务流程刷新：0");
+ expect(screen.getByText(/尚未启用.*仅查看事实/)).toBeVisible();
+ expect(screen.getByRole("link",{name:"能力配置"})).toHaveAttribute("href","/workbench/agents/mine/product.selection.agent");
+ expect(screen.queryByRole("button",{name:"启用到当前企业"})).toBeNull();
+ expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 function marketEntries() {
@@ -786,7 +841,7 @@ it("keeps the chosen operation's activation, facts, configuration and use destin
   render(<AgentPage mode="mine"/>);
   const card=await screen.findByRole("article",{name:"智能选品智能体"});
   expect(within(card).getByText("部分已启用")).toBeInTheDocument();
-  expect(within(card).getByRole("link",{name:"进入使用"})).toHaveAttribute("href","/workbench/agents/mine/product.selection.agent");
+  expect(within(card).getByRole("link",{name:"进入使用"})).toHaveAttribute("href","/workbench/agents/mine/product.selection.agent?view=use");
   fireEvent.click(within(card).getByRole("button",{name:"能力配置"}));
   const comparisonDialog=screen.getByRole("dialog",{name:"智能体能力配置"});
   expect(await within(comparisonDialog).findByRole("heading",{name:"候选商品事实读取与对比 · 必需"})).toBeInTheDocument();
@@ -838,7 +893,7 @@ it("does not borrow the other enabled operation's model readiness",async()=>{
   vi.stubGlobal("fetch",vi.fn(async()=>Response.json({items:entries,nextCursor:""})));
   render(<AgentPage mode="mine"/>);
   const card=await screen.findByRole("article",{name:"智能选品智能体"});
-  expect(within(card).getByRole("link",{name:"进入使用"})).toHaveAttribute("href","/workbench/agents/mine/product.selection.agent");
+  expect(within(card).getByRole("link",{name:"进入使用"})).toHaveAttribute("href","/workbench/agents/mine/product.selection.agent?view=use");
   fireEvent.change(within(card).getByRole("combobox",{name:"选择业务操作"}),{target:{value:"product.research.agent"}});
   expect(within(card).queryByRole("link",{name:"进入使用"})).toBeNull();
   expect(within(card).getByText(/待配置/)).toBeInTheDocument();

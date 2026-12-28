@@ -99,7 +99,7 @@ func (a admittedAbility) chatVision(org string, anchor Definition, fx []d.Publis
 	case "bailian":
 		price.UsageVersion, price.Currency, price.FXVersion, price.CNYMicrosPerCurrencyUnit = ai.ReferenceTextTotalsV1, "CNY", "cny-native-v1", 1000000
 		p.OfficialTariff = price
-		if !bindBailianCost(&p, fx, now) {
+		if _, ok := bindBailianCost(&p, fx, now); !ok {
 			return q
 		}
 		if a.Owner == org {

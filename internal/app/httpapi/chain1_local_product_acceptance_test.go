@@ -50,6 +50,7 @@ import (
 	productimage "github.com/henryxu1008/shuomi-ai-commerce/internal/product/image"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 )
 
@@ -108,7 +109,7 @@ func TestChain1LocalProductAcceptance(t *testing.T) {
 	grants := &chain1GrantFixture{}
 	grants.userAllowed.Store(true)
 	grants.workerAllowed.Store(true)
-	grantServer := httptest.NewServer(grants)
+	grantServer := httptest.NewServer(httpfixture.AfterUpload(grants.ServeHTTP))
 	t.Cleanup(grantServer.Close)
 	authorizationClient := zitadel.NewAuthorizationClient(grantServer.URL, grantServer.Client())
 	resolver := workbenchcontext.NewResolver(workbenchcontext.NewGrantResolver(authorizationClient, nil), chain1Project, "chain1-v1", nil)

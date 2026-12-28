@@ -7,7 +7,8 @@ import {
   getMemberResources,
   type MemberResourceEntry,
 } from "@/lib/api/member-resources";
-import { roles, name, live } from "./member-resource-view";
+import { roles, name, live, matchesMember } from "./member-resource-view";
+import { MemberPointLimits } from "./member-point-limits";
 import { TransferDialog } from "./resource-transfer-dialog";
 import { MemberStores } from "./member-store-dialog";
 import styles from "./resources.module.css";
@@ -82,12 +83,11 @@ function ScopedMemberResources({
         (member) =>
           (state === "all" ||
             (state === "active" ? live(member) : !live(member))) &&
-          [name(member), member.loginName, member.memberId].some((value) =>
-            value.toLowerCase().includes(search.toLowerCase()),
-          ),
+          matchesMember(member, search),
       )
     : [];
   return (
+    <>
     <Card role="region" aria-label="成员资源目录" className={styles.panel}>
       <div className={styles.heading}>
         <div>
@@ -130,6 +130,7 @@ function ScopedMemberResources({
           </select>
         </label>
       </div>
+      <p className={styles.readOnly}>搜索成员和成员状态同时筛选下方 AI 点数月度上限。资源类型只筛选本表。</p>
       {!available ? (
         <p
           role={response.isPending || response.isFetching ? "status" : "alert"}
@@ -275,5 +276,8 @@ function ScopedMemberResources({
         )
       ) : null}
     </Card>
+    <MemberPointLimits userId={userId} organizationId={organizationId} sequence={sequence}
+      canManage={canManage} search={search} inactiveOnly={state === "inactive"} />
+    </>
   );
 }

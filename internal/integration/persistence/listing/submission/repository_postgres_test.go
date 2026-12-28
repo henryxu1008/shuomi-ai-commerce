@@ -34,7 +34,7 @@ func TestRepositoryPostgresMutationLockTime(t *testing.T) {
 			serviceNow := base
 			var transactionNanos atomic.Int64
 			transactionNanos.Store(base.UnixNano())
-			repository, err := NewRepository(db)
+			repository, err := NewRepository(t.Context(), db)
 			require.NoError(t, err)
 			repository.now = func() time.Time { return time.Unix(0, transactionNanos.Load()).UTC() }
 			kernel, err := submission.NewExecutionKernel(repository, submission.WithExecutionClock(func() time.Time { return serviceNow }))
@@ -368,7 +368,7 @@ func TestRepositoryPostgresExecutionContract(t *testing.T) {
 				resetExecutionTables(t, db)
 				base := time.Date(2026, 9, 10, 2, 29, 0, 0, time.UTC)
 				now := base
-				repository, err := NewRepository(db)
+				repository, err := NewRepository(t.Context(), db)
 				require.NoError(t, err)
 				repository.fault = func(stage string) error {
 					if stage == "before_commit" {
@@ -408,7 +408,7 @@ func TestRepositoryPostgresExecutionContract(t *testing.T) {
 			resetExecutionTables(t, db)
 			base := time.Date(2026, 9, 10, 2, 29, 10, 0, time.UTC)
 			serviceNow, transactionNow := base, base
-			repository, err := NewRepository(db)
+			repository, err := NewRepository(t.Context(), db)
 			require.NoError(t, err)
 			repository.now = func() time.Time { return transactionNow }
 			kernel, err := submission.NewExecutionKernel(repository, submission.WithExecutionClock(func() time.Time { return serviceNow }))
@@ -433,7 +433,7 @@ func TestRepositoryPostgresExecutionContract(t *testing.T) {
 			resetExecutionTables(t, db)
 			base := time.Date(2026, 9, 10, 2, 29, 20, 0, time.UTC)
 			serviceNow, transactionNow := base, base
-			repository, err := NewRepository(db)
+			repository, err := NewRepository(t.Context(), db)
 			require.NoError(t, err)
 			repository.now = func() time.Time { return transactionNow }
 			kernel, err := submission.NewExecutionKernel(repository, submission.WithExecutionClock(func() time.Time { return serviceNow }))
@@ -505,7 +505,7 @@ func TestRepositoryPostgresExecutionContract(t *testing.T) {
 	t.Run("manual cancellation requires an outer authorization decision and no-side-effect evidence", func(t *testing.T) {
 		resetExecutionTables(t, db)
 		now := time.Date(2026, 9, 10, 2, 35, 0, 0, time.UTC)
-		repository, err := NewRepository(db)
+		repository, err := NewRepository(t.Context(), db)
 		require.NoError(t, err)
 		repository.now = func() time.Time { return now }
 		kernel, err := submission.NewExecutionKernel(repository, submission.WithExecutionClock(func() time.Time { return now }))
@@ -564,7 +564,7 @@ func TestRepositoryPostgresExecutionContract(t *testing.T) {
 	t.Run("precommit failure and cancelled context create no half state", func(t *testing.T) {
 		resetExecutionTables(t, db)
 		now := time.Date(2026, 9, 10, 2, 50, 0, 0, time.UTC)
-		repository, err := NewRepository(db)
+		repository, err := NewRepository(t.Context(), db)
 		require.NoError(t, err)
 		repository.fault = func(stage string) error {
 			if stage == "before_commit" {
@@ -598,7 +598,7 @@ func TestRepositoryPostgresExecutionContract(t *testing.T) {
 	t.Run("write uow forces synchronous commit locally", func(t *testing.T) {
 		resetExecutionTables(t, db)
 		now := time.Date(2026, 9, 10, 2, 52, 0, 0, time.UTC)
-		repository, err := NewRepository(db)
+		repository, err := NewRepository(t.Context(), db)
 		require.NoError(t, err)
 		kernel, err := submission.NewExecutionKernel(repository, submission.WithExecutionClock(func() time.Time { return now }))
 		require.NoError(t, err)
@@ -645,7 +645,7 @@ $$`).Error)
 	t.Run("synchronous commit setup failure creates no permit", func(t *testing.T) {
 		resetExecutionTables(t, db)
 		now := time.Date(2026, 9, 10, 2, 54, 0, 0, time.UTC)
-		repository, err := NewRepository(db)
+		repository, err := NewRepository(t.Context(), db)
 		require.NoError(t, err)
 		repository.fault = func(stage string) error {
 			if stage == "synchronous_commit" {
@@ -992,7 +992,7 @@ $$`).Error)
 				require.NoError(t, db.Table(attemptTable).
 					Where("organization_id = ? AND attempt_id = ?", acquired.Attempt.OrganizationID, acquired.Attempt.AttemptID).
 					Updates(row.mutableValues()).Error)
-				repository, err := NewRepository(db)
+				repository, err := NewRepository(t.Context(), db)
 				require.NoError(t, err)
 				persisted, err := repository.Get(ctx, submission.ExecutionScope{OrganizationID: "org-a"}, row.AttemptID)
 				require.NoError(t, err)
@@ -1126,7 +1126,7 @@ $$`).Error)
 	t.Run("write interception after admission rolls back without a permit", func(t *testing.T) {
 		resetExecutionTables(t, db)
 		now := time.Date(2026, 9, 10, 2, 59, 30, 0, time.UTC)
-		repository, err := NewRepository(db)
+		repository, err := NewRepository(t.Context(), db)
 		require.NoError(t, err)
 		require.NoError(t, db.Exec(`
 CREATE FUNCTION public.skip_submission_fence_insert() RETURNS trigger
@@ -1158,7 +1158,7 @@ $$`).Error)
 	t.Run("attempt insert interception after admission leaves no half state", func(t *testing.T) {
 		resetExecutionTables(t, db)
 		now := time.Date(2026, 9, 10, 2, 59, 31, 0, time.UTC)
-		repository, err := NewRepository(db)
+		repository, err := NewRepository(t.Context(), db)
 		require.NoError(t, err)
 		require.NoError(t, db.Exec(`
 CREATE FUNCTION public.skip_submission_attempt_insert() RETURNS trigger
@@ -1188,7 +1188,7 @@ $$`).Error)
 	t.Run("commit acknowledgement loss exposes no permit and replay cannot resend", func(t *testing.T) {
 		resetExecutionTables(t, db)
 		now := time.Date(2026, 9, 10, 2, 55, 0, 0, time.UTC)
-		repository, err := NewRepository(db)
+		repository, err := NewRepository(t.Context(), db)
 		require.NoError(t, err)
 		repository.fault = func(stage string) error {
 			if stage == "after_commit" {
@@ -1215,7 +1215,7 @@ $$`).Error)
 	t.Run("evidence reason character bound is enforced before persistence", func(t *testing.T) {
 		resetExecutionTables(t, db)
 		now := time.Date(2026, 9, 10, 3, 0, 0, 0, time.UTC)
-		repository, err := NewRepository(db)
+		repository, err := NewRepository(t.Context(), db)
 		require.NoError(t, err)
 		repository.now = func() time.Time { return now }
 		kernel, err := submission.NewExecutionKernel(repository,
@@ -1515,7 +1515,7 @@ func TestNewRepositoryRejectsPostgresSchemaDrift(t *testing.T) {
 			for _, statement := range tc.statements {
 				require.NoError(t, db.Exec(statement).Error)
 			}
-			repository, err := NewRepository(db)
+			repository, err := NewRepository(t.Context(), db)
 			require.Nil(t, repository)
 			require.ErrorIs(t, err, submission.ErrExecutionUnavailable)
 		})
@@ -1523,7 +1523,7 @@ func TestNewRepositoryRejectsPostgresSchemaDrift(t *testing.T) {
 
 	t.Run("correct schema is admitted", func(t *testing.T) {
 		reinstallExecutionSchema(t, db)
-		repository, err := NewRepository(db)
+		repository, err := NewRepository(t.Context(), db)
 		require.NoError(t, err)
 		require.NotNil(t, repository)
 	})
@@ -1552,7 +1552,7 @@ func TestNewRepositoryRejectsPostgresSchemaDrift(t *testing.T) {
 		reinstallExecutionSchema(t, db)
 		require.NoError(t, db.Exec("CREATE INDEX operational_attempt_status ON public."+AttemptTable+" (status)").Error)
 		require.NoError(t, db.Exec("CREATE INDEX operational_target_time ON public."+TargetFenceTable+" (updated_at)").Error)
-		repository, err := NewRepository(db)
+		repository, err := NewRepository(t.Context(), db)
 		require.NoError(t, err)
 		require.NotNil(t, repository)
 		kernel, err := submission.NewExecutionKernel(repository)
@@ -1601,7 +1601,7 @@ func TestRepositoryPostgresExecutionInheritance(t *testing.T) {
 		require.NotNil(t, second.Permit)
 		var active targetFenceRow
 		require.NoError(t, db.Table(targetTable).Take(&active).Error)
-		probe, err := NewRepository(db)
+		probe, err := NewRepository(t.Context(), db)
 		require.NoError(t, err)
 		require.NoError(t, db.Exec("CREATE TABLE public.execution_fence_child () INHERITS (public."+TargetFenceTable+")").Error)
 		require.NoError(t, db.Table("public.execution_fence_child").Create(&active).Error)
@@ -1627,8 +1627,8 @@ func TestRepositoryPostgresExecutionInheritance(t *testing.T) {
 		require.NoError(t, db.Table(attemptTable).Select("status").Where("attempt_id = ?", second.Attempt.AttemptID).Scan(&secondStatus).Error)
 		require.Equal(t, "claimed", secondStatus)
 		require.True(t, second.Permit.LeaseExpiresAt.After(now))
-		repository, err := NewRepository(db)
-		require.ErrorContains(t, err, "inheritance")
+		repository, err := NewRepository(t.Context(), db)
+		require.ErrorContains(t, errors.Unwrap(err), "inheritance")
 		require.Nil(t, repository)
 	})
 	for _, table := range []string{AttemptTable, TargetFenceTable} {
@@ -1636,19 +1636,19 @@ func TestRepositoryPostgresExecutionInheritance(t *testing.T) {
 			reinstallExecutionSchema(t, db)
 			child := table + "_child"
 			require.NoError(t, db.Exec("CREATE TABLE public."+child+" () INHERITS (public."+table+")").Error)
-			repository, err := NewRepository(db)
-			require.ErrorContains(t, err, "inheritance")
+			repository, err := NewRepository(t.Context(), db)
+			require.ErrorContains(t, errors.Unwrap(err), "inheritance")
 			require.Nil(t, repository)
 			require.ErrorContains(t, VerifySchema(ctx, db), "inheritance")
 			require.NoError(t, db.Exec("DROP TABLE public."+child).Error)
-			repository, err = NewRepository(db)
+			repository, err = NewRepository(t.Context(), db)
 			require.NoError(t, err, "a stale relhassubclass flag must not reject an inheritance-free table")
 			require.NotNil(t, repository)
 			parent := table + "_parent"
 			require.NoError(t, db.Exec("CREATE TABLE public."+parent+" ()").Error)
 			require.NoError(t, db.Exec("ALTER TABLE public."+table+" INHERIT public."+parent).Error)
-			repository, err = NewRepository(db)
-			require.ErrorContains(t, err, "inheritance")
+			repository, err = NewRepository(t.Context(), db)
+			require.ErrorContains(t, errors.Unwrap(err), "inheritance")
 			require.Nil(t, repository)
 			require.NoError(t, db.Exec("ALTER TABLE public."+table+" NO INHERIT public."+parent).Error)
 			require.NoError(t, VerifySchema(ctx, db))
@@ -1685,8 +1685,8 @@ func TestRepositoryPostgresExecutionDatabaseAdmission(t *testing.T) {
 			var pgErr *pgconn.PgError
 			require.ErrorAs(t, writeErr, &pgErr)
 			require.Equal(t, "42501", pgErr.Code, "RLS rejects insertion before uniqueness is considered")
-			repository, admissionErr := NewRepository(tx)
-			require.ErrorContains(t, admissionErr, "row security")
+			repository, admissionErr := NewRepository(t.Context(), tx)
+			require.ErrorContains(t, errors.Unwrap(admissionErr), "row security")
 			require.Nil(t, repository)
 			return nil
 		}))
@@ -1696,8 +1696,8 @@ func TestRepositoryPostgresExecutionDatabaseAdmission(t *testing.T) {
 			t.Run(table+"/"+mode+" RLS", func(t *testing.T) {
 				reinstallExecutionSchema(t, db)
 				require.NoError(t, db.Exec("ALTER TABLE public."+table+" "+mode+" ROW LEVEL SECURITY").Error)
-				repository, err := NewRepository(db)
-				require.ErrorContains(t, err, "row security")
+				repository, err := NewRepository(t.Context(), db)
+				require.ErrorContains(t, errors.Unwrap(err), "row security")
 				require.Nil(t, repository)
 				require.ErrorContains(t, VerifySchema(ctx, db), "row security")
 			})
@@ -1720,8 +1720,8 @@ func TestRepositoryPostgresExecutionDatabaseAdmission(t *testing.T) {
 		var invalid string
 		require.NoError(t, asciiDB.Raw("SELECT convert_from(decode('ff', 'hex'), 'SQL_ASCII')").Scan(&invalid).Error)
 		require.False(t, utf8.ValidString(invalid), "SQL_ASCII really permits invalid UTF8 text")
-		repository, err := NewRepository(asciiDB)
-		require.ErrorContains(t, err, "UTF8")
+		repository, err := NewRepository(t.Context(), asciiDB)
+		require.ErrorContains(t, errors.Unwrap(err), "UTF8")
 		require.Nil(t, repository)
 		require.ErrorContains(t, VerifySchema(ctx, asciiDB), "UTF8")
 	})
@@ -1749,8 +1749,8 @@ func TestRepositoryPostgresExecutionRewriteRules(t *testing.T) {
 		require.NoError(t, db.Table("public.execution_rule_shadow").Count(&shadowCount).Error)
 		require.Zero(t, canonicalCount)
 		require.EqualValues(t, 2, shadowCount)
-		repository, err := NewRepository(db)
-		require.ErrorContains(t, err, "rewrite rules")
+		repository, err := NewRepository(t.Context(), db)
+		require.ErrorContains(t, errors.Unwrap(err), "rewrite rules")
 		require.Nil(t, repository)
 	})
 	for _, table := range []string{AttemptTable, TargetFenceTable} {
@@ -1758,8 +1758,8 @@ func TestRepositoryPostgresExecutionRewriteRules(t *testing.T) {
 			t.Run(table+"/"+event, func(t *testing.T) {
 				reinstallExecutionSchema(t, db)
 				require.NoError(t, db.Exec("CREATE RULE suppress_write AS ON "+event+" TO public."+table+" DO INSTEAD NOTHING").Error)
-				repository, err := NewRepository(db)
-				require.ErrorContains(t, err, "rewrite rules")
+				repository, err := NewRepository(t.Context(), db)
+				require.ErrorContains(t, errors.Unwrap(err), "rewrite rules")
 				require.Nil(t, repository)
 				require.ErrorContains(t, VerifySchema(ctx, db), "rewrite rules")
 			})
@@ -1805,8 +1805,8 @@ func TestRepositoryPostgresExecutionCollations(t *testing.T) {
 				}
 				return verifyConstraints(ctx, tx, column.table, expectedConstraints[column.table])
 			}), "constraint text alone cannot detect this drift")
-			repository, err := NewRepository(db)
-			require.ErrorContains(t, err, "deterministic collation")
+			repository, err := NewRepository(t.Context(), db)
+			require.ErrorContains(t, errors.Unwrap(err), "deterministic collation")
 			require.Nil(t, repository)
 			require.ErrorContains(t, VerifySchema(ctx, db), "deterministic collation")
 		})
@@ -1814,7 +1814,7 @@ func TestRepositoryPostgresExecutionCollations(t *testing.T) {
 	for _, collation := range []string{"pg_catalog.\"C\"", "public.execution_deterministic"} {
 		t.Run("admit/"+collation, func(t *testing.T) {
 			installWithCollation(t, AttemptTable, "status", "VARCHAR(32)", collation)
-			repository, err := NewRepository(db)
+			repository, err := NewRepository(t.Context(), db)
 			require.NoError(t, err)
 			require.NotNil(t, repository)
 			require.NoError(t, db.Raw("SELECT 'CLAIMED' = 'claimed' COLLATE "+collation).Scan(&equal).Error)
@@ -1840,7 +1840,7 @@ func TestVerifyColumnsRejectsGeneratedAttributes(t *testing.T) {
 
 func executionKernel(t *testing.T, db *gorm.DB, clock func() time.Time) *submission.ExecutionKernel {
 	t.Helper()
-	repository, err := NewRepository(db)
+	repository, err := NewRepository(t.Context(), db)
 	require.NoError(t, err)
 	repository.now = clock
 	kernel, err := submission.NewExecutionKernel(repository, submission.WithExecutionClock(clock))

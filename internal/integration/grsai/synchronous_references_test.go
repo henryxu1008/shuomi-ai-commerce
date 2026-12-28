@@ -10,11 +10,12 @@ import (
 	"testing"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 )
 
 func TestSynchronousEditKeepsEveryExactSourceInOrder(t *testing.T) {
 	var submissions, observations int
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		submissions++
 		var body struct {
 			Images []string `json:"images"`

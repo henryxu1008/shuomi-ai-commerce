@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -76,6 +76,7 @@ function ScopedShopDiagnosisFlow({
     diagnosisIntentSchema,
     { storage: "local", maxLength: 16384 },
   );
+  const [shopPage, setShopPage] = useState(1);
   const [selected, setSelected] = useState(""),
     [startDate, setStartDate] = useState(""),
     [endDate, setEndDate] = useState(""),
@@ -162,23 +163,6 @@ function ScopedShopDiagnosisFlow({
     enabled: canRead && entry.canReadRuns,
     staleTime: 0, gcTime: 0,
   });
-  const shops = useQuery({
-    queryKey: [...keys, "shops", nonce],
-    staleTime: 0, gcTime: 0, retry: false,
-    queryFn: ({ signal }) =>
-      cockpitRequest(scope, "capabilities", cockpitCapabilities, { signal }),
-  });
-  const authorizedShops = shops.isSuccess && !shops.isFetching && shops.data.access.storesRead && shops.data.access.adviceRead
-    ? shops.data.stores : undefined;
-  const accessibleShop = (storeId?: string) =>
-    authorizedShops?.find(s => s.status === "active" && s.id === storeId);
-  const validInput =
-    diagnosisInputSchema.safeParse({
-      contextId: "11111111-1111-4111-8111-111111111111",
-      storeId: selected,
-      startDate,
-      endDate,
-    }).success && !!accessibleShop(selected);
   const waiting = pending.command?.kind === "prepare" ? pending.command : null;
   const decision = pending.command?.kind !== "prepare" ? pending.command : null;
   // An unresolved action owns the viewer even if another tab was browsing history.
@@ -225,16 +209,52 @@ function ScopedShopDiagnosisFlow({
     saved.input.expectedModeRevision === saved.prepared.modeRevision &&
     saved.prepared.modeRevision === currentMode.revision;
   const canAnalyze = canRead && entry.canUse && entry.agent.activation === "ENABLED" && textReady && factsReady && !!currentMode;
+  const receivedRun = run.isSuccess && run.isFetchedAfterMount && !run.isFetching && (!decision || matchesDecisionRequest(decision, run.data))
+    ? run.data : undefined;
+  const resumeRef = receivedRun?.inspection?.ref;
+  const shops = useQuery({
+    queryKey: [...keys, "shops", shopPage, nonce],
+    staleTime: 0, gcTime: 0, retry: false,
+    queryFn: ({ signal }) =>
+      cockpitRequest(scope, "capabilities?storePage=" + shopPage, cockpitCapabilities, { signal }),
+  });
+  const page = shops.isSuccess && !shops.isFetching && shops.data.access.storesRead && shops.data.access.adviceRead
+    ? shops.data : undefined;
+  // The selected store or the original action may be on another page. Check only those IDs.
+  const pinned = page ? [...new Set([selected, waiting?.body.storeId, saved?.input.storeId, resumeRef?.StoreID])]
+    .filter((id): id is string => !!id && !page.stores.some(store => store.id === id)) : [];
+  const checked = useQueries({
+    queries: pinned.map(id => ({
+      queryKey: [...keys, "shop", id, nonce],
+      queryFn: ({signal}: {signal: AbortSignal}) =>
+        cockpitRequest(scope, "capabilities?storeId=" + id, cockpitCapabilities, { signal }),
+      staleTime: 0, gcTime: 0, retry: false,
+    })),
+  });
+  const authorizedShops = page && [
+    ...page.stores,
+    ...checked.flatMap((query, index) =>
+      query.isSuccess && !query.isFetching && query.data.access.storesRead && query.data.access.adviceRead
+        ? query.data.stores.filter(s => s.id === pinned[index]) : []),
+  ];
+  const accessibleShop = (storeId?: string) =>
+    authorizedShops?.find(s => s.status === "active" && s.id === storeId);
+  const validInput =
+    diagnosisInputSchema.safeParse({
+      contextId: "11111111-1111-4111-8111-111111111111",
+      storeId: selected,
+      startDate,
+      endDate,
+    }).success && !!accessibleShop(selected);
+  const resumeShop = accessibleShop(resumeRef?.StoreID);
+  const originalRun = page && (!resumeRef || resumeShop) ? receivedRun : undefined;
+  const showDetails = !actions.current || actions.canStart || !!originalRun;
   const pendingShop = accessibleShop(waiting?.body.storeId);
   const preparedShop = accessibleShop(saved?.input.storeId);
   const showPreparation = saved && preparedShop && !waiting &&
     (!decision || (decision.kind === "start" && matchesDecisionRequest(decision, saved.prepared)));
   const canStart = !!showPreparation && canAnalyze && actions.canStart && preparedFactsMatch && preparedModeMatch;
-  const originalRun = run.isSuccess && run.isFetchedAfterMount && !run.isFetching && (!decision || matchesDecisionRequest(decision, run.data))
-    ? run.data : undefined;
-  const showDetails = !actions.current || actions.canStart || !!originalRun;
-  const resumeRef = originalRun?.inspection?.ref;
-  const resumeShop = accessibleShop(resumeRef?.StoreID);
+
   const canResume = canAnalyze && !run.isFetching && originalRun?.phase === "interrupted" &&
     originalRun.canResume === true && originalRun.usageStatus === "observed" &&
     originalRun.modeRevision === currentMode?.revision && originalRun.executionMode === currentMode?.mode &&
@@ -427,6 +447,17 @@ function ScopedShopDiagnosisFlow({
           (!shops.data.access.storesRead || !shops.data.access.adviceRead) ? (
             <p role="alert">需要经营明细与经营建议两项读取权限。</p>
           ) : null}
+          {(shopPage > 1 || page?.nextStorePage) && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="outline" disabled={locked || shopPage === 1 || shops.isFetching}
+                onClick={() => setShopPage(shopPage - 1)}>上一页店铺</Button>
+              <span>店铺第 {shopPage} 页</span>
+              <Button variant="outline" disabled={locked || !page?.nextStorePage}
+                onClick={() => page?.nextStorePage && setShopPage(page.nextStorePage)}>下一页店铺</Button>
+            </div>
+          )}
+          {selected && page && !accessibleShop(selected) && !checked.some(q => q.isFetching) &&
+            <p role="alert">原店铺暂不可用，请核对访问权限或重新选择店铺。</p>}
           <div className="grid gap-3 md:grid-cols-3">
             <label>
               店铺
@@ -646,6 +677,8 @@ function ScopedShopDiagnosisFlow({
         </section>
       ) : null}
       {busy ? <p role="status">正在处理原请求…</p> : null}
+      {receivedRun && !originalRun && !shops.isFetching && !checked.some(q => q.isFetching) &&
+        <p role="alert">暂时无法核实原店铺的读取权限，已隐藏诊断内容。</p>}
       {display ? <FactTable inspection={display} /> : null}
       {run.data && originalRun ? (
         <section className="space-y-3">

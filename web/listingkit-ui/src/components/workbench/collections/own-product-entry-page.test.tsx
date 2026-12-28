@@ -1,3 +1,4 @@
+import { installCreationLocks } from "../resources/creation-lock.fixture";
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
@@ -34,6 +35,7 @@ it("keeps an unknown official product creation on the original operation and con
  await waitFor(()=>expect(state.push).toHaveBeenCalledWith(`/workbench/supply/official/new?item=${itemId}`));
  expect(state.read).toHaveBeenCalledWith(original,expect.any(AbortSignal));expect(state.mutate).toHaveBeenCalledTimes(1);
 });
+beforeEach(installCreationLocks);
 beforeEach(()=>{state.mutate.mockReset();state.read.mockReset();state.item.mockReset();state.push.mockReset();state.context={user:{id:"actor-a"},effectiveOrganization:{id:"org-a"},permissions:["workbench.collection.read","workbench.collection.manage"],pendingCollectionIntent:null,collectionIntentReady:true,pendingSupplyIntent:null,supplyIntentReady:true,registerOrganizationSwitchGuard:()=>()=>{},setPendingCollectionIntent:(value:CollectionIntent|null)=>{state.context.pendingCollectionIntent=value;return true}}});
 beforeEach(()=>{
  Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true}});
@@ -255,6 +257,35 @@ it("blocks new uploads at 40 public images without replacing the existing recove
  });
  expect(state.allowUpload).toBe(false);expect(screen.getAllByAltText(/商品图片 \d/)).toHaveLength(40);
 });
+it("links an unresolved upload to the original listing scope without sending it or disclosing a foreign target",async()=>{
+ const store="22222222-2222-4222-8222-222222222222";
+ const pending={userId:"actor-a",organizationId:"org-a",route:"create-upload-plan",key:itemId,command:{preparationId:itemId,storeId:store,rule:"standard"}};
+ state.context={...state.context,permissions:["workbench.collection.manage","workbench.supply.read"],pendingSupplyIntent:pending};
+ const view=render(<OwnProductEntryPage/>);
+ expect(screen.getByRole("link",{name:"前往商品刊登处理原操作"})).toHaveAttribute("href",`/workbench/listing/waiting?preparation=${itemId}&store=${store}`);
+ expect(screen.getByRole("button",{name:"保存商品"})).toBeDisabled();
+ state.context={...state.context,permissions:["workbench.collection.manage"]};view.rerender(<OwnProductEntryPage/>);
+ expect(screen.queryByRole("link",{name:/处理原操作/})).toBeNull();
+ state.context={...state.context,permissions:["workbench.collection.manage","workbench.supply.read"],user:{id:"another"}};view.rerender(<OwnProductEntryPage/>);
+ expect(screen.queryByRole("link",{name:/处理原操作/})).toBeNull();
+ expect(view.container.innerHTML).not.toContain(store);
+ expect(state.mutate).not.toHaveBeenCalled();
+ expect(state.read).not.toHaveBeenCalled();
+ expect(state.context.pendingSupplyIntent).toBe(pending);
+});
+
+it.each([
+ ["transfer",{batchId:itemId},null,`/workbench/data/mine?batchId=${itemId}`],
+ ["save-completion-draft",{sourceId:itemId},null,`/workbench/listing/missing/${itemId}`],
+ ["save-target",{sourceId:itemId,localTrial:true},"local",`/workbench/listing/missing/${itemId}/shein?draftKind=local`],
+ ["save-target",{sourceId:itemId,localTrial:true},null,`/workbench/listing/missing/${itemId}/shein`],
+])("routes retained %s to the matching owner without auto-selecting an unknown draft purpose", (route,command,draftKind,href)=>{
+ state.context={...state.context,permissions:["workbench.collection.manage","workbench.collection.read","workbench.supply.read"],
+  pendingSupplyIntent:{userId:"actor-a",organizationId:"org-a",route,key:itemId,command,...draftKind?{draftKind}:{}}};
+ render(<OwnProductEntryPage/>);
+ expect(screen.getByRole("link",{name:/处理原操作/})).toHaveAttribute("href",href);
+ expect(state.mutate).not.toHaveBeenCalled();
+});
 it("blocks save for a pending supply command but still allows scoped read-only recovery after write permission revocation",async()=>{
  const pending={userId:"actor-a",organizationId:"org-a",key:itemId,command:{action:"create_product" as const,product:{title:"已发请求",description:"",images:[]}}};
  state.context={...state.context,permissions:["workbench.collection.read"],pendingCollectionIntent:pending,pendingSupplyIntent:{key:itemId}};
@@ -303,6 +334,78 @@ it("saves ordered images for the same SKU in a single original intent",async()=>
  expect(variants[3].images).toEqual(["https://images.example.org/blue.png","https://images.example.org/blue-detail.png"]);
  expect(state.push).toHaveBeenCalledWith(`/workbench/data/mine?view=own&saved=${itemId}`);
 });
+it("hides the original save on login loss and keeps its key until freshly checked",async()=>{
+ const original:CollectionIntent={userId:"actor-a",organizationId:"org-a",key:itemId,command:{action:"create_product",product:{title:"待核实私有资料",description:"",images:[]}}};
+ state.context.pendingCollectionIntent=original;
+ state.read.mockRejectedValueOnce(new CollectionAPIError("AUTHENTICATION_REQUIRED",401)).mockRejectedValueOnce(new CollectionAPIError("NOT_FOUND",404));
+ render(<OwnProductEntryPage/>);
+ await userEvent.click(screen.getByRole("button",{name:"核实原操作"}));
+ await screen.findByRole("alert");
+ expect(screen.queryByLabelText("商品名称")).toBeNull();
+ expect(document.body.textContent).not.toContain("待核实私有资料");
+ expect(screen.queryByRole("button",{name:"重试原请求"})).toBeNull();
+ await userEvent.click(screen.getByRole("button",{name:"核实原操作"}));
+ expect(await screen.findByDisplayValue("待核实私有资料")).toBeDisabled();
+ expect(screen.getByRole("button",{name:"重试原请求"})).toBeEnabled();
+ expect(state.context.pendingCollectionIntent).toEqual(original);
+ expect(state.mutate).not.toHaveBeenCalled();
+});
+
+it("waits for the original creation before opening its saved fields",async()=>{
+ state.context.collectionIntentReady=false;
+ const view=render(<OwnProductEntryPage/>);
+ expect(screen.queryByLabelText("商品名称")).toBeNull();
+ const product={title:"原商品资料",description:"",images:[]};
+ state.context.pendingCollectionIntent={userId:"actor-a",organizationId:"org-a",key:itemId,command:{action:"create_product",product}};
+ state.context.collectionIntentReady=true;
+ view.rerender(<OwnProductEntryPage/>);
+ expect(screen.getByDisplayValue(product.title)).toBeDisabled();
+});
+
+it("hides unrelated collection recovery while the editor read is explicitly denied",async()=>{
+ state.context.pendingCollectionIntent={userId:"actor-a",organizationId:"org-a",key:itemId,command:{action:"archive_item",itemId,expectedRevision:3}};
+ state.item.mockRejectedValueOnce(new CollectionAPIError("PERMISSION_DENIED",403));
+ render(<OwnProductEditPage itemId={itemId}/>);
+ await screen.findByRole("button",{name:"重试读取"});
+ expect(screen.queryByRole("button",{name:"核实原操作"})).toBeNull();
+ expect(document.body.textContent).not.toContain("归档商品");
+ expect(state.mutate).not.toHaveBeenCalled();
+});
+
+it.each(["frozen","draft","completed elsewhere"] as const)("isolates a replaced same-title product from a %s editor",async mode=>{
+ const pending=(sku:string):CollectionIntent=>({userId:"actor-a",organizationId:"org-a",key:crypto.randomUUID(),command:{action:"create_product",product:{title:"同名商品",description:"",images:[],variants:[{sourceId:sku,title:"原选择",sku,attributes:{},currency:"CNY",price:0,stock:0}]}}});
+ const prior=pending("RED123"),next=pending("BLUE321");
+ if(mode==="frozen")state.context.pendingCollectionIntent=prior;
+ state.read.mockRejectedValueOnce(new CollectionAPIError("NOT_FOUND",404));
+ const view=render(<OwnProductEntryPage/>);
+ if(mode!=="frozen"){
+   fillField("商品名称","同名商品");fillField("SKU 1","RED123");
+ }
+ expect(screen.getByLabelText("SKU 1")).toHaveValue("RED123");
+ state.context.pendingCollectionIntent=next;
+ view.rerender(<OwnProductEntryPage/>);
+ await userEvent.click(screen.getByRole("button",{name:"核实原操作"}));
+ expect(state.read).toHaveBeenCalledExactlyOnceWith(next,expect.any(AbortSignal));
+ expect(screen.queryByDisplayValue("RED123")).toBeNull();
+ expect(document.body.textContent).toContain("BLUE321");
+ expect(screen.queryByRole("button",{name:"重试原请求"})).toBeNull();
+ expect(screen.getByRole("link",{name:"在新标签页查看原请求"})).toHaveAttribute("target","_blank");
+ expect(state.mutate).not.toHaveBeenCalled();
+ if(mode==="completed elsewhere"){
+   state.read.mockResolvedValueOnce({operationId:itemId,itemId,revision:1,replayed:true});
+   await userEvent.click(screen.getByRole("button",{name:"核实原操作"}));
+   expect(state.push).not.toHaveBeenCalled();
+   expect(state.context.pendingCollectionIntent).toBeNull();
+ }else{
+   state.context.pendingCollectionIntent=null;
+   view.rerender(<OwnProductEntryPage/>);
+ }
+ expect(screen.getByLabelText("SKU 1")).toHaveValue("RED123");
+ expect(screen.getByLabelText("商品名称")).toHaveValue("同名商品");
+ if(mode==="frozen")expect(screen.getByLabelText("SKU 1")).toBeDisabled();
+ else expect(screen.getByLabelText("SKU 1")).toBeEnabled();
+});
+
 it("keeps the exact unknown request locked and retries only its original key after NOT_FOUND",async()=>{
  state.mutate.mockRejectedValueOnce(new CollectionAPIError("OUTCOME_UNKNOWN",503));
  render(<OwnProductEntryPage/>);await userEvent.type(screen.getByLabelText("商品名称"),"原商品");await userEvent.click(screen.getByRole("button",{name:"保存商品"}));

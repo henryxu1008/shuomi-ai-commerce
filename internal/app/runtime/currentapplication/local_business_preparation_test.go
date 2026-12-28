@@ -338,6 +338,15 @@ func TestRetainedFullDynamicCommerceKeepsExistingOwners(t *testing.T) {
 	require.True(t, c.ProductAgent.Enabled)
 	require.True(t, c.AIWorkbench.ContentTasks)
 	require.NotEmpty(t, c.AIWorkbench.PlanningTextPolicies)
+	t.Run("same organizations in a different order", func(t *testing.T) {
+		multi := fixture()
+		addContentOrganization(multi, "org-b")
+		require.True(t, multi.retainedFullCommerceGoalShape())
+		require.False(t, multi.nativeDynamicCommerceGoalShape())
+		require.NoError(t, multi.AIWorkbench.validate(multi))
+		multi.ProductAgent.AllowedOrganizationIDs = []string{"org-b", "org-b"}
+		require.False(t, multi.retainedFullCommerceGoalShape())
+	})
 	for name, change := range map[string]func(*Config){
 		"native bundle":         func(c *Config) { c.NativeModelOwnerCredentials = true },
 		"second org":            func(c *Config) { c.AIWorkbench.AllowedOrganizationIDs = []string{"org", "other"} },

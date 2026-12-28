@@ -31,6 +31,14 @@ it.each([[false,"添加型号"],[true,"从提供方加载型号"]] as const)(
   expect(onAdd).toHaveBeenCalledOnce();
 });
 
+it("returns to account management without opening a modal and preserves the model list category",async()=>{
+ const onAccountList=vi.fn();
+ render(<PlatformAccountWorkspace {...props({onAccountList,category:"generation"})}/>);
+ expect(screen.getByRole("link",{name:"返回型号列表"})).toHaveAttribute("href","/workbench/account/organization/platform-models?serviceType=generation");
+ await userEvent.click(screen.getByRole("button",{name:"返回提供方账号"}));
+ expect(onAccountList).toHaveBeenCalledOnce();
+});
+
 it("keeps the selected model and its controls when filtering or clearing the added list",async()=>{
  const user=userEvent.setup(),choose=vi.fn();
  const alpha={name:"alpha",verified:true,hasPrice:true,count:1},beta={...alpha,name:"beta"};

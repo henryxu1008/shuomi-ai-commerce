@@ -42,6 +42,7 @@ import (
 	productasset "github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 )
 
@@ -172,7 +173,7 @@ func testAIWorkbenchOwners(t *testing.T, withKnowledge, googleTitle bool) {
 	var plannerCalls, titleCalls atomic.Int32
 	var titleGoalSeen atomic.Bool
 	var invalidPlanner atomic.Bool
-	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	provider := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			Model    string `json:"model"`
 			Input    string `json:"input"`
@@ -583,6 +584,24 @@ func testAIWorkbenchOwners(t *testing.T, withKnowledge, googleTitle bool) {
 		Update("enabled", true).Error)
 	confirmKey := uuid.NewString()
 	confirmPath := workbenchChatBase + "/" + created.Conversation.ID + "/proposals/" + planned.ProposalID + "/confirm"
+	checkPath := confirmPath + "/receipt"
+	planningLedger := snapshotOwnedChannelPointLedger(t, f.owner)
+	check := func(key string, status int) []byte {
+		t.Helper()
+		code, raw, err := acquisitionHTTPRequest(server, "POST", checkPath, "admin", "B", key, "")
+		require.NoError(t, err)
+		require.Equal(t, status, code, string(raw))
+		return raw
+	}
+	require.JSONEq(t, `{"task":null}`, string(check(confirmKey, 200)))
+	require.JSONEq(t, `{"task":null}`, string(check(confirmKey, 200)))
+	_, exists, err := workbenchModule.(aiWorkbenchModule).application.store.LookupProposalTask(context.Background(),
+		aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}, created.Conversation.ID, planned.ProposalID)
+	require.NoError(t, err)
+	require.False(t, exists)
+	require.Zero(t, titleCalls.Load())
+	require.EqualValues(t, 3, plannerCalls.Load())
+	require.Equal(t, planningLedger, snapshotOwnedChannelPointLedger(t, f.owner))
 	code, raw, err = acquisitionHTTPRequest(server, "POST", confirmPath, "admin", "B", confirmKey, "")
 	require.NoError(t, err)
 	require.Equal(t, 200, code, string(raw))
@@ -600,6 +619,31 @@ func testAIWorkbenchOwners(t *testing.T, withKnowledge, googleTitle bool) {
 	require.EqualValues(t, 4, titleCalls.Load(), "confirmation starts the existing Product Agent exactly once")
 	require.True(t, titleGoalSeen.Load(), "the confirmed Chat goal must reach the actual title model input")
 	require.Equal(t, "WAITING_CONFIRMATION", confirmed.Task.State)
+	afterTitle := snapshotOwnedChannelPointLedger(t, f.owner)
+	require.NotEqual(t, planningLedger, afterTitle)
+	var titleInvocations []string
+	require.NoError(t, f.owner.Table("ai_invocations").Where("tenant_id = ? AND operation = ?", "B", aicapability.OperationProductAgentDecision).Pluck("invocation_id", &titleInvocations).Error)
+	require.Len(t, titleInvocations, 4)
+	settlements := map[string]bool{}
+	for _, invocation := range titleInvocations {
+		fact, err := ledger.ReadModelInvocation(context.Background(), "B", invocation)
+		require.NoError(t, err)
+		require.Equal(t, aicapability.InvocationSucceeded, fact.Outcome)
+		settled, err := pointOwner.InspectModelInvocationReservation(context.Background(), "B", invocation)
+		require.NoError(t, err)
+		require.Equal(t, "committed", settled.State)
+		require.NotNil(t, settled.SettlementOperationID)
+		settlements[*settled.SettlementOperationID] = true
+	}
+	require.Len(t, settlements, len(titleInvocations))
+	var recovered struct{ Task *workbenchTaskView }
+	require.NoError(t, json.Unmarshal(check(confirmKey, 200), &recovered))
+	require.NotNil(t, recovered.Task)
+	require.Equal(t, confirmed.Task.ID, recovered.Task.ID)
+	require.Equal(t, confirmed.Task.ReviewID, recovered.Task.ReviewID)
+	check(uuid.NewString(), 409)
+	require.EqualValues(t, 4, titleCalls.Load())
+	require.Equal(t, afterTitle, snapshotOwnedChannelPointLedger(t, f.owner))
 	if kf != nil {
 		readKnowledge := func(status string, productReadable bool) {
 			t.Helper()

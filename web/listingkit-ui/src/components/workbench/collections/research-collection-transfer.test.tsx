@@ -5,10 +5,13 @@ import {useSyncExternalStore,type ReactElement} from "react";
 import {ResearchCollectionTransfer} from "./research-collection-transfer";
 import {CollectionPage} from "./collection-page";
 import {ResearchPanel} from "../project-center/research-panel";
+import {ProjectPage} from "../project-center/project-page";
 import {ResearchSelectionGate} from "../project-center/research-selection-gate";
 import {ResearchOpportunity} from "../project-center/research-opportunity";
 import {createResearchHandoff,handoffToken,researchScopeKey,specificationFacts} from "@/lib/workbench/research-handoff";
 import {loadSupplyIntent,saveSupplyIntent} from "@/lib/api/supply-intent";
+import {ProjectError} from "@/lib/api/project-center";
+import {MarketAPIError} from "@/lib/api/supply-market";
 import {SupplyAPIError,type SupplyIntent} from "@/lib/api/supply-chain";
 import type {DataJob} from "@/lib/contracts/data-services";
 import type {ResearchCandidate,ResearchCommand} from "@/lib/contracts/market-research";
@@ -26,7 +29,9 @@ function render(element:ReactElement) {
 }
 vi.mock("@/lib/api/product-collection",()=>({readCollectionBatch:f.batch,readCollectionItem:f.item}));
 vi.mock("@/lib/api/data-services",()=>({dataRequest:f.job}));
-vi.mock("@/lib/api/project-center",()=>({projectRequest:f.project}));
+vi.mock("@/lib/api/project-center",async importOriginal=>({
+  ...await importOriginal<typeof import("@/lib/api/project-center")>(),projectRequest:f.project,
+}));
 vi.mock("@/lib/api/market-research",()=>({researchRequest:f.research}));
 vi.mock("@/lib/api/research-analysis",()=>({inspectResearch:f.inspect}));
 vi.mock("@/lib/api/workbench-context",()=>({fetchWorkbenchContext:f.authority}));
@@ -75,10 +80,11 @@ const currentBatch={id:batchId,name:"Q1",revision:4,count:2,supplyTransferSuppor
 const originalItem={id:A,batchId,title:"Adjustable organizer",revision:2,source:{productKey:A,publicationId:A,version:"3"}};
 let store:ReturnType<typeof createResearchHandoff>;
 const context={
+  marketResearchAvailable:true,projectCenterAvailable:true,
   user:{id:scope.userId},effectiveOrganization:{id:scope.organizationId},effectiveMemberId:"member",permissions, collectionIntentReady:true,pendingCollectionIntent:null,supplyIntentReady:true,
   pendingSupplyIntent:null as SupplyIntent|null,registerOrganizationSwitchGuard:f.subscribe,
-  setPendingSupplyIntent(intent:SupplyIntent|null) {
-    if (!saveSupplyIntent(intent)) return false;
+  setPendingSupplyIntent(intent:SupplyIntent|null,expected:SupplyIntent|null=null) {
+    if (!saveSupplyIntent(intent,expected)) return false;
     context.pendingSupplyIntent=intent;
     return true;
   },
@@ -386,4 +392,128 @@ it("keeps W1 and saved Amazon queries usable while the pagination fixture fails"
   expect(screen.queryByRole("button",{name:"导入合成分页资料"})).toBeNull();
   fireEvent.change(select,{target:{value:id(88)}});
   expect(store.getSnapshot()?.job.id).toBe(id(88));
+});
+
+it.each([
+  ["AGENT_CONFLICT","样本或依据已变化"],
+  ["OUTCOME_UNKNOWN","暂时无法核对原资料"],
+  ["AUTHENTICATION_REQUIRED","当前身份或权限已变化"],
+  ["ORGANIZATION_CONTEXT_CHANGED","当前身份或权限已变化"],
+  ["timeout","暂时无法核对原资料"],
+  ["role","当前身份或权限已变化"],
+  ["context","当前身份或权限已变化"],
+  ["evidence","样本或依据已变化"],
+  ["job","样本或依据已变化"],
+] as const)("stops the exact handoff and explains a %s failure without keeping the requirements",async(reason,message)=>{
+  const token=approved();
+  if(reason==="AGENT_CONFLICT"||reason==="OUTCOME_UNKNOWN")f.inspect.mockRejectedValue(new MarketAPIError(reason,409));
+  if(reason==="AUTHENTICATION_REQUIRED"||reason==="ORGANIZATION_CONTEXT_CHANGED")f.project.mockRejectedValue(new ProjectError(reason));
+  if(reason==="timeout")f.project.mockRejectedValue(new DOMException("timed out","TimeoutError"));
+  if(reason==="role")f.inspect.mockRejectedValue(Object.assign(new Error("internal debug"),{status:403}));
+  if(reason==="context")f.authority.mockResolvedValue({user:context.user,organizations:[],selectionRequired:true});
+  if(reason==="evidence")f.inspect.mockResolvedValue({...inspection,candidates:[{...rows[0],ref:{...rows[0].ref,CatalogVersion:"4"}},rows[1]]});
+  if(reason==="job")f.job.mockResolvedValue(nextJob);
+  const renderTarget=vi.fn(()=><p>不应看到旧要求</p>);
+  render(<ResearchSelectionGate scope={scope} projectId={projectId} archived={false} token={token}>{renderTarget}</ResearchSelectionGate>);
+  const notice=await screen.findByRole("alert");
+  expect(notice).toHaveTextContent(message);
+  expect(notice).not.toHaveTextContent(/debug|水槽下收纳|最小 40 cm/);
+  expect(screen.getByRole("link",{name:"回市场调研重新确认"})).toHaveAttribute("href","/workbench/data/research/"+projectId);
+  expect(store.getSnapshot()?.confirmed).toBeUndefined();
+  expect(store.getSnapshot()?.transfer).toBeUndefined();
+  expect(renderTarget).not.toHaveBeenCalled();
+  expect(f.send).not.toHaveBeenCalled();
+});
+it.each(["failed","archived"] as const)("expires the handoff on the first %s selection project read, even after reopening",async reason=>{
+  const token=approved();
+  const screenForToken=<ProjectPage center="selection" projectId={projectId} researchToken={token}/>;
+  if(reason==="failed")f.project.mockRejectedValueOnce(new ProjectError("AUTHENTICATION_REQUIRED"));
+  else f.project.mockResolvedValueOnce({id:projectId,kind:"PRODUCT_RESEARCH",archived:true});
+  const view=render(screenForToken);
+  await waitFor(()=>expect(f.project).toHaveBeenCalled());
+  await waitFor(()=>expect(store.getSnapshot()?.confirmed).toBeUndefined());
+  expect(store.getSnapshot()?.transfer).toBeUndefined();
+  expect(screen.getByRole("link",{name:"回市场调研重新确认"})).toHaveAttribute("href","/workbench/data/research/"+projectId);
+  if(reason==="failed"){
+    expect(screen.getByText(/当前身份或权限已变化/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button",{name:"刷新"}));
+  }else{
+    view.unmount();render(screenForToken);
+  }
+  await waitFor(()=>expect(f.project).toHaveBeenCalledTimes(2));
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(f.inspect).not.toHaveBeenCalled();
+  expect(f.send).not.toHaveBeenCalled();
+});
+it("ignores a late project read failure after a replacement handoff",async()=>{
+  const token=approved();
+  let reject!:(error:unknown)=>void;
+  f.project.mockImplementationOnce(()=>new Promise((_,fail)=>{reject=fail}));
+  render(<ProjectPage center="selection" projectId={projectId} researchToken={token}/>);
+  await waitFor(()=>expect(f.project).toHaveBeenCalled());
+  let replacement="";
+  await act(async()=>{replacement=approved();reject(new ProjectError("FORBIDDEN"))});
+  expect(handoffToken(store.getSnapshot()!)).toBe(replacement);
+  expect(store.getSnapshot()?.confirmed?.representative).toBe(A);
+});
+it("does not reset the new handoff on a late failure under an old token",async()=>{
+  const token=approved();
+  let fail!:(e:unknown)=>void;
+  f.job.mockImplementation(()=>new Promise((_,reject)=>{fail=reject}));
+  render(<ResearchSelectionGate scope={scope} projectId={projectId} archived={false} token={token}>{()=>null}</ResearchSelectionGate>);
+  await waitFor(()=>expect(f.job).toHaveBeenCalled());
+  await act(async()=>{store.start(scopeKey,projectId,nextJob);fail(new Error("timeout"))});
+  expect(store.getSnapshot()?.job.id).toEqual(nextJob.id);
+  expect(screen.getByRole("alert")).toHaveTextContent("交接已失效");
+});
+it("keeps the transfer unwritten when its collection cannot be rechecked",async()=>{
+  const token=approved();
+  render(<ResearchCollectionTransfer scope={scope} token={token} supplyAvailable/>);
+  const button=await confirmButton();
+  f.batch.mockRejectedValueOnce(new DOMException("timeout","TimeoutError"));
+  fireEvent.click(button);
+  expect(await screen.findByRole("alert")).toHaveTextContent("暂时无法核对原资料");
+  expect(store.getSnapshot()?.confirmed).toBeUndefined();
+  expect(f.send).not.toHaveBeenCalled();
+});
+it("checks the batch and original once on display and once more on confirm",async()=>{
+  const token=approved();
+  f.send.mockResolvedValue(completed);
+  render(<ResearchCollectionTransfer scope={scope} token={token} supplyAvailable/>);
+  const button=await confirmButton();
+  expect(f.item).toHaveBeenCalledTimes(1);
+  expect(f.batch).toHaveBeenCalledTimes(1);
+  fireEvent.click(button);
+  await waitFor(()=>expect(f.send).toHaveBeenCalledTimes(1));
+  expect(f.item).toHaveBeenCalledTimes(2);
+  expect(f.batch).toHaveBeenCalledTimes(2);
+  expect(f.inspect).toHaveBeenCalledTimes(1);
+  expect(f.authority).toHaveBeenCalledTimes(1);
+});
+it.each(["first","id","revision","publication","version","archived","batch","batch-id"] as const)("invalidates a fixed transfer on a %s mismatch without falling back to an ordinary transfer",async stage=>{
+  const token=approved();
+  if(stage==="first")f.item.mockRejectedValueOnce(Object.assign(new Error("forbidden"),{status:403}));
+  render(<ResearchCollectionTransfer scope={scope} token={token} supplyAvailable/>);
+  if(stage!=="first"){
+    const button=await confirmButton();
+    if(stage==="batch"||stage==="batch-id")f.batch.mockResolvedValue({...currentBatch,...(stage==="batch"?{revision:5}:{id:id(44)})});
+    else f.item.mockResolvedValue({item:{...originalItem,
+      ...(stage==="id"?{id:B}:stage==="revision"?{revision:88}:stage==="archived"?{archivedAt:"2026-11-06T12:00:00Z"}:
+        {source:{...originalItem.source,...(stage==="publication"?{publicationId:B}:{version:"4"})}})},product:{title:"不得采用的原件"}});
+    fireEvent.click(button);
+  }
+  expect(await screen.findByRole("alert")).toHaveTextContent(stage==="first"?"当前身份或权限已变化":"样本或依据已变化");
+  expect(store.getSnapshot()?.confirmed).toBeUndefined();
+  expect(screen.queryByText(/不得采用的原件|清除预填|整批转入/)).toBeNull();
+  expect(f.send).not.toHaveBeenCalled();
+});
+
+it("keeps a mixed batch restricted to the approved research original",async()=>{
+ const token=approved();
+ f.batch.mockResolvedValue({...currentBatch,supplyTransferSupported:false,selectableSourceKinds:["amazon_data"]});
+ f.item.mockResolvedValue({item:{...originalItem,source:{...originalItem.source,kind:"amazon_data"}},product:{title:originalItem.title}});
+ f.send.mockRejectedValue(new SupplyAPIError("OUTCOME_UNKNOWN",503));
+ render(<ResearchCollectionTransfer scope={scope} token={token} supplyAvailable/>);
+ fireEvent.click(await confirmButton());
+ await waitFor(()=>expect(f.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({key,command:{batchId,expectedRevision:4,itemIds:[A]}}),expect.any(AbortSignal)));
 });

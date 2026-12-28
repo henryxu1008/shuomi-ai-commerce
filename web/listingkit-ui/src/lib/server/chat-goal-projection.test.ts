@@ -61,6 +61,13 @@ it("preserves explicit current-text-only scope for an owned goal when ordinary r
  const owned={...offer,billingMode:"usage_only",maxMicropoints:"0",textOnly:true,routeRevision:"b".repeat(64)};
  const response=await read([],{plainReplyAvailable:false,commerceGoalOffer:owned});expect(response.status).toBe(200);
  expect((await response.json()).commerceGoalOffer).toEqual(owned);
+ const paid={...offer,textOnly:true,routeRevision:owned.routeRevision,maxModelCalls:4};
+ const current=await read([],{plainReplyAvailable:false,commerceGoalOffer:paid});
+ expect(current.status).toBe(200);
+ expect((await current.json()).commerceGoalOffer).toEqual(paid);
+ for(const change of [{maxMicropoints:"0"},{routeRevision:undefined},{maxModelCalls:5}]){
+  expect((await read([],{plainReplyAvailable:false,commerceGoalOffer:{...paid,...change}})).status).toBe(502);
+ }
  expect((await read([],{plainReplyAvailable:true,commerceGoalOffer:owned})).status).toBe(502);
  expect((await read([],{plainReplyAvailable:false,commerceGoalOffer:{...owned,routeRevision:owned.revision}})).status).toBe(502);
  expect((await read([],{plainReplyAvailable:false,commerceGoalOffer:{...owned,textOnly:undefined}})).status).toBe(502);
@@ -99,7 +106,11 @@ it("preserves model-document refresh and input-count disclosure without inventin
  const counted={billingMode:"usage_only",maxMicropoints:"0",settledMicropoints:"0",modelCalls:0,state:"not_sent",inputCountState:"sent"};
  const response=await read([{...user,commerceGoalUsage:counted}]);expect(response.status).toBe(200);
  expect((await response.json()).messages[0].commerceGoalUsage).toEqual(counted);
- expect((await read([{...user,commerceGoalUsage:{...usage,inputCountState:"sent"}}])).status).toBe(502);
+ const paid={...counted,billingMode:"platform_points",maxMicropoints:"1000000"};
+ expect((await read([{...user,commerceGoalUsage:paid}])).status).toBe(200);
+ expect((await read([{...user,commerceGoalUsage:{...usage,inputCountState:"sent"}}])).status).toBe(200);
+ expect((await read([{...user,commerceGoalUsage:{...usage,inputCountState:"sent",modelCalls:4}}])).status).toBe(502);
+ expect((await read([{...user,commerceGoalUsage:{...paid,settledMicropoints:"1"}}])).status).toBe(502);
 });
 
 it("projects only the exact saved native product and original USER for draft preparation",async()=>{

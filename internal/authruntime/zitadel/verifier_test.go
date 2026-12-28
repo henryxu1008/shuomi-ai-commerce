@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 )
 
 func TestVerifierDiscoveryWaitHonorsCallerDeadline(t *testing.T) {
@@ -83,7 +84,7 @@ func TestVerifierReturnsCanonicalIdentity(t *testing.T) {
 	var discoveryHits atomic.Int32
 	var introspectionHits atomic.Int32
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/.well-known/openid-configuration":
 			discoveryHits.Add(1)
@@ -304,7 +305,7 @@ func TestVerifierRejectsMalformedOrOversizedIdentityClaims(t *testing.T) {
 func TestVerifierCachesDiscoveryDocument(t *testing.T) {
 	var discoveryHits atomic.Int32
 	var introspectionHits atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/.well-known/openid-configuration":
 			discoveryHits.Add(1)
@@ -470,7 +471,7 @@ func TestVerifierRejectsInvalidIntrospectionResponses(t *testing.T) {
 				HTTPClient: tt.httpClient,
 			}
 			if tt.handler != nil && tt.httpClient == nil {
-				server := httptest.NewServer(tt.handler)
+				server := httptest.NewServer(httpfixture.AfterUpload(tt.handler))
 				defer server.Close()
 				cfg.IssuerURL = server.URL
 			}
@@ -509,7 +510,7 @@ func TestVerifierRejectsMissingTenantAndSubject(t *testing.T) {
 
 	for _, tt := range testCases {
 		t.Run(tt.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/.well-known/openid-configuration":
 					writeJSON(t, w, http.StatusOK, map[string]any{
@@ -624,7 +625,7 @@ func newAuthServer(t *testing.T, payload map[string]any) *httptest.Server {
 	t.Helper()
 
 	var server *httptest.Server
-	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server = httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/.well-known/openid-configuration":
 			writeJSON(t, w, http.StatusOK, map[string]any{

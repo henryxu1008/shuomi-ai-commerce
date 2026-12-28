@@ -3,6 +3,7 @@ package httpapi
 import (
 	listinghttp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
+	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
 	collectionhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
 	"github.com/stretchr/testify/require"
@@ -10,16 +11,15 @@ import (
 )
 
 func TestCompletionDraftProductCapabilityIsExplicitAndIndependentOfStoreAndCollector(t *testing.T) {
-	c, _, err := collectionAcquisitionOptions([]bool{true, false, false, false, false, false, true})
-	require.NoError(t, err)
-	require.True(t, c.CompletionDrafts)
-	require.True(t, c.Collections)
-	require.False(t, c.SupplyChain)
-	require.False(t, c.AcquisitionPlans)
-	_, _, err = collectionAcquisitionOptions([]bool{false, false, false, false, false, false, true})
-	require.ErrorIs(t, err, sourcing.ErrAcquisitionUnavailable)
-	_, _, err = collectionAcquisitionOptions([]bool{true, false, false, false, false, false, true, true, true})
-	require.ErrorIs(t, err, sourcing.ErrAcquisitionUnavailable)
+	var o currentApplicationOptions
+	WithListingCompletionDrafts()(&o)
+	require.ErrorIs(t, o.acquisitionCapabilities().Validate(), sourcing.ErrAcquisitionUnavailable)
+	WithProductCollections()(&o)
+	c := o.acquisitionCapabilities()
+	require.NoError(t, c.Validate())
+	require.Equal(t, acquisitionstore.RuntimeCapabilities{Collections: true, CompletionDrafts: true}, c)
+	c.OfflineRecords, c.ShopifyChannelTrial = true, true
+	require.ErrorIs(t, c.Validate(), sourcing.ErrAcquisitionUnavailable)
 }
 
 func TestCompletionDraftRoutesAdmitOnlyNativeReadsAndSaveWithOriginalPreparationRoutes(t *testing.T) {

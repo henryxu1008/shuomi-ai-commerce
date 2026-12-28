@@ -124,7 +124,7 @@ func observePlatformTest(w OpenAITextProbeWire, raw []byte, out OpenAITextProbeO
 		usage = observeReferenceTextUsage(raw)
 		valid = checkChatReply(raw, accept)
 		if w.bailianJSON {
-			valid = validBailianTextReply(raw, exactPlatformTestReply)
+			valid = validBailianTextReply(raw, w.acceptsJSONTest)
 			replyOK = valid
 		}
 		truncated = len(envelope.Choices) == 1 && envelope.Choices[0].Finish == "length"

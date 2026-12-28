@@ -36,49 +36,77 @@ func (x SettingsEpoch) Valid() bool {
 	return positive(x.RegistrationRevision) && positive(x.CredentialRevision) && d.ValidFact(x.Generation, 128)
 }
 
-func (s *PlatformChannels) settingsOrigin(ctx context.Context, reader d.CurrentReader, conn string, t d.SettingsTarget, expected *SettingsEpoch) (string, error) {
+type settingsDraftOrigin struct {
+	template string
+	target   textTestTarget
+}
+
+func (o settingsDraftOrigin) token() string {
+	t := o.target
+	versions, _ := json.Marshal([]string{o.template, strconv.FormatInt(t.registration, 10), strconv.FormatInt(t.meta.Revision, 10), t.source, t.model, t.version})
+	return aicapability.ScopedCommandID("ms-origin-", "management-only-settings-v1", c.PlatformOwner, t.meta.ConnectionID, string(versions))
+}
+
+// Only display and retention may follow the proven first price link. A write
+// must still match the current origin exactly, even with a fresh draft revision.
+func (s *PlatformChannels) matchesSettingsDraft(ctx context.Context, o settingsDraftOrigin, saved string) (bool, error) {
+	if o.token() == saved {
+		return true, nil
+	}
+	if o.target.source != "registered-text" || s.TextTests == nil {
+		return false, nil
+	}
+	prior, _, err := s.firstTestPriceLink(ctx, o.target)
+	if err != nil || prior == "" {
+		return false, err
+	}
+	o.target.version = prior
+	return o.token() == saved, nil
+}
+
+func (s *PlatformChannels) settingsOrigin(ctx context.Context, reader d.CurrentReader, conn string, t d.SettingsTarget, expected *SettingsEpoch) (settingsDraftOrigin, error) {
 	if !c.IsRegisteredConnection(conn) || !t.Valid() {
-		return "", d.ErrInvalid
+		return settingsDraftOrigin{}, d.ErrInvalid
 	}
 	if s == nil || s.Catalog == nil || s.Catalog.Managed == nil || s.Catalog.Managed.Registrations == nil || s.Catalog.Managed.Metadata == nil || reader == nil {
-		return "", d.ErrUnavailable
+		return settingsDraftOrigin{}, d.ErrUnavailable
 	}
 	owner := s.Catalog.Managed
 	reg, e := owner.Registrations.Registration(ctx, c.PlatformOwner, conn)
 	if e != nil {
 		if errors.Is(e, c.ErrNotFound) {
-			return "", d.ErrNotFound
+			return settingsDraftOrigin{}, d.ErrNotFound
 		}
-		return "", d.ErrUnavailable
+		return settingsDraftOrigin{}, d.ErrUnavailable
 	}
 	meta, e := owner.Metadata.Metadata(ctx, c.PlatformOwner, conn)
 	if e != nil {
-		return "", d.ErrUnavailable
+		return settingsDraftOrigin{}, d.ErrUnavailable
 	}
 	return settingsOriginWithFacts(ctx, reader, conn, t, reg, meta, expected)
 }
-func settingsOriginWithFacts(ctx context.Context, reader d.CurrentReader, conn string, t d.SettingsTarget, reg c.Registration, meta c.Metadata, expected *SettingsEpoch) (string, error) {
+func settingsOriginWithFacts(ctx context.Context, reader d.CurrentReader, conn string, t d.SettingsTarget, reg c.Registration, meta c.Metadata, expected *SettingsEpoch) (settingsDraftOrigin, error) {
 	if reg.OrganizationID != c.PlatformOwner || reg.ConnectionID != conn || reg.Revision < 1 || !reg.Matches(meta) || !meta.Enabled || !meta.KeyPresent || meta.Revision < 1 {
-		return "", d.ErrConflict
+		return settingsDraftOrigin{}, d.ErrConflict
 	}
 	origin := ""
 	switch t.Source {
 	case "bailian-draft":
 		if !registeredBailianDraftAccount(reg, meta, conn) {
-			return "", d.ErrNotFound
+			return settingsDraftOrigin{}, d.ErrNotFound
 		}
 		rev, e := reader.Current(ctx, d.PlatformBailianChatDraftScope(conn))
 		if e != nil {
-			return "", e
+			return settingsDraftOrigin{}, e
 		}
 		v, e := bailianDraftsFromRevision(rev, conn)
 		if e != nil {
-			return "", e
+			return settingsDraftOrigin{}, e
 		}
 		for _, r := range v.Models {
 			if r.Model == t.Model {
 				if r.CredentialRevision != meta.Revision {
-					return "", d.ErrConflict
+					return settingsDraftOrigin{}, d.ErrConflict
 				}
 				origin = r.Version
 				break
@@ -86,11 +114,11 @@ func settingsOriginWithFacts(ctx context.Context, reader d.CurrentReader, conn s
 		}
 	case "registered-text":
 		if reg.Template != c.OfficialMiniTemplate && reg.Template != c.OpenAIResponsesTemplate {
-			return "", d.ErrNotFound
+			return settingsDraftOrigin{}, d.ErrNotFound
 		}
 		rows, _, e := readPlatformChannelInScope(ctx, reader, conn, reg.Template == c.OfficialMiniTemplate)
 		if e != nil {
-			return "", e
+			return settingsDraftOrigin{}, e
 		}
 		for _, r := range rows.TextModels {
 			if r.Model == t.Model {
@@ -100,20 +128,22 @@ func settingsOriginWithFacts(ctx context.Context, reader d.CurrentReader, conn s
 		}
 	case "fixed-mini":
 		if reg.Template != c.OfficialMiniTemplate || t.Model != miniModel {
-			return "", d.ErrNotFound
+			return settingsDraftOrigin{}, d.ErrNotFound
 		}
 		origin = "fixed-mini-v1"
 	default:
-		return "", d.ErrInvalid
+		return settingsDraftOrigin{}, d.ErrInvalid
 	}
 	if origin == "" {
-		return "", d.ErrNotFound
+		return settingsDraftOrigin{}, d.ErrNotFound
 	}
 	if expected != nil && *expected != (SettingsEpoch{RegistrationRevision: strconv.FormatInt(reg.Revision, 10), CredentialRevision: strconv.FormatInt(meta.Revision, 10), Generation: origin}) {
-		return "", d.ErrConflict
+		return settingsDraftOrigin{}, d.ErrConflict
 	}
-	versions, _ := json.Marshal([]string{reg.Template, strconv.FormatInt(reg.Revision, 10), strconv.FormatInt(meta.Revision, 10), t.Source, t.Model, origin})
-	return aicapability.ScopedCommandID("ms-origin-", "management-only-settings-v1", c.PlatformOwner, conn, string(versions)), nil
+	return settingsDraftOrigin{template: reg.Template, target: textTestTarget{
+		meta: meta, registration: reg.Revision, source: t.Source, model: t.Model, version: origin,
+		registeredScope: t.Source == "registered-text" && reg.Template == c.OfficialMiniTemplate,
+	}}, nil
 }
 
 func settingsRecord(r d.Revision, conn string) (*d.PlatformModelSettingsDrafts, error) {
@@ -135,7 +165,7 @@ func (s *PlatformChannels) SettingsDraft(ctx context.Context, op PlatformOpenAIT
 	if e != nil {
 		return v, e
 	}
-	v = PlatformSettingsView{PlatformSettingsEntry: d.PlatformSettingsEntry{SettingsTarget: t, OriginVersion: origin}, ConnectionID: conn, Revision: d.NoRevision}
+	v = PlatformSettingsView{PlatformSettingsEntry: d.PlatformSettingsEntry{SettingsTarget: t, OriginVersion: origin.token()}, ConnectionID: conn, Revision: d.NoRevision}
 	r, e := s.Reader.Current(ctx, d.PlatformSettingsDraftScope(conn))
 	if e == nil {
 		x, e := settingsRecord(r, conn)
@@ -144,10 +174,17 @@ func (s *PlatformChannels) SettingsDraft(ctx context.Context, op PlatformOpenAIT
 		}
 		v.Revision = r.ID
 		for _, item := range x.Entries {
-			if item.SettingsTarget == t && item.OriginVersion == origin {
-				v.PlatformSettingsEntry = item
-				break
+			if item.SettingsTarget != t {
+				continue
 			}
+			match, err := s.matchesSettingsDraft(ctx, origin, item.OriginVersion)
+			if err != nil {
+				return PlatformSettingsView{}, err
+			}
+			if match {
+				v.Settings = item.Settings
+			}
+			break
 		}
 	} else if !errors.Is(e, d.ErrNotFound) {
 		return PlatformSettingsView{}, e
@@ -209,7 +246,7 @@ func (s *PlatformChannels) SaveSettingsDraft(ctx context.Context, op PlatformOpe
 		if e != nil {
 			return zero, e
 		}
-		if in.OriginVersion != origin {
+		if in.OriginVersion != origin.token() {
 			return zero, d.ErrConflict
 		}
 		next := &d.PlatformModelSettingsDrafts{ConnectionID: conn, MemberID: op.Member, OrganizationID: op.Organization, ProjectID: op.Project, Changed: in.PlatformSettingsEntry}
@@ -228,11 +265,18 @@ func (s *PlatformChannels) SaveSettingsDraft(ctx context.Context, op PlatformOpe
 			if len(next.Entries) >= 128 {
 				filtered := next.Entries[:0]
 				for _, r := range next.Entries {
-					token, e := settingsOriginWithFacts(ctx, tr, conn, r.SettingsTarget, reg, meta, nil)
-					if e != nil && !errors.Is(e, d.ErrNotFound) && !errors.Is(e, d.ErrConflict) {
+					origin, e := settingsOriginWithFacts(ctx, tr, conn, r.SettingsTarget, reg, meta, nil)
+					if errors.Is(e, d.ErrNotFound) || errors.Is(e, d.ErrConflict) {
+						continue
+					}
+					if e != nil {
 						return zero, e
 					}
-					if e == nil && token == r.OriginVersion {
+					match, e := s.matchesSettingsDraft(ctx, origin, r.OriginVersion)
+					if e != nil {
+						return zero, e
+					}
+					if match {
 						filtered = append(filtered, r)
 					}
 				}

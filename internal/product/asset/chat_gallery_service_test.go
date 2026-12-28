@@ -24,6 +24,7 @@ type galleryMemory struct {
 	readers, reserved, puts, settled  int
 	revoke, loseOnce, revokeOnReserve bool
 	loseClaim, dispatchedOnly         bool
+	interruptBeforeClaim              bool
 	denyRecovery                      bool
 	closed                            int
 }
@@ -95,6 +96,9 @@ func (f *galleryMemory) BeginGallery(ctx context.Context, g GalleryRecord, expec
 	return g, nil
 }
 func (f *galleryMemory) ClaimGallery(_ context.Context, g GalleryRecord) (bool, error) {
+	if f.interruptBeforeClaim {
+		return false, errors.New("interrupted before claiming")
+	}
 	row := f.rows[g.ActionID]
 	if row.Claimed {
 		return false, nil
@@ -251,6 +255,119 @@ func TestGalleryLostWriteAcknowledgementReadNeverResendsAndSameKeyReconciles(t *
 	stranger.MemberID = "someone-else"
 	_, err = d.Get(ctx, stranger, ready.ActionID)
 	require.ErrorIs(t, err, ErrGalleryNotFound)
+}
+
+// The first action lookup has completed, but its caller has not yet checked
+// the current basis and message head. Commit the other request in that gap.
+type galleryAfterMiss struct {
+	GalleryRepository
+	commit func()
+}
+
+func (r *galleryAfterMiss) ReadGalleryAction(ctx context.Context, s GalleryScope, key string) (GalleryRecord, error) {
+	g, err := r.GalleryRepository.ReadGalleryAction(ctx, s, key)
+	if errors.Is(err, ErrGalleryNotFound) && r.commit != nil {
+		commit := r.commit
+		r.commit = nil
+		commit()
+	}
+	return g, err
+}
+
+func TestGalleryConcurrentConfirmationAfterMiss(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		wantErr error
+	}{
+		{"ready", nil},
+		{"changed basis after save", nil},
+		{"storyboard ready", nil},
+		{"written but acknowledgement lost", nil},
+		{"pending before claim", ErrGalleryPending},
+		{"dispatch unknown", ErrGalleryPending},
+		{"recovery denied", ErrGalleryNotFound},
+		{"history revoked", ErrSourceApprovalForbidden},
+		{"same key different content", ErrGalleryChanged},
+		{"different action", ErrGalleryChanged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, f, d := galleryFixture(t)
+			scope := f.b.Source.Scope
+			var req GalleryConfirmRequest
+			var confirm func(GalleryDelivery, GalleryConfirmRequest) (GalleryRecord, error)
+			if tc.name == "storyboard ready" {
+				f.b.StoryboardIdentity = deliveryHash([]byte("storyboard"))
+				f.b.StoryboardDigest = deliveryHash([]byte("plan"))
+				f.b.Slots[4].Input = nil
+				plan := plannedGalleryReview(t, ctx, f, d, "")
+				req = plan.GalleryConfirmRequest
+				confirm = func(s GalleryDelivery, v GalleryConfirmRequest) (GalleryRecord, error) {
+					return s.ConfirmStoryboard(ctx, scope, GalleryStoryboardConfirmRequest{GalleryConfirmRequest: v, Approval: plan.Approval})
+				}
+			} else {
+				req = galleryReview(t, ctx, f, d, "", "Warmth")
+				confirm = func(s GalleryDelivery, v GalleryConfirmRequest) (GalleryRecord, error) {
+					return s.Confirm(ctx, scope, v)
+				}
+			}
+			lost := tc.name == "written but acknowledgement lost" || tc.name == "recovery denied"
+			f.loseOnce = lost
+			f.dispatchedOnly = tc.name == "dispatch unknown"
+			unclaimed := tc.name == "pending before claim"
+			f.interruptBeforeClaim = unclaimed
+			delayed := d
+			delayed.Records = &galleryAfterMiss{GalleryRepository: f, commit: func() {
+				_, err := confirm(d, req)
+				if f.dispatchedOnly || lost || unclaimed {
+					require.ErrorIs(t, err, ErrGalleryPending)
+				} else {
+					require.NoError(t, err)
+				}
+				f.interruptBeforeClaim = false
+				f.denyRecovery = tc.name == "recovery denied"
+				f.revoke = tc.name == "history revoked"
+				if tc.name == "changed basis after save" {
+					f.b.Source.ContextID = uuid.NewString()
+				}
+			}}
+			other := req
+			if tc.name == "same key different content" {
+				other.Slots = slices.Clone(req.Slots)
+				other.Slots[2].Copy.Title = "Different"
+			}
+			if tc.name == "different action" {
+				other.ActionID = uuid.NewString()
+			}
+			got, err := confirm(delayed, other)
+			require.Len(t, f.rows, 1)
+			if unclaimed {
+				require.ErrorIs(t, err, tc.wantErr)
+				require.Zero(t, got)
+				require.False(t, f.rows[req.ActionID].Claimed)
+				require.Zero(t, f.reserved)
+				require.Zero(t, f.puts)
+				require.Zero(t, f.settled)
+				return
+			}
+			require.Equal(t, 1, f.reserved)
+			require.Equal(t, 1, f.puts)
+			require.Zero(t, f.closed)
+			if f.dispatchedOnly || f.denyRecovery {
+				require.Equal(t, GalleryPending, f.rows[req.ActionID].State)
+				require.Zero(t, f.settled)
+			} else {
+				require.Equal(t, 1, f.settled)
+			}
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				require.Zero(t, got)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, GalleryReady, got.State)
+			require.Equal(t, f.rows[req.ActionID], got)
+		})
+	}
 }
 func TestGalleryChangedOrMissingApprovedMediaCannotCreateAnArchive(t *testing.T) {
 	ctx, f, d := galleryFixture(t)

@@ -167,7 +167,7 @@ func TestAcquisitionImageRoutesRejectForgedURLCandidateOnReadAndCompletedReplay(
 	identity := authidentity.AuthenticatedIdentity{TenantID: "org-a", EffectiveOrganizationID: "org-a", UserID: "actor-a", EffectiveMemberID: "member-a"}
 	slot := imageagent.Slot{ID: "main", Role: imageagent.SlotRoleMain, SourceAssetIDs: []string{"catalog-image-1"}, IdempotencyKey: "slot-1", Status: imageagent.SlotStatusPending}
 	service := &acquisitionImageServiceSpy{projection: imageagent.RunProjection{
-		Run:  imageagent.Run{ScopeProtocol: imageagent.OrganizationScopeProtocol, ID: runID, TenantID: identity.TenantID, UserID: identity.UserID, MemberID: identity.EffectiveMemberID, BusinessTaskID: operationID, TargetPlatform: "product", ImagePolicyContext: imageagent.ImagePolicyContext{Country: "zz", Family: "default", SceneCategory: "general"}, Status: imageagent.RunStatusCompleted, ActivePlanRevision: 1},
+		Run:  imageagent.Run{ScopeProtocol: imageagent.OrganizationScopeProtocol, ID: runID, TenantID: identity.TenantID, UserID: identity.UserID, MemberID: identity.EffectiveMemberID, BusinessTaskID: operationID, TargetPlatform: "product", ImagePolicyContext: imageagent.ImagePolicyContext{Country: "zz", Family: "default", SceneCategory: "general"}, Status: imageagent.RunStatusCompleted, CurrentNode: "complete", ActivePlanRevision: 1},
 		Plan: imageagent.Plan{Revision: 1, IdempotencyKey: "plan-1", SourceAssetIDs: []string{"catalog-image-1"}, Slots: []imageagent.Slot{slot}}, ResultDigest: "digest-1",
 		AssetCatalog: imageagent.AssetCatalog{ProductContext: imageagent.ProductContextRef{ProductID: "product-a", SourceSnapshotVersion: 1}},
 		Slots:        []imageagent.SlotProjection{{Slot: slot, Attempt: 1, Candidates: []imageagent.AssetCandidate{{AssetID: "generated-1", DurableAsset: imageagent.DurableAssetIdentity{ObjectKey: forgedURL}}}}},
@@ -344,6 +344,7 @@ func TestAcquisitionImageRoutesCloseNewGenerationAndPreserveHumanApproval(t *tes
 	require.Equal(t, http.StatusAccepted, response.Code, response.Body.String())
 	require.Equal(t, 1, service.approvals)
 	service.projection.Run.Status = imageagent.RunStatusCompleted
+	service.projection.Run.CurrentNode, service.projection.Run.ActivePlanRevision = "complete", 1
 	approvalReader.commit = productasset.ApprovalCommit{TenantID: identity.TenantID, ProductKey: "product-a", TargetPlatform: "product", SourceSnapshotVersion: 1, ActionID: imagetemporal.ApprovalActionPublicationKey(requestID, input.RunID, 1), Assets: []productasset.ApprovedAsset{{ID: "generated-1", RunID: input.RunID, PlanRevision: 1, SlotID: input.Plan.Slots[0].ID, Attempt: 1, Role: productasset.RoleMain, URL: "https://images.example.test/generated.png"}}}
 	response = call(http.MethodPost, base+"/runs/"+input.RunID+"/approve", `{"planRevision":1,"resultDigest":"digest-1","actionId":"`+requestID+`"}`)
 	require.Equal(t, http.StatusAccepted, response.Code, "completed action must verify immutable Product Asset fact without updating closed Temporal")

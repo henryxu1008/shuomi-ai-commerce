@@ -32,11 +32,14 @@ func VerifyDailyReportSchema(ctx context.Context, db *gorm.DB) error {
 	if e := VerifySchema(ctx, db); e != nil {
 		return e
 	}
-	if db.WithContext(ctx).Exec("SELECT scheduled_origin FROM report_center.saved_reports LIMIT 0").Error != nil {
-		return rc.ErrUnavailable
-	}
-	var drift bool
-	if db.WithContext(ctx).Raw(`SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='report_center.saved_reports'::regclass AND attnum>0 AND NOT attisdropped AND attnotnull=(attname=ANY(ARRAY['source_at','scheduled_origin'])))`).Scan(&drift).Error != nil || drift {
+	// A direct projection of an absent optional column aborts the transaction,
+	// even with LIMIT 0. VerifySchema already requires table-level SELECT.
+	var ready bool
+	if db.WithContext(ctx).Raw(`SELECT
+ count(*) FILTER (WHERE attname='scheduled_origin' AND atttypid='jsonb'::regtype) = 1
+ AND bool_and(attnotnull = (attname NOT IN ('source_at','scheduled_origin')))
+ FROM pg_attribute
+ WHERE attrelid=to_regclass('report_center.saved_reports') AND attnum>0 AND NOT attisdropped`).Scan(&ready).Error != nil || !ready {
 		return rc.ErrUnavailable
 	}
 	var rows []struct {

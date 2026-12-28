@@ -4,7 +4,7 @@ import {useId,useRef,useState,type ReactNode} from "react";
 import {useSearchParams} from "next/navigation";
 import Link from "next/link";
 import {useQuery} from "@tanstack/react-query";
-import {Activity,Coins,Globe,ImageIcon,Link2,Paintbrush,ScanEye,Search,ShieldCheck,type LucideIcon} from "lucide-react";
+import {Activity,ChevronDown,Coins,Globe,ImageIcon,Link2,Paintbrush,ScanEye,Search,ShieldCheck,type LucideIcon} from "lucide-react";
 import type {z} from "zod";
 import {Button} from "@/components/ui/button";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
@@ -40,11 +40,24 @@ export function PlatformServiceWorkspace({scope,member,disabled,children}:ScopeP
   <ModelCategoryFilter value={kind} includeSearch onChange={changePlatformCategory}/>
   <div hidden={kind==="search"}>{children}</div>
   {kind==="search"?<SearchWorkspace scope={scope} member={member} disabled={disabled}/>:
-   kind==="vision"||kind==="generation"||kind==="editing"?<section className={ui.purposes} aria-label="业务默认连接设置">
-    <h2>业务默认连接设置</h2>
-    <ImageWorkspace key={kind} kind={kind} scope={scope} member={member} disabled={disabled}/>
-   </section>:null}
+   kind==="vision"||kind==="generation"||kind==="editing"?<BusinessConnections key={kind} kind={kind} scope={scope} member={member} disabled={disabled}/>:null}
  </>;
+}
+
+function BusinessConnections({kind,...props}:ScopeProps&{kind:ImageKind}){
+ const [expanded,setExpanded]=useState(false);
+ const id=useId();
+ return <section className={ui.purposes} aria-label="高级设置">
+  <Button type="button" variant="ghost" aria-controls={id} aria-expanded={expanded} onClick={()=>setExpanded(open=>!open)}>
+   业务默认连接设置 <ChevronDown size={16} aria-hidden/>
+  </Button>
+  <div id={id} hidden={!expanded}>
+   {expanded&&<>
+    <p>这里单独配置平台业务使用的连接和参考价。为企业开放{serviceLabel(kind)}，请在上方的型号详情中测试并设置开放范围。</p>
+    <ImageWorkspace kind={kind} {...props}/>
+   </>}
+  </div>
+ </section>;
 }
 
 function ServiceLayout({kind,entries,empty,notice}:{kind:Kind;entries:Entry[];empty:Entry;notice?:string}){

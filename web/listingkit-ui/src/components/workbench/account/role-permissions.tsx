@@ -109,7 +109,7 @@ export function RolePermissions({ scope, organizationName }: { scope: MemberScop
         } else {
           setCreating(false);
           setSelected(null);
-          setError("本次尚未取得保存结果，请核实原操作。");
+          setError("本次尚未取得保存结果，请核对原角色和权限。");
         }
       }
     } finally { active.current = false; if (!c.signal.aborted) setBusy(false); }
@@ -213,7 +213,7 @@ function PendingRoleSave({ intent, data, organizationName, disabled, retry, refr
 
   return <section className={styles.pending} aria-label="待核实的角色保存">
     <h2>{organizationName} · {creating ? "新建角色" : "修改角色权限"}{name && `「${name}」`}，结果待核实</h2>
-    {!creating && <p>原版本 {input.expectedVersion}{role && !sameVersion && `，当前版本 ${role.version}。核实仍使用原版本。`}</p>}
+    {!creating && <p>原版本 {input.expectedVersion}{role && !sameVersion && `，当前版本 ${role.version}。继续保存仍使用原版本。`}</p>}
     {known && selected.length > 0 && <p>原请求指定的模块权限为 {labels(selected)}。</p>}
     {creating && !selected.length && <p>原请求未分配模块权限。</p>}
     {added && <p>新增 {added}</p>}
@@ -221,10 +221,10 @@ function PendingRoleSave({ intent, data, organizationName, disabled, retry, refr
     {!creating && !selected.length && <strong>原操作会清空全部模块权限。</strong>}
     <small>操作编号 {intent.key}</small>
     <p id={description}>{blocked || (creating
-      ? "核实会重新提交原请求。如果上次未完成，本次可能创建角色。"
-      : "核实会重新提交原请求。如果上次未完成，本次可能保存以上权限。")}</p>
+      ? "将重新提交原请求。如果上次未完成，本次可能创建角色。"
+      : "将重新提交原请求。如果上次未完成，本次可能保存以上权限。")}</p>
     <div className={memberStyles.actions}>
-      <Button aria-describedby={description} disabled={disabled || !!blocked} variant="outline" onClick={retry}>核实原保存</Button>
+      <Button aria-describedby={description} disabled={disabled || !!blocked} variant="outline" onClick={retry}>按原请求保存角色</Button>
       <Button variant="ghost" disabled={disabled} onClick={refresh}>重新读取角色</Button>
     </div>
   </section>;

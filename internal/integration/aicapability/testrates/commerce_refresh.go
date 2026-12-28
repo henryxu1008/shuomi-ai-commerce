@@ -16,12 +16,16 @@ type commerceDocumentRefresh struct {
 // the fixed pricing sheet and model card; when the observed tariff requires it,
 // verify the fixed public cache guide under the same budget and authorization.
 func (c *Catalog) RefreshCommerceDocuments(ctx context.Context, model string, allow func(context.Context) bool) {
+	c.RefreshProviderCommerceDocuments(ctx, "openai", model, allow)
+}
+
+func (c *Catalog) RefreshProviderCommerceDocuments(ctx context.Context, provider, model string, allow func(context.Context) bool) {
 	if c == nil || ctx == nil || ctx.Err() != nil || !ai.ValidRegisteredPlatformTextModel(model) || allow == nil || !allow(ctx) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	b := c.books["openai"]
+	b := c.books[provider]
 	if b == nil {
 		return
 	}
@@ -52,19 +56,19 @@ func (c *Catalog) RefreshCommerceDocuments(ctx context.Context, model string, al
 	done := make(chan struct{})
 	b.commerceRefresh[model] = commerceDocumentRefresh{done: done}
 	b.mu.Unlock()
-	observation, reason := c.resolveAbility(ctx, "openai", model, "", allow)
+	observation, reason := c.resolveAbility(ctx, provider, model, "", allow)
 	// Different models share the existing supplier fetch slot. Local
 	// contention is not an upstream failure and must not impose cooldown.
 	for reason == priceFetchBusy && ctx.Err() == nil {
 		timer := time.NewTimer(100 * time.Millisecond)
 		select {
 		case <-timer.C:
-			observation, reason = c.resolveAbility(ctx, "openai", model, "", allow)
+			observation, reason = c.resolveAbility(ctx, provider, model, "", allow)
 		case <-ctx.Done():
 			timer.Stop()
 		}
 	}
-	if reason == "" && observation.explicitCacheEligible {
+	if reason == "" && provider == "openai" && observation.explicitCacheEligible {
 		c.refreshCacheGuide(ctx, b, allow)
 	}
 	b.mu.Lock()
