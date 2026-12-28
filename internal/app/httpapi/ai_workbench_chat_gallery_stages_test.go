@@ -67,6 +67,40 @@ func sealTestGalleryRun(t *testing.T, p imageagent.RunProjection, action string)
 	require.NoError(t, imageagent.ValidateImageSetAdmission(p.Run, p.Plan))
 	return p
 }
+func testGalleryProjection(t *testing.T, scope asset.GalleryScope, selection asset.SourceSelection, phase int, g imageagent.GalleryStage, key, action string) imageagent.RunProjection {
+	t.Helper()
+	id := uuid.NewString
+	hash := strings.Repeat("a", 64)
+	purpose := g.Shots[phase].TaskID
+	group := "carousel"
+	if phase == 1 {
+		group = "detail"
+	}
+	source := g.Shots[phase].OriginalID
+	slot := imageagent.Slot{ID: purpose, Role: imageagent.SlotRoleForImagePurpose(purpose), Status: imageagent.SlotStatusPending,
+		IdempotencyKey: id(), SourceAssetIDs: []string{source}, Brief: "Preserve every original product detail",
+		Recipe: &imageagent.ImageSlotRecipe{Purpose: purpose, Background: "white", Language: "en", Placement: imageagent.ImagePlacement{Group: group, Order: 1},
+			PromptVersion: imageagent.ImageSetSchema, Prompt: "Compose only the authorized original",
+			References: []imageagent.ImageSourceObservation{{AssetID: source, SHA256: hash, MediaType: "image/png", Bytes: 20, Width: 1024, Height: 1024}},
+			Quote: imageagent.ImageGenerationQuote{Billing: syntheticImageBilling("gpt-image-2.5", "price", 20), Provider: "grsai",
+				Model: "gpt-image-2.5", Protocol: "grsai-json-sync-v1", Resolution: "1024x1024", Quality: "auto", PriceVersion: "price", Points: 20,
+				RouteReference: "route", CredentialReference: "credential", ConfigurationVersion: "config"},
+		}}
+	p := imageagent.RunProjection{Run: imageagent.Run{ID: id(), TenantID: scope.TenantID, UserID: scope.ActorID, MemberID: scope.MemberID,
+		BusinessTaskID: selection.ItemID, Status: imageagent.RunStatusAwaitingFinalApproval},
+		Plan: imageagent.Plan{Revision: 1, IdempotencyKey: key, SourceAssetIDs: []string{source}, CreatedBy: scope.ActorID,
+			Set: &imageagent.ImageSetPlan{Schema: imageagent.ImageSetSchema, Text: &imageagent.ImageTextBinding{PolicyVersion: imageagent.ImageTextPolicyVersion, Mode: "none", Language: "en"},
+				Source: imageagent.ImageSourceBinding{ContextKind: imageagent.ImageSourceListing, ProductID: selection.ProductKey, OperationID: selection.ItemID,
+					OriginalPublicationID: selection.OriginalPublicationID, OriginalVersion: 1, EffectiveVersion: 1, CatalogHash: "catalog-v2:" + hash},
+				Target: imageagent.ImageTarget{Platform: "product"}, Configuration: agent.ConfigurationSnapshotRef{Kind: agentconfig.SnapshotKind, ID: id(), Digest: hash},
+				ConfigurationEpoch: "1", ParametersDigest: hash, InputDigest: hash, MaxPoints: 20, Gallery: &g},
+			Slots: []imageagent.Slot{slot}},
+		ResultDigest: strings.Repeat("b", 64)}
+	slot.Status = imageagent.SlotStatusAccepted
+	p.Slots = []imageagent.SlotProjection{{Slot: slot, Attempt: 1, Candidates: []imageagent.AssetCandidate{{AssetID: purpose + "-result"}}}}
+	return sealTestGalleryRun(t, p, action)
+}
+
 func TestChatGalleryCandidateProofSeparatelyValidatesBothRunsAndPreviewReference(t *testing.T) {
 	id := uuid.NewString
 	scope := asset.GalleryScope{TenantID: "B", ActorID: "seller", MemberID: "membership", ConversationID: id(), MessageID: id()}
@@ -83,42 +117,11 @@ func TestChatGalleryCandidateProofSeparatelyValidatesBothRunsAndPreviewReference
 		Gallery: &savedGallery{ConversationID: scope.ConversationID, MessageID: scope.MessageID, RemainingKey: imageagent.GalleryNext(stage.FirstKey),
 			RemainingAction: imageagent.GalleryNext(stage.FirstAction), Shots: []savedShot{{Purpose: "usage_scene", Decision: "recommend", Image: a}, {Purpose: "detail_closeup", Decision: "recommend", Image: b}}}}
 	hash := strings.Repeat("a", 64)
-	makeProjection := func(phase int, g imageagent.GalleryStage, key, action string) imageagent.RunProjection {
-		t.Helper()
-		purpose := g.Shots[phase].TaskID
-		group := "carousel"
-		if phase == 1 {
-			group = "detail"
-		}
-		source := originals[phase]
-		slot := imageagent.Slot{ID: purpose, Role: imageagent.SlotRoleForImagePurpose(purpose), Status: imageagent.SlotStatusPending,
-			IdempotencyKey: id(), SourceAssetIDs: []string{source}, Brief: "Preserve every original product detail",
-			Recipe: &imageagent.ImageSlotRecipe{Purpose: purpose, Background: "white", Language: "en", Placement: imageagent.ImagePlacement{Group: group, Order: 1},
-				PromptVersion: imageagent.ImageSetSchema, Prompt: "Compose only the authorized original",
-				References: []imageagent.ImageSourceObservation{{AssetID: source, SHA256: hash, MediaType: "image/png", Bytes: 20, Width: 1024, Height: 1024}},
-				Quote: imageagent.ImageGenerationQuote{Billing: syntheticImageBilling("gpt-image-2.5", "price", 20), Provider: "grsai",
-					Model: "gpt-image-2.5", Protocol: "grsai-json-sync-v1", Resolution: "1024x1024", Quality: "auto", PriceVersion: "price", Points: 20,
-					RouteReference: "route", CredentialReference: "credential", ConfigurationVersion: "config"},
-			}}
-		p := imageagent.RunProjection{Run: imageagent.Run{ID: id(), TenantID: scope.TenantID, UserID: scope.ActorID, MemberID: scope.MemberID,
-			BusinessTaskID: selection.ItemID, Status: imageagent.RunStatusAwaitingFinalApproval},
-			Plan: imageagent.Plan{Revision: 1, IdempotencyKey: key, SourceAssetIDs: []string{source}, CreatedBy: scope.ActorID,
-				Set: &imageagent.ImageSetPlan{Schema: imageagent.ImageSetSchema, Text: &imageagent.ImageTextBinding{PolicyVersion: imageagent.ImageTextPolicyVersion, Mode: "none", Language: "en"},
-					Source: imageagent.ImageSourceBinding{ContextKind: imageagent.ImageSourceListing, ProductID: selection.ProductKey, OperationID: selection.ItemID,
-						OriginalPublicationID: selection.OriginalPublicationID, OriginalVersion: 1, EffectiveVersion: 1, CatalogHash: "catalog-v2:" + hash},
-					Target: imageagent.ImageTarget{Platform: "product"}, Configuration: agent.ConfigurationSnapshotRef{Kind: agentconfig.SnapshotKind, ID: id(), Digest: hash},
-					ConfigurationEpoch: "1", ParametersDigest: hash, InputDigest: hash, MaxPoints: 20, Gallery: &g},
-				Slots: []imageagent.Slot{slot}},
-			ResultDigest: strings.Repeat("b", 64)}
-		slot.Status = imageagent.SlotStatusAccepted
-		p.Slots = []imageagent.SlotProjection{{Slot: slot, Attempt: 1, Candidates: []imageagent.AssetCandidate{{AssetID: purpose + "-result"}}}}
-		return sealTestGalleryRun(t, p, action)
-	}
-	first := makeProjection(0, stage, stage.FirstKey, stage.FirstAction)
+	first := testGalleryProjection(t, scope, selection, 0, stage, stage.FirstKey, stage.FirstAction)
 	next := stage
 	next.Preview = &imageagent.GalleryPreview{RunID: first.Run.ID, PlanRevision: 1, PlanDigest: first.Run.ImageAdmission.Command.PlanDigest,
 		ResultDigest: first.ResultDigest, SlotID: "usage_scene", Attempt: 1, AssetID: "usage_scene-result"}
-	rest := makeProjection(1, next, scene.Gallery.RemainingKey, scene.Gallery.RemainingAction)
+	rest := testGalleryProjection(t, scope, selection, 1, next, scene.Gallery.RemainingKey, scene.Gallery.RemainingAction)
 	history := testGalleryRunHistory{data: map[string]imageagent.RunProjection{stage.FirstKey: first, scene.Gallery.RemainingKey: rest}}
 	candidates := testGalleryCandidate{}
 	for i, p := range []imageagent.RunProjection{first, rest} {

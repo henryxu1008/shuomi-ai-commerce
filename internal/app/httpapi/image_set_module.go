@@ -568,18 +568,25 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 		writeFullImageError(c, err, false)
 		return
 	}
-	// This is an owner read, never an input download or a provider call.
 	source := p.Plan.Set.Source
-	liveSource, err := a.readSources.ReadImageSetSource(ctx, exec, imageagent.PrepareImageSetInput{ContextKind: kind, ContextID: contextID, Target: imageagent.ImageTargetSelection{Platform: p.Plan.Set.Target.Platform}, EffectiveCatalogVersion: source.EffectiveVersion, ApplyReceiptID: source.ApplyReceiptID, PerSlot: imageagent.FrozenImageSetSlotReferences(p.Plan)})
+	// This is an owner read, never an input download or a provider call.
+	readSource := func(p imageagent.RunProjection) (imageagent.ImageSetPreparation, error) {
+		source := p.Plan.Set.Source
+		live, err := a.readSources.ReadImageSetSource(ctx, exec, imageagent.PrepareImageSetInput{ContextKind: kind, ContextID: contextID, Target: imageagent.ImageTargetSelection{Platform: p.Plan.Set.Target.Platform}, EffectiveCatalogVersion: source.EffectiveVersion, ApplyReceiptID: source.ApplyReceiptID, PerSlot: imageagent.FrozenImageSetSlotReferences(p.Plan)})
+		if err != nil {
+			return imageagent.ImageSetPreparation{}, err
+		}
+		liveBinding, bound := live.Source, source
+		liveBinding.OwnProduct = bound.OwnProduct && live.OwnProduct
+		liveBinding.CatalogHash, bound.CatalogHash = "", ""
+		if liveBinding != bound {
+			return imageagent.ImageSetPreparation{}, imageagent.ErrRevisionConflict
+		}
+		return live, nil
+	}
+	liveSource, err := readSource(p)
 	if err != nil {
 		writeFullImageError(c, err, false)
-		return
-	}
-	liveBinding, bound := liveSource.Source, source
-	liveBinding.OwnProduct = bound.OwnProduct && liveSource.OwnProduct
-	liveBinding.CatalogHash, bound.CatalogHash = "", ""
-	if liveBinding != bound {
-		writeFullImageError(c, imageagent.ErrRevisionConflict, false)
 		return
 	}
 	switch action {
@@ -665,52 +672,65 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 			}
 		}
 	case "preview", "approve":
-		refs := imageagent.FrozenImageSetSlotReferences(p.Plan)
-		if groups := p.Plan.Set.ColorImages; refs != nil && !refs.MatchesColors(liveSource.ColorOptions) || refs == nil && groups != nil && !groups.Matches(liveSource.ColorOptions) {
-			err = imageagent.ErrRevisionConflict
-			break
-		}
 		var body fullImageSelectionBody
 		if err = readFullImageJSON(c.Request, &body); err != nil {
 			break
 		}
-		command, e := fullImageSelection(p, body)
-		if e != nil {
-			err = e
-			break
-		}
-		if g := p.Plan.Set.Gallery; g != nil {
-			if a.verifyChatGallery == nil || p.Run.Status != imageagent.RunStatusAwaitingFinalApproval || p.PendingCommand != nil ||
-				!a.verifyChatGallery(ctx, exec, g, source).bindSelection(exec.TenantID, g, &command) {
-				err = imageagent.ErrRevisionConflict
-				break
-			}
-			if !imageagent.CompleteGalleryStage(p) {
-				err = imageagent.ErrRevisionConflict
-				break
-			}
-			if g.Preview != nil {
-				first, e := a.runs().Get(ctx, g.Preview.RunID)
-				if e != nil || !imageagent.CompleteGalleryStage(first) || !imageagent.GalleryFirstMatches(p, first) {
-					err = imageagent.ErrRevisionConflict
-					break
-				}
-			}
-		}
-		preview, e := a.selections.Preview(ctx, command)
+		command, e := a.verifiedImageSelection(ctx, exec, p, liveSource, body, action == "approve")
 		if e != nil {
 			err = e
 			break
 		}
 		if action == "preview" {
+			preview, e := a.selections.Preview(ctx, command)
+			if e != nil {
+				err = e
+				break
+			}
 			c.JSON(http.StatusOK, preview)
 			return
 		}
-		if preview.Digest != body.SelectionDigest {
-			err = imageagent.ErrRevisionConflict
+		if p.Run.Status == imageagent.RunStatusCompleted {
+			err = a.verifyCompletedImageSetApproval(ctx, p, command)
 			break
 		}
-		err = a.service.ApproveImageSet(ctx, runID, body.PlanRevision, body.ResultDigest, body.ActionID, command)
+		preview, errPreview := a.selections.Preview(ctx, command)
+		if errPreview != nil {
+			err = errPreview
+		} else if preview.Digest != body.SelectionDigest {
+			err = imageagent.ErrRevisionConflict
+			break
+		} else {
+			err = a.service.ApproveImageSet(ctx, runID, body.PlanRevision, body.ResultDigest, body.ActionID, command)
+		}
+		if approvalMayHaveCompleted(err) || errors.Is(err, asset.ErrApprovalConflict) {
+			// Another caller may have completed the run while we previewed
+			// or sent the update. Never issue a second workflow command.
+			current, readErr := a.runs().Get(ctx, runID)
+			if readErr == nil {
+				readErr = validateFullImageRun(identity, kind, contextID, runID, current)
+			}
+			if readErr != nil {
+				err = readErr
+				break
+			}
+			if current.Run.Status != imageagent.RunStatusCompleted || !reflect.DeepEqual(current.Plan.Set, p.Plan.Set) {
+				break
+			}
+			if liveSource, err = readSource(current); err != nil {
+				break
+			}
+			fresh, e := a.verifiedImageSelection(ctx, exec, current, liveSource, body, true)
+			if e != nil {
+				err = e
+				break
+			}
+			if asset.ImageSetRequestDigest(fresh) != asset.ImageSetRequestDigest(command) {
+				err = imageagent.ErrRevisionConflict
+				break
+			}
+			err = a.verifyCompletedImageSetApproval(ctx, current, fresh)
+		}
 	case "restart":
 		var body struct {
 			PlanRevision int64  `json:"planRevision"`
@@ -836,6 +856,65 @@ func (a *fullImageApplication) readRecent(ctx context.Context, contextID, cursor
 		}
 	}
 	return result, next, unavailable, nil
+}
+
+func (a *fullImageApplication) verifiedImageSelection(ctx context.Context, exec imageagent.ExecutionIdentity, p imageagent.RunProjection, live imageagent.ImageSetPreparation, body fullImageSelectionBody, approve bool) (asset.ImageSetCommand, error) {
+	refs := imageagent.FrozenImageSetSlotReferences(p.Plan)
+	if groups := p.Plan.Set.ColorImages; refs != nil && !refs.MatchesColors(live.ColorOptions) || refs == nil && groups != nil && !groups.Matches(live.ColorOptions) {
+		return asset.ImageSetCommand{}, imageagent.ErrRevisionConflict
+	}
+	command, err := fullImageSelection(p, body)
+	g := p.Plan.Set.Gallery
+	if err != nil || g == nil {
+		return command, err
+	}
+	// Binding a saved original replaces a source choice with its media proof.
+	// Keep the request intact for a fresh check if the workflow closes.
+	command.Choices = slices.Clone(command.Choices)
+	replay := approve && p.Run.Status == imageagent.RunStatusCompleted
+	if a.verifyChatGallery == nil || (!replay && p.Run.Status != imageagent.RunStatusAwaitingFinalApproval) || p.PendingCommand != nil ||
+		!a.verifyChatGallery(ctx, exec, g, p.Plan.Set.Source).bindSelection(exec.TenantID, g, &command) || !imageagent.GalleryStageHasCompleteResults(p) {
+		return asset.ImageSetCommand{}, imageagent.ErrRevisionConflict
+	}
+	if g.Preview != nil {
+		first, e := a.runs().Get(ctx, g.Preview.RunID)
+		if e != nil || !imageagent.CompleteGalleryStage(first) || !imageagent.GalleryFirstMatches(p, first) {
+			return asset.ImageSetCommand{}, imageagent.ErrRevisionConflict
+		}
+	}
+	return command, nil
+}
+
+// A selection preview alone can be computed without a committed approval.
+// Only a closed run and the exact immutable Asset receipt authorize replay.
+func (a *fullImageApplication) verifyCompletedImageSetApproval(ctx context.Context, p imageagent.RunProjection, command asset.ImageSetCommand) error {
+	if !completedApprovalProjection(p) || a.approvals == nil {
+		return imageagent.ErrCommandBlocked
+	}
+	if err := imageagent.ValidateImageSetSelectionIntent(p.Run.ID, p.Plan, p.ResultDigest, command.ActionID, &command); err != nil {
+		return err
+	}
+	commit, err := a.approvals.ReadApprovalCommit(ctx, p.Run.TenantID, command.ActionID)
+	if err != nil {
+		return err
+	}
+	if asset.ValidateApprovalCommit(commit) != nil || commit.TenantID != p.Run.TenantID || commit.ProductKey != p.Plan.Set.Source.ProductID || commit.ActionID != command.ActionID ||
+		commit.TargetPlatform != p.Plan.Set.Target.Platform || commit.SourceSnapshotVersion != p.Plan.Set.Source.EffectiveVersion ||
+		commit.ImageSet == nil || commit.ImageSet.Source != command.Source || !reflect.DeepEqual(commit.ImageSet.Target, command.Target) ||
+		commit.ImageSet.ExpectedHead != command.ExpectedHead || commit.ImageSet.Digest != command.SelectionDigest ||
+		commit.ImageSet.RequestDigest != asset.ImageSetRequestDigest(command) {
+		return asset.ErrApprovalConflict
+	}
+	// The selection owner rechecks live source authorization before returning
+	// that receipt. The current inventory head is not proof of this approval.
+	preview, err := a.selections.Preview(ctx, command)
+	if err != nil {
+		return err
+	}
+	if preview.Digest != command.SelectionDigest {
+		return asset.ErrApprovalConflict
+	}
+	return nil
 }
 
 func fullImageSelection(p imageagent.RunProjection, body fullImageSelectionBody) (asset.ImageSetCommand, error) {
