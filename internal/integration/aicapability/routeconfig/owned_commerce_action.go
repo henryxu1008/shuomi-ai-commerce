@@ -328,7 +328,7 @@ func (c *SharedCatalog) CommerceActionChoices(ctx context.Context, org string) (
 
 func (c *SharedCatalog) QualifyOwnedCommerceAction(ctx context.Context, org string, ref d.ModelBindingReference) (d.ModelQualification, error) {
 	missing := d.ModelQualification{OrganizationID: org, Reference: ref, Category: d.ModelCategoryText, Source: "enterprise", Channel: "UNKNOWN", Model: "UNKNOWN", Reason: "MODEL_EVIDENCE_MISSING"}
-	conn := d.CommerceActionConnection(ref)
+	conn, version := d.CommerceActionRegistration(ref)
 	if c == nil || c.Platform == nil || conn == "" || !c.Platform.OwnedCommerceActionEnabled(org) {
 		return missing, nil
 	}
@@ -340,7 +340,12 @@ func (c *SharedCatalog) QualifyOwnedCommerceAction(ctx context.Context, org stri
 	if err != nil {
 		return missing, err
 	}
+	// Versions are unique within the validated registration. Only the selected
+	// model may contribute evidence, and its full binding must still match.
 	for _, model := range a.drafts.Models {
+		if model.Version != version {
+			continue
+		}
 		q, e := s.commerceActionConfiguration(ctx, a, model)
 		if e != nil {
 			return missing, e

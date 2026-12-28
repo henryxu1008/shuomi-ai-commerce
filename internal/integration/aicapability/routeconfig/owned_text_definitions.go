@@ -3,7 +3,6 @@ package routeconfiguration
 import (
 	"context"
 	"errors"
-	"strings"
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
@@ -53,7 +52,7 @@ func (s *PlatformChannels) addOwnedReferences(ctx context.Context, org string, r
 
 // A model tested against enterprise credentials is purpose-limited. Resolve
 // the complete current proof again for selection and every subsequent use.
-func (s *PlatformChannels) ownedDefinitions(ctx context.Context, org, conn string, ref d.ModelBindingReference, explicit bool) (modelDefinitions, error) {
+func (s *PlatformChannels) ownedDefinitions(ctx context.Context, org, conn, version string, ref d.ModelBindingReference, explicit bool) (modelDefinitions, error) {
 	r := modelDefinitions{billingMode: ai.ModelUsageOnly, reason: "MODEL_EVIDENCE_MISSING"}
 	if !explicit {
 		r.reason = "OPEN_CONSUMER_MISSING"
@@ -70,7 +69,7 @@ func (s *PlatformChannels) ownedDefinitions(ctx context.Context, org, conn strin
 		return r, e
 	}
 	for _, m := range a.drafts.Models {
-		if !strings.HasSuffix(ref.Version, "."+m.Version) {
+		if m.Version != version {
 			continue
 		}
 		t := a.target(m)
