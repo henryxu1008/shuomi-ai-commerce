@@ -2,20 +2,33 @@ package collection
 
 import (
 	"context"
+	"encoding/json"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"sort"
 	"time"
 )
 
-// An empty ItemIDs means all current members, not the current UI page.
+// Only an omitted itemIds selects all current members. An explicit null
+// or empty list must never widen a selection before validation or replay.
+type SelectedItemIDs []string
+
+func (ids *SelectedItemIDs) UnmarshalJSON(data []byte) error {
+	var values []string
+	if err := json.Unmarshal(data, &values); err != nil || len(values) == 0 {
+		return ErrInvalid
+	}
+	*ids = values
+	return nil
+}
+
 type BatchSelectionInput struct {
-	BatchID          string   `json:"batchId"`
-	ExpectedRevision int64    `json:"expectedRevision"`
-	ItemIDs          []string `json:"itemIds,omitempty"`
+	BatchID          string          `json:"batchId"`
+	ExpectedRevision int64           `json:"expectedRevision"`
+	ItemIDs          SelectedItemIDs `json:"itemIds,omitzero"`
 }
 
 func (i BatchSelectionInput) Validate() error {
-	if !ValidID(i.BatchID) || i.ExpectedRevision < 1 || len(i.ItemIDs) > 1000 {
+	if !ValidID(i.BatchID) || i.ExpectedRevision < 1 || i.ItemIDs != nil && len(i.ItemIDs) == 0 || len(i.ItemIDs) > 1000 {
 		return ErrInvalid
 	}
 	seen := map[string]bool{}

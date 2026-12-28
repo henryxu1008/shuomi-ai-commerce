@@ -24,6 +24,7 @@ import type {AssessmentRef} from "@/lib/contracts/research-assessment";
 import {researchStep} from "@/lib/workbench/research-navigation";
 import styles from "./research-panel.module.css";
 import type {ResearchInspection} from "@/lib/contracts/research-analysis";
+import {canStartTransfer} from "@/lib/contracts/product-collection";
 import {readCollectionBatch} from "@/lib/api/product-collection";
 import {HandoffChanged,stopHandoff,verifyResearchHandoff} from "@/lib/api/research-handoff";
 import {advanceHandoffRevision,candidateMatchesJob,handoffToken,researchHandoffAllowed,type ResearchHandoff} from "@/lib/workbench/research-handoff";
@@ -126,7 +127,7 @@ export function ResearchPanel({scope,projectId,archived,view="embedded",sample="
     readCollectionBatch(scope,active.job.batchId,AbortSignal.any([controller.signal,AbortSignal.timeout(10_000)])),
    ]);
    if (controller.signal.aborted || store.getSnapshot()!==active) return;
-   if (batch.id!==active.job.batchId || batch.archivedAt || !batch.supplyTransferSupported ||
+   if (batch.id!==active.job.batchId || !canStartTransfer(batch) ||
        active.transfer && active.transfer.revision!==batch.revision) throw new HandoffChanged();
    const next=active.transfer?active:{...active,transfer:{key:crypto.randomUUID(),revision:batch.revision}};
    if (store.replace(active,next)) return "/workbench/data/mine/research-transfer?handoff="+handoffToken(next);

@@ -2,6 +2,7 @@ package collection
 
 import (
 	"context"
+	"encoding/json"
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
@@ -105,4 +106,17 @@ func TestSelectionIsPrivateOriginalAndCannotBeReplacedByClientProductIdentity(t 
 	require.ErrorIs(t, err, ErrForbidden)
 	_, err = (AuthorizedSelection{}).Read(nil)
 	require.ErrorIs(t, err, ErrForbidden)
+}
+
+func TestOnlyOmittedSelectionMeansWholeBatch(t *testing.T) {
+	input := BatchSelectionInput{BatchID: uuid.NewString(), ExpectedRevision: 1}
+	require.NoError(t, input.Validate())
+	raw, err := json.Marshal(input)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "itemIds")
+	input.ItemIDs = []string{}
+	require.ErrorIs(t, input.Validate(), ErrInvalid)
+	raw, err = json.Marshal(input)
+	require.NoError(t, err)
+	require.Contains(t, string(raw), `"itemIds":[]`)
 }

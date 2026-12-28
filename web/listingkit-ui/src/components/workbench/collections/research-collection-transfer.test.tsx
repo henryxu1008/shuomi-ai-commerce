@@ -83,8 +83,8 @@ const context={
   marketResearchAvailable:true,projectCenterAvailable:true,
   user:{id:scope.userId},effectiveOrganization:{id:scope.organizationId},effectiveMemberId:"member",permissions, collectionIntentReady:true,pendingCollectionIntent:null,supplyIntentReady:true,
   pendingSupplyIntent:null as SupplyIntent|null,registerOrganizationSwitchGuard:f.subscribe,
-  setPendingSupplyIntent(intent:SupplyIntent|null) {
-    if (!saveSupplyIntent(intent)) return false;
+  setPendingSupplyIntent(intent:SupplyIntent|null,expected:SupplyIntent|null=null) {
+    if (!saveSupplyIntent(intent,expected)) return false;
     context.pendingSupplyIntent=intent;
     return true;
   },
@@ -506,4 +506,14 @@ it.each(["first","id","revision","publication","version","archived","batch","bat
   expect(store.getSnapshot()?.confirmed).toBeUndefined();
   expect(screen.queryByText(/不得采用的原件|清除预填|整批转入/)).toBeNull();
   expect(f.send).not.toHaveBeenCalled();
+});
+
+it("keeps a mixed batch restricted to the approved research original",async()=>{
+ const token=approved();
+ f.batch.mockResolvedValue({...currentBatch,supplyTransferSupported:false,selectableSourceKinds:["amazon_data"]});
+ f.item.mockResolvedValue({item:{...originalItem,source:{...originalItem.source,kind:"amazon_data"}},product:{title:originalItem.title}});
+ f.send.mockRejectedValue(new SupplyAPIError("OUTCOME_UNKNOWN",503));
+ render(<ResearchCollectionTransfer scope={scope} token={token} supplyAvailable/>);
+ fireEvent.click(await confirmButton());
+ await waitFor(()=>expect(f.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({key,command:{batchId,expectedRevision:4,itemIds:[A]}}),expect.any(AbortSignal)));
 });

@@ -5,7 +5,7 @@ import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
 import {readCollectionBatch,type CollectionScope} from "@/lib/api/product-collection";
 import {HandoffChanged,stopHandoff,verifyResearchHandoff} from "@/lib/api/research-handoff";
-import type {CollectionBatch} from "@/lib/contracts/product-collection";
+import {canStartTransfer,type CollectionBatch} from "@/lib/contracts/product-collection";
 import {transferReceiptSchema} from "@/lib/contracts/supply-chain";
 import {claimResearchTransfer,handoffToken,researchHandoffAllowed,type ResearchTransferInput} from "@/lib/workbench/research-handoff";
 import {ListingCommandFeedback} from "../listing/command-feedback";
@@ -48,7 +48,7 @@ export function ResearchCollectionTransfer({scope,token,supplyAvailable}:{
     const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(10_000)]);
     readCollectionBatch(scope,active.job.batchId,signal).then(current=>{
       if (controller.signal.aborted || store.getSnapshot()!==active) return;
-      if (current.id!==active.job.batchId || current.archivedAt || !current.supplyTransferSupported ||
+      if (current.id!==active.job.batchId || !canStartTransfer(current) ||
           current.revision!==active.transfer?.revision) throw new HandoffChanged();
       setBatch(current);
     }).catch(error=>{

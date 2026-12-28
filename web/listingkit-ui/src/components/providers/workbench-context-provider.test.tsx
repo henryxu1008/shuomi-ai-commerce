@@ -196,7 +196,7 @@ describe("WorkbenchContextProvider", () => {
     vi.stubGlobal("fetch",vi.fn<typeof fetch>().mockResolvedValue(Response.json(ORG_A_CONTEXT)));
     function PendingProbe(){
       const context=useWorkbenchContext();
-      return <><p>pending:{context.pendingSupplyIntent?.key??"none"}</p><p>ready:{String(context.supplyIntentReady)}</p><button onClick={()=>expect(context.setPendingSupplyIntent({...prior,key:importIds.base})).toBe(false)}>new save</button></>;
+      return <><p>pending:{context.pendingSupplyIntent?.key??"none"}</p><p>ready:{String(context.supplyIntentReady)}</p><button onClick={()=>expect(context.setPendingSupplyIntent({...prior,key:importIds.base},null)).toBe(false)}>new save</button></>;
     }
     try{
       render(<QueryClientProvider client={createQueryClient()}><WorkbenchContextProvider><PendingProbe/></WorkbenchContextProvider></QueryClientProvider>);

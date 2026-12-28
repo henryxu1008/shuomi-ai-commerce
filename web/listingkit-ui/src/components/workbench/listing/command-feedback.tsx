@@ -4,7 +4,7 @@ import { Card } from "@/components/ui/card";
 import {requiresDraftPurpose} from "@/lib/api/supply-chain";
 import type { useListingCommand } from "./use-listing-command";
 
-const supplyFailureText:Record<string,string>={REVIEW_MISSING:"未查到原审核回执。请核对提案和当前权限，再决定是否继续。",REVIEW_ADVANCED:"未查到原审核回执，提案已变化。请重新打开提案查看当前状态。",INVALID_REQUEST:"请检查填写内容。",PERMISSION_DENIED:"当前权限不足，请确认原身份与企业权限。",NOT_FOUND:"尚未读取到原操作。",NOT_READY:"资料、图片或当前店铺尚未就绪。",SPLIT_ALREADY_EXISTS:"此商品已创建颜色草稿，请重新读取已保存的拆分草稿。",REVISION_CONFLICT:"资料已发生变化，请重新读取后补齐。",UPLOADED_ORIGINALS_CHANGED:"这次确认未采用图片。商品版本或图库已有变化，请重新打开刊登资料核对。",OUTCOME_UNKNOWN:"操作结果待核实。",DEPENDENCY_UNAVAILABLE:"当前服务暂时不可用，请稍后重新读取。",ORGANIZATION_CONTEXT_CHANGED:"当前企业已变化，请回到原企业核实。",IDENTITY_CONTEXT_CHANGED:"当前登录身份已变化，请回到原身份核实。",BROWSER_STORAGE_UNAVAILABLE:"浏览器无法保存或清除原操作键，请检查浏览器存储空间后重试。"};
+const supplyFailureText:Record<string,string>={PENDING_CHANGED:"另有一笔操作待核实，本次未提交。请先查看原操作的进度。",REVIEW_MISSING:"未查到原审核回执。请核对提案和当前权限，再决定是否继续。",REVIEW_ADVANCED:"未查到原审核回执，提案已变化。请重新打开提案查看当前状态。",INVALID_REQUEST:"请检查填写内容。",PERMISSION_DENIED:"当前权限不足，请确认原身份与企业权限。",NOT_FOUND:"尚未读取到原操作。",NOT_READY:"资料、图片或当前店铺尚未就绪。",SPLIT_ALREADY_EXISTS:"此商品已创建颜色草稿，请重新读取已保存的拆分草稿。",REVISION_CONFLICT:"资料已发生变化，请重新读取后补齐。",UPLOADED_ORIGINALS_CHANGED:"这次确认未采用图片。商品版本或图库已有变化，请重新打开刊登资料核对。",OUTCOME_UNKNOWN:"操作结果待核实。",DEPENDENCY_UNAVAILABLE:"当前服务暂时不可用，请稍后重新读取。",ORGANIZATION_CONTEXT_CHANGED:"当前企业已变化，请回到原企业核实。",IDENTITY_CONTEXT_CHANGED:"当前登录身份已变化，请回到原身份核实。",BROWSER_STORAGE_UNAVAILABLE:"浏览器无法保存或清除原操作键，请检查浏览器存储空间后重试。"};
 export function ListingCommandFeedback({state,chat=false}:{state:ReturnType<typeof useListingCommand>;chat?:boolean}){
  const pending=state.pending;
  const action=state.reviewAction&&({accept:"接受提案",reject:"拒绝提案",edit:"保存编辑",apply:"应用到标准商品"} as const)[state.reviewAction];

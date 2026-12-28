@@ -313,7 +313,7 @@ func TestPlanTransfersDifferentOriginalBatchesAndRecoversLostReceipt(t *testing.
 	require.Len(t, preps.keys, 2)
 	for i, item := range p.Items {
 		require.Equal(t, collection.StableID(p.ID, item.CollectionBatchID, "transfer"), preps.keys[i])
-		require.Equal(t, []string{item.CollectionItemID}, preps.inputs[i].ItemIDs)
+		require.Equal(t, collection.SelectedItemIDs{item.CollectionItemID}, preps.inputs[i].ItemIDs)
 		require.Equal(t, item.CollectionBatchID, preps.inputs[i].BatchID)
 	}
 	raw, e := json.Marshal(p)

@@ -73,7 +73,7 @@ type WorkbenchContextValue = {
   setPendingCollectionIntent: (intent: CollectionIntent | null, expected?: CollectionIntent | null) => boolean;
   pendingSupplyIntent: SupplyIntent | null;
   supplyIntentReady: boolean;
-  setPendingSupplyIntent: (intent: SupplyIntent | null) => boolean;
+  setPendingSupplyIntent: (intent: SupplyIntent | null, expected: SupplyIntent | null) => boolean;
   registerOrganizationSwitchGuard: (
     guard: (target: WorkbenchOrganization) => boolean | Promise<boolean>,
   ) => () => void;
@@ -160,7 +160,11 @@ export function WorkbenchContextProvider({ children }: PropsWithChildren) {
     });
     return () => { active = false; window.removeEventListener("storage", onStorage); };
   }, []);
-  const setPendingSupplyIntent=useCallback((intent:SupplyIntent|null)=>{if(!saveSupplyIntent(intent))return false;setSupplyIntent(intent);return true},[]);
+  const setPendingSupplyIntent=useCallback((intent:SupplyIntent|null,expected:SupplyIntent|null)=>{
+    if(!saveSupplyIntent(intent,expected))return false;
+    setSupplyIntent(intent);
+    return true;
+  },[]);
   const guardsRef = useRef(new Set<(target: WorkbenchOrganization) => boolean | Promise<boolean>>());
   const currentContextRef = useRef<WorkbenchContext | null>(null);
   const switchRequestPendingRef = useRef(false);
