@@ -87,7 +87,7 @@ func newMoneyPostgresRuntime(t *testing.T) (context.Context, *gorm.DB, *Reposito
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = runtimePool.Close() })
-	observer, err := referralstore.New(runtimeDB)
+	observer, err := referralstore.New(t.Context(), runtimeDB)
 	if err != nil {
 		t.Fatal(err)
 	}

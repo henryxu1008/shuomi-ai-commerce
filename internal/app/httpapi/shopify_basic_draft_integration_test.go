@@ -67,6 +67,14 @@ func testShopifyBasicDraft(t *testing.T, scenario string) {
 	var worker listingapp.OperationWorker
 	var activities *listingapp.OperationActivities
 	productCapabilities := acquisitionstore.RuntimeCapabilities{Collections: true, SupplyChain: true}
+	// The role check and the official repository each verify the two
+	// relations. Installing the read projection must not construct a third.
+	officialChecks := 0
+	require.NoError(t, f.db.Callback().Raw().Before("gorm:raw").Register("test:count_intent_probes", func(tx *gorm.DB) {
+		if strings.Contains(tx.Statement.SQL.String(), "FROM listing_submission_official_intents LIMIT 0") {
+			officialChecks++
+		}
+	}))
 	mod, err := buildListingModule(ctx, f.db, stores, ListingDependencies{
 		AssetDB: sourceMaterialAssetFixture(t, f), Starter: &titleListingOperationStarter{}, Worker: &worker,
 		NewWorker: func(a *listingapp.OperationActivities) (listingapp.OperationWorker, error) {
@@ -75,6 +83,7 @@ func testShopifyBasicDraft(t *testing.T, scenario string) {
 		},
 	}, deps, permissions, merchant.apps, cfg, nil, storecenter.RuntimeCapabilities{Shopify: true, ShopifyStartedInstallation: true, ShopifyLifecycle: true}, productCapabilities)
 	require.NoError(t, err)
+	require.Equal(t, 2, officialChecks)
 	require.NotNil(t, activities)
 	require.Nil(t, mod.app.ShopifyChannel)
 	for _, route := range mod.routes {
@@ -128,7 +137,7 @@ func testShopifyBasicDraft(t *testing.T, scenario string) {
 		}
 		require.NoError(t, err)
 		require.Equal(t, preparation.ItemFailed, item.Status)
-		effects, err := submissionstore.NewOfficialEffectsRepository(f.db)
+		effects, err := submissionstore.NewOfficialEffectsRepository(t.Context(), f.db)
 		require.NoError(t, err)
 		key := preparation.ItemCommandID(command.OperationID, plan.SourceIDs[0], preparation.OperationUpload)
 		attempt, err := effects.ReadIntent(ctx, submission.ExecutionScope{OrganizationID: scope.OrganizationID}, key)

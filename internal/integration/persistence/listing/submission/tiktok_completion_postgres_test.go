@@ -92,7 +92,7 @@ func TestPostgresTikTokStagesUseAtomicCompletionAndRetainDraft(t *testing.T) {
 	actual, err := records.ReadTargetHead(ctx, scope, saved.TargetID)
 	require.NoError(t, err)
 	require.Equal(t, saved, actual)
-	repo, err := effectsstore.NewOfficialEffectsRepository(db)
+	repo, err := effectsstore.NewOfficialEffectsRepository(t.Context(), db)
 	require.NoError(t, err)
 	kernel, err := submission.NewExecutionKernel(repo)
 	require.NoError(t, err)

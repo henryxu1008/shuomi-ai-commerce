@@ -73,7 +73,7 @@ func TestPostgresShopifyDraftRetainsOriginalAttemptAndBlocksDuplicate(t *testing
 	verifyRestored := prepareShopifyGuardRestore(t, ctx, container, db, live, saved.Merchant)
 	scope := collection.Scope{OrganizationID: prior.OrganizationID, ActorID: "actor-a", MemberID: "member-a"}
 	executionScope := submission.ExecutionScope{OrganizationID: scope.OrganizationID}
-	repository, err := effectsstore.NewOfficialEffectsRepository(db)
+	repository, err := effectsstore.NewOfficialEffectsRepository(t.Context(), db)
 	require.NoError(t, err)
 	const liveClaimToken = "isolated-live-claim"
 	kernel, err := submission.NewExecutionKernel(repository, submission.WithExecutionClaimTokenGenerator(func() (string, error) {

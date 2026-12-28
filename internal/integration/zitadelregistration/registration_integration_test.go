@@ -274,7 +274,7 @@ func TestDatabaseClockPreventsExpiredProviderDispatch(t *testing.T) {
 					t.Fatal("fixture did not observe actual PostgreSQL lock wait")
 				}
 			} else if mode == "two-instances" {
-				other, err := persistence.New(runtime.Session(&gorm.Session{NewDB: true}))
+				other, err := persistence.New(t.Context(), runtime.Session(&gorm.Session{NewDB: true}))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -349,7 +349,7 @@ func ownedRegistrationDatabase(t *testing.T) (*gorm.DB, *gorm.DB, *persistence.R
 	}
 	parsed.User = url.UserPassword("referral_runtime", password)
 	runtime := open(parsed.String())
-	repository, err := persistence.New(runtime)
+	repository, err := persistence.New(t.Context(), runtime)
 	if err != nil {
 		t.Fatal(err)
 	}
