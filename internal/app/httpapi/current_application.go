@@ -10,6 +10,7 @@ import (
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
 	listinghttp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing/httpapi"
 	podhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/pod/httpapi"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/currentapplication"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/scheduledreport"
 	imageworker "github.com/henryxu1008/shuomi-ai-commerce/internal/app/worker/imageagent"
 	billinghttp "github.com/henryxu1008/shuomi-ai-commerce/internal/commercial/billing/httpapi"
@@ -1231,7 +1232,9 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		if supplied.controlledLocalDraft != nil {
 			listingDependencies.localDraftPolicy = &supplied.controlledLocalDraft.Policy
 		}
+		stageStart := time.Now()
 		module, e := buildListingModule(ctx, supplied.productAcquisitionDB, supplied.storeCenterDB, listingDependencies, *workbench.authDependencies, authorizer, supplied.officialStoreApplications, cfg, productRuntime, storeCapabilities, productCapabilities)
+		currentapplication.LogStartupStage(ctx, logger, "supply_chain", stageStart, e)
 		if e != nil {
 			return nil, fmt.Errorf("build current supply chain: %w", e)
 		}
@@ -1343,7 +1346,9 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		if supplied.sheinTargetReportSources > 0 && supplyRuntime != nil {
 			targetReader = supplyRuntime
 		}
+		stageStart := time.Now()
 		module, err := buildReportCenter(ctx, supplied.reportCenterDB, *workbench.authDependencies, authorizer, productRuntime, targetReader, offlineReader)
+		currentapplication.LogStartupStage(ctx, logger, "report_center", stageStart, err)
 		if err != nil {
 			return nil, fmt.Errorf("build current report center: %w", err)
 		}
@@ -1767,7 +1772,9 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		if supplied.referralDB == nil {
 			return nil, errors.New("referrals dependencies unavailable")
 		}
+		stageStart := time.Now()
 		module, err := buildReferralHTTPModule(ctx, supplied.referralDB, cfg, personalKYC)
+		currentapplication.LogStartupStage(ctx, logger, "referrals", stageStart, err)
 		if err != nil {
 			return nil, err
 		}
@@ -3082,7 +3089,7 @@ func buildReferralHTTPModule(ctx context.Context, db *gorm.DB, cfg *config.Confi
 	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < 3*time.Second {
 		return nil, context.DeadlineExceeded
 	}
-	repository, err := referralstore.New(db)
+	repository, err := referralstore.New(ctx, db)
 	if err != nil {
 		return nil, err
 	}

@@ -13,7 +13,7 @@ import (
 
 func TestNoticeReadsUsePrivateNativeKeysets(t *testing.T) {
 	owner, runtime := ownedDatabase(t)
-	r, err := New(runtime)
+	r, err := New(t.Context(), runtime)
 	require.NoError(t, err)
 	ctx := context.Background()
 	at := time.Now().UTC().Truncate(time.Microsecond)

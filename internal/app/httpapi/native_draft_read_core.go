@@ -59,6 +59,21 @@ func composePreparationCore(ctx context.Context, db *gorm.DB, deps routeAuthDepe
 
 // Both serving modes consume the same native, live-authorized read owners.
 func buildNativeDraftReadCore(ctx context.Context, db *gorm.DB, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, constrain func(preparation.Authorizer) preparation.Authorizer, capability acquisitionstore.RuntimeCapabilities) (nativeDraftReadCore, error) {
+	core, err := buildNativeDraftBase(ctx, db, deps, permissions, constrain, capability)
+	if err != nil {
+		return nativeDraftReadCore{}, err
+	}
+	receipts, err := officialstore.NewOfficialRepository(ctx, db)
+	if err != nil {
+		return nativeDraftReadCore{}, err
+	}
+	core.app.PublicationReceipts = receipts
+	return core, nil
+}
+
+// Full listing wires its own official repository for both reads and execution.
+// Standalone draft readers only receive the receipt reader above.
+func buildNativeDraftBase(ctx context.Context, db *gorm.DB, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, constrain func(preparation.Authorizer) preparation.Authorizer, capability acquisitionstore.RuntimeCapabilities) (nativeDraftReadCore, error) {
 	var empty nativeDraftReadCore
 	resolver, ok := deps.organizationResolver.(*workbenchcontext.Resolver)
 	if !ok || resolver == nil || permissions == nil || db == nil || !capability.SupplyChain {
@@ -103,11 +118,7 @@ func buildNativeDraftReadCore(ctx context.Context, db *gorm.DB, deps routeAuthDe
 	if err != nil {
 		return empty, err
 	}
-	receipts, err := officialstore.NewOfficialRepository(ctx, db)
-	if err != nil {
-		return empty, err
-	}
-	app := &listingapp.Application{Preparations: preps, Sources: sources, Records: records, Authorization: auth, Products: listingapp.EffectiveProductReader{Reviews: reviews, Snapshots: snapshots}, StageProjection: listingapp.ReviewProjection{Facts: stageFacts{repo}, Reviews: reviews}, PublicationReceipts: receipts}
+	app := &listingapp.Application{Preparations: preps, Sources: sources, Records: records, Authorization: auth, Products: listingapp.EffectiveProductReader{Reviews: reviews, Snapshots: snapshots}, StageProjection: listingapp.ReviewProjection{Facts: stageFacts{repo}, Reviews: reviews}}
 	return nativeDraftReadCore{app, collections, repo}, nil
 }
 

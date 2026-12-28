@@ -84,7 +84,7 @@ func TestPostgresTemuImageRenewalRequiresLatestKnownExpiredSuccess(t *testing.T)
 	var assetTableExists bool
 	require.NoError(t, runtimeDB.Raw("SELECT to_regclass('public.product_approved_inventory_version_heads') IS NOT NULL").Scan(&assetTableExists).Error)
 	require.False(t, assetTableExists, "Product serving DB has no copied Asset tables")
-	repo, err := effectsstore.NewOfficialEffectsRepository(runtimeDB)
+	repo, err := effectsstore.NewOfficialEffectsRepository(t.Context(), runtimeDB)
 	require.NoError(t, err)
 	kernel, err := submission.NewExecutionKernel(repo)
 	require.NoError(t, err)
