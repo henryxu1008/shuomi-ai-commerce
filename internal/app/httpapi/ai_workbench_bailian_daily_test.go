@@ -505,11 +505,13 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 			result := fmt.Sprintf(`{"id":"daily-plan-%d","model":"qwen4-max","service_tier":"default","status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":180,"output_tokens":45,"total_tokens":225}}`, n, answer)
 			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(result))}, nil
 		}
-		if dynamicBudget && (strings.Contains(wire.Input, "Plan an English description for the saved crew neck shirt.") || strings.Contains(wire.Input, "Plan an English title for the saved crew neck shirt.")) {
+		// A generation prompt can also quote the original planning question.
+		// Only planning sends the structured response format in this pair.
+		if dynamicBudget && len(wire.Text) != 0 && (strings.Contains(wire.Input, "Plan an English description for the saved crew neck shirt.") || strings.Contains(wire.Input, "Plan an English title for the saved crew neck shirt.")) {
 			require.Equal(t, 280, wire.MaxOutput)
 			wire.MaxOutput = 400 // Reuse the existing planning fixture response.
 		}
-		if dynamicBudget && (strings.Contains(wire.Input, "按已保存规格拟写英文描述") ||
+		if dynamicBudget && len(wire.Text) == 0 && (strings.Contains(wire.Input, "按已保存规格拟写英文描述") ||
 			strings.Contains(wire.Input, "根据已选资料拟写英文标题") && strings.Contains(wire.Input, "Saved crew neck shirt")) {
 			require.Equal(t, 280, wire.MaxOutput)
 			wire.MaxOutput = 500 // Reuse the existing content fixture response.
