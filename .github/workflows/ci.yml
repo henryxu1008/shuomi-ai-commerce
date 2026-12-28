@@ -249,6 +249,9 @@ jobs:
       - name: Verify startup schema cancellation and request context isolation
         run: go test -race -tags integration ./internal/app/httpapi -run '^TestCurrentApplicationStartupSchemaContextPostgres$' -count=1 -v
 
+      - name: Verify concurrent referral settlements and withdrawal receipts
+        run: go test -race -tags integration ./internal/integration/persistence/referral -run '^(TestConcurrentSettlementNotifications|TestConcurrentWithdrawalReceiptPrecedesVersionCheck)$' -count=1 -v
+
       - name: Verify immutable browser kernel catalog and serving authority
         run: go test -race -tags integration ./internal/integration/persistence/browserkernel ./internal/app/httpapi -run '^(TestKernelCatalogPostgres|TestCurrentApplicationKernelCatalogPostgres)$' -count=1 -v
 
@@ -256,7 +259,7 @@ jobs:
         run: go test -race -tags integration ./internal/app/httpapi -run '^TestCurrentApplicationKnowledgePreclaimCrashRecovery$' -count=1 -v -timeout 8m
 
       - name: Verify concurrent Chat confirmation and receipt replay
-        run: go test -race -tags integration ./internal/integration/persistence/aiworkbench -run '^(TestConfirmationReplayDuringInitialReceiptLookup|TestConfirmPreflightFailureAdoptsConcurrentCommittedTask|TestConfirmReceiptPrecedesLaterStalenessAndKeepsOneTask)$' -count=1 -v
+        run: go test -race -tags integration ./internal/integration/persistence/aiworkbench -run '^(TestChatTurnReplayDuringInitialLookup|TestConfirmationReplayDuringInitialReceiptLookup|TestConfirmPreflightFailureAdoptsConcurrentCommittedTask|TestConfirmReceiptPrecedesLaterStalenessAndKeepsOneTask)$' -count=1 -v
 
       - name: Verify immutable settlement reversal concurrency
         run: go test -race -tags integration ./internal/integration/persistence/money -run '^(TestOrdinaryReversalPostgresRuntime|TestProviderTopUpPostgresConcurrentReceiptsAndZeroEarnings)$' -count=1 -v

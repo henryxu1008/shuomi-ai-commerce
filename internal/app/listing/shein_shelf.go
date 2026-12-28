@@ -145,6 +145,33 @@ func shelfActionResult(intent submission.OfficialIntent, attempt submission.Exec
 	}
 	return SheinShelfActionResult{Key: intent.Key, AttemptID: attempt.AttemptID, SourceID: in.SourceID, StoreID: in.StoreID, ReceiptID: in.ReceiptID, SKC: in.SKC, Status: attempt.Status, Message: message}
 }
+func (s *SheinPublicationService) loadShelfConfirmation(ctx context.Context, key string, in SheinShelfInput) (loadedSheinPublication, submission.OfficialIntent, error) {
+	p, e := s.load(ctx, in.SourceID, in.StoreID, in.ReceiptID, true)
+	if e != nil {
+		return p, submission.OfficialIntent{}, e
+	}
+	intent, e := s.d.Intents.ReadOfficialIntent(ctx, p.scope, key)
+	if e != nil || intent.Key != key || !s.matchesIntent(p, intent, in) || subtle.ConstantTimeCompare([]byte(in.Token), []byte(intent.Shelf.ConfirmationToken)) != 1 {
+		return p, submission.OfficialIntent{}, record.ErrForbidden
+	}
+	return p, intent, nil
+}
+
+func (s *SheinPublicationService) replayShelfConfirmation(ctx context.Context, intent submission.OfficialIntent, in SheinShelfInput) (SheinShelfActionResult, error) {
+	var out SheinShelfActionResult
+	attempt, e := s.d.Kernel.ReadIntent(ctx, submission.ExecutionScope{OrganizationID: intent.Owner.OrganizationID}, intent.Key)
+	if errors.Is(e, submission.ErrExecutionNotFound) {
+		return out, e
+	}
+	if e != nil {
+		return out, record.ErrUnavailable
+	}
+	if attempt.Target != intent.Target || attempt.PayloadFingerprint != intent.PayloadFingerprint {
+		return out, record.ErrConflict
+	}
+	return shelfActionResult(intent, attempt, in), nil
+}
+
 func (s *SheinPublicationService) Confirm(ctx context.Context, key string, in SheinShelfInput) (SheinShelfActionResult, error) {
 	var out SheinShelfActionResult
 	if ctx == nil || !collection.ValidID(key) || !collection.ValidID(in.Token) || in.StockOffset != 0 {
@@ -152,28 +179,32 @@ func (s *SheinPublicationService) Confirm(ctx context.Context, key string, in Sh
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	p, e := s.load(ctx, in.SourceID, in.StoreID, in.ReceiptID, true)
+	p, intent, e := s.loadShelfConfirmation(ctx, key, in)
 	if e != nil {
 		return out, e
 	}
-	intent, e := s.d.Intents.ReadOfficialIntent(ctx, p.scope, key)
-	if e != nil || !s.matchesIntent(p, intent, in) || subtle.ConstantTimeCompare([]byte(in.Token), []byte(intent.Shelf.ConfirmationToken)) != 1 {
-		return out, record.ErrForbidden
+	if prior, e := s.replayShelfConfirmation(ctx, intent, in); !errors.Is(e, submission.ErrExecutionNotFound) {
+		return prior, e
 	}
-	if attempt, e := s.d.Kernel.ReadIntent(ctx, submission.ExecutionScope{OrganizationID: p.scope.OrganizationID}, key); e == nil {
-		if attempt.Target != intent.Target || attempt.PayloadFingerprint != intent.PayloadFingerprint {
+	preflightMatches := func() bool {
+		_, hash, err := s.preflight(ctx, p, in.SKC)
+		return err == nil && hash == intent.Shelf.ObservationHash
+	}
+	if !s.now().Before(intent.Shelf.ExpiresAt) || !preflightMatches() {
+		// A concurrent confirmation can change the live shelf state after our
+		// miss. Reauthorize and check the same intent once, without acquiring.
+		_, current, err := s.loadShelfConfirmation(ctx, key, in)
+		if err != nil {
+			return out, err
+		}
+		if current.InputHash != intent.InputHash {
 			return out, record.ErrConflict
 		}
-		return shelfActionResult(intent, attempt, in), nil
-	} else if !errors.Is(e, submission.ErrExecutionNotFound) {
-		return out, record.ErrUnavailable
-	}
-	if !s.now().Before(intent.Shelf.ExpiresAt) {
-		return out, record.ErrNotReady
-	}
-	_, hash, e := s.preflight(ctx, p, in.SKC)
-	if e != nil || hash != intent.Shelf.ObservationHash {
-		return out, record.ErrNotReady
+		prior, err := s.replayShelfConfirmation(ctx, current, in)
+		if errors.Is(err, submission.ErrExecutionNotFound) {
+			return out, record.ErrNotReady
+		}
+		return prior, err
 	}
 	acquired, e := s.d.Kernel.Acquire(ctx, submission.AcquireExecutionCommand{Scope: submission.ExecutionScope{OrganizationID: p.scope.OrganizationID}, IntentKey: key, Target: intent.Target, Action: submission.SheinShelfAction, Payload: submission.ShelfPayload(intent), ClaimOwnerID: "supply-shelf", Lease: time.Minute})
 	if e != nil {
@@ -196,7 +227,7 @@ func (s *SheinPublicationService) Confirm(ctx context.Context, key string, in Sh
 	}
 	// Fresh original-source and merchant authorization after the committed permit;
 	// current observations never create completion or resolve UNKNOWN.
-	if _, hash, e = s.preflight(ctx, p, in.SKC); e != nil || hash != intent.Shelf.ObservationHash {
+	if !preflightMatches() {
 		return unknown()
 	}
 	if e = s.d.ExecutionAuthorization.AuthorizeExecution(ctx, p.scope, "workbench.listing.submit"); e != nil {

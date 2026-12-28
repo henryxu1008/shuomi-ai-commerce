@@ -286,7 +286,7 @@ func newTitleListingApplication(t *testing.T, ctx context.Context, ownerDB, db *
 	require.NoError(t, err)
 	targets, err := recordstore.NewRepository(ctx, db)
 	require.NoError(t, err)
-	effects, err := effectsstore.NewOfficialEffectsRepository(db)
+	effects, err := effectsstore.NewOfficialEffectsRepository(t.Context(), db)
 	require.NoError(t, err)
 	kernel, err := submission.NewExecutionKernel(effects)
 	require.NoError(t, err)

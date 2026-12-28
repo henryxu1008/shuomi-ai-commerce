@@ -292,7 +292,7 @@ func newMetaPublication(t *testing.T, ctx context.Context, db *gorm.DB, connecti
 	require.NoError(t, err)
 	plans, err := persistence.NewMetaPlanStore(ctx, db)
 	require.NoError(t, err)
-	repository, err := persistence.NewOfficialEffectsRepository(db)
+	repository, err := persistence.NewOfficialEffectsRepository(t.Context(), db)
 	require.NoError(t, err)
 	kernel, err := submission.NewExecutionKernel(repository)
 	require.NoError(t, err)

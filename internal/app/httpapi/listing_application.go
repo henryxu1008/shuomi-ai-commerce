@@ -123,7 +123,7 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 	if err := storecenter.VerifyRuntimePermissionsForCapabilities(ctx, storeDB, capabilities); err != nil {
 		return empty, err
 	}
-	core, err := buildNativeDraftReadCore(ctx, productDB, deps, permissions, nil, productCapabilities)
+	core, err := buildNativeDraftBase(ctx, productDB, deps, permissions, nil, productCapabilities)
 	if err != nil {
 		return empty, err
 	}
@@ -202,7 +202,7 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 			return empty, err
 		}
 	}
-	effects, err := submissionstore.NewOfficialEffectsRepository(productDB)
+	effects, err := submissionstore.NewOfficialEffectsRepository(ctx, productDB)
 	if err != nil {
 		return empty, err
 	}
