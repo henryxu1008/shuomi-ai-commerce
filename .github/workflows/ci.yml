@@ -261,8 +261,8 @@ jobs:
       - name: Verify concurrent Chat confirmation and receipt replay
         run: go test -race -tags integration ./internal/integration/persistence/aiworkbench -run '^(TestChatTurnReplayDuringInitialLookup|TestConfirmationReplayDuringInitialReceiptLookup|TestConfirmPreflightFailureAdoptsConcurrentCommittedTask|TestConfirmReceiptPrecedesLaterStalenessAndKeepsOneTask)$' -count=1 -v
 
-      - name: Verify immutable settlement reversal concurrency
-        run: go test -race -tags integration ./internal/integration/persistence/money -run '^(TestOrdinaryReversalPostgresRuntime|TestProviderTopUpPostgresConcurrentReceiptsAndZeroEarnings)$' -count=1 -v
+      - name: Verify settlement, wallet and payout method concurrency
+        run: go test -race -tags integration ./internal/integration/persistence/money -run '^(TestOrdinaryReversalPostgresRuntime|TestProviderTopUpPostgresConcurrentReceiptsAndZeroEarnings|TestWalletFinishConcurrentReplayPostgres|TestPayoutMethodConcurrentReplayPostgres|TestPaymentSettlementConcurrentReplayPostgres)$' -count=1 -v
 
       - name: Run StoreCenter receipt concurrency race test
         run: |
