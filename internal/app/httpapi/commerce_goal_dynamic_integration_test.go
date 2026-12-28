@@ -34,6 +34,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/analysis"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/goalread"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/selection"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"
@@ -377,7 +378,7 @@ func TestDynamicOwnedCommerceActionChat(t *testing.T) {
 			// origin; test never connects to an upstream model endpoint.
 			var wireMu sync.Mutex
 			var lastCount map[string]json.RawMessage
-			loop := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			loop := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				var wire map[string]json.RawMessage
 				if json.NewDecoder(r.Body).Decode(&wire) != nil {
 					t.Error("invalid wire")

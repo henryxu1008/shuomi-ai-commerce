@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"net/http/httptrace"
 	"sync/atomic"
 	"testing"
@@ -27,7 +29,7 @@ func TestGuardedDefaultTransportUsesHTTP1OverTLS(t *testing.T) {
 		t.Run(fmt.Sprintf("server_http2=%t", enableHTTP2), func(t *testing.T) {
 			var sends, gates atomic.Int32
 			requests := make(chan string, 1)
-			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewUnstartedServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				sends.Add(1)
 				select {
 				case requests <- r.Proto:
@@ -120,7 +122,7 @@ func TestPinnedEinoComponentsUseOneGuardedSyntheticTransport(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var sends atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				sends.Add(1)
 				require.Equal(t, "POST", r.Method)
 				require.Equal(t, "application/json", r.Header.Get("Content-Type"))
@@ -167,7 +169,7 @@ func TestPinnedComponentsCannotRetryOrRedirectAfterHandoff(t *testing.T) {
 	} {
 		t.Run(string(tc.kind), func(t *testing.T) {
 			var sends atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				sends.Add(1)
 				w.Header().Set("Retry-After", "0")
 				http.Error(w, "try again", http.StatusTooManyRequests)

@@ -22,6 +22,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/stretchr/testify/require"
 )
 
@@ -80,7 +81,7 @@ func runPlatformPlainChatVerification(t *testing.T, f responsesFixture, module m
 		require.NoError(t, err)
 	}
 	var sends, secretReads atomic.Int64
-	sim := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	sim := httptest.NewTLSServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		sends.Add(1)
 		var p struct {
 			Model         string                           `json:"model"`

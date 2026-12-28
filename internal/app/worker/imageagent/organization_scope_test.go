@@ -11,6 +11,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authruntime/zitadel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 
 	"github.com/stretchr/testify/require"
 )
@@ -30,7 +31,7 @@ func (f *workerRolePolicyFixture) RoleModules(_ context.Context, org string, key
 }
 func TestOrganizationExecutionUsesCurrentCustomRolePolicy(t *testing.T) {
 	key := authz.EnterpriseRoleKey("org-1", 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"pagination":{"totalResult":"1"},"authorizations":[{"id":"member","project":{"id":"project-1"},"organization":{"id":"org-1"},"user":{"id":"actor-1"},"state":"STATE_ACTIVE","roles":[{"key":%q}]}]}`, key)
 	}))
@@ -50,7 +51,7 @@ func TestOrganizationExecutionUsesCurrentCustomRolePolicy(t *testing.T) {
 
 func TestOrganizationExecutionAuthorizerRejectsReplacedMemberGrant(t *testing.T) {
 	var replaced atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if replaced.Load() {
 			_, _ = w.Write([]byte(`{"pagination":{"totalResult":"1"},"authorizations":[{"id":"new-member","project":{"id":"project-1"},"organization":{"id":"org-1"},"user":{"id":"actor-1"},"state":"STATE_ACTIVE","roles":[{"key":"listingkit_admin"}]}]}`))
@@ -78,7 +79,7 @@ func TestOrganizationExecutionAuthorizerRejectsReplacedMemberGrant(t *testing.T)
 }
 
 func TestOrganizationExecutionAuthorizerRejectsMultipleActiveGrantsWithoutRoleUnion(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"pagination":{"totalResult":"2"},"authorizations":[{"id":"member-viewer","project":{"id":"project-1"},"organization":{"id":"org-1"},"user":{"id":"actor-1"},"state":"STATE_ACTIVE","roles":[{"key":"listingkit_viewer"}]},{"id":"member-admin","project":{"id":"project-1"},"organization":{"id":"org-1"},"user":{"id":"actor-1"},"state":"STATE_ACTIVE","roles":[{"key":"listingkit_admin"}]}]}`))
 	}))

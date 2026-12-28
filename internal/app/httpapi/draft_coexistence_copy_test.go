@@ -25,6 +25,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	contextapi "github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext/httpapi"
 	"github.com/sirupsen/logrus"
@@ -171,7 +172,7 @@ func TestDraftCoexistenceRetainedCopy(t *testing.T) {
 		}
 		return baseStore.ApplyServiceState(actor, tx, storecenter.ServiceStoreMutation{Identity: v.Identity, ExpectedVersion: v.Version, ExpectedConnectionRef: v.ConnectionRef, State: state, ActorSubject: scope.ActorID, OccurredAt: time.Now().UTC()})
 	}))
-	identity := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	identity := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		if grants.revoked.Load() {
 			fmt.Fprint(w, `{"pagination":{"totalResult":"0"},"authorizations":[]}`)
 			return

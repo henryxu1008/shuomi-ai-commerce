@@ -14,6 +14,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/stretchr/testify/require"
 )
 
@@ -96,7 +97,7 @@ func TestOperationActivitiesStopOnActualAgentOrStoreDenialAndRetryOutages(t *tes
 			permissions, err := authz.NewListingKitAuthorizer(nil, nil)
 			require.NoError(t, err)
 			permissions.SetRolePolicyReader(operationModulePolicy{tc.modules, tc.policyUnavailable})
-			iam := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			iam := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				fmt.Fprintf(w, `{"pagination":{"totalResult":"1"},"authorizations":[{"id":"member-a","project":{"id":"project-a"},"organization":{"id":"org-a"},"user":{"id":"actor-a"},"state":"STATE_ACTIVE","roles":[{"key":%q}]}]}`, authz.EnterpriseRoleKey("org-a", 1))
 			}))

@@ -19,6 +19,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 
 	"github.com/gin-gonic/gin"
@@ -49,7 +50,7 @@ func newAccountProviderFixture(t *testing.T, issuerPath string, beforeGrant func
 	f := &accountFixture{}
 	f.role.Store("listingkit_viewer")
 	f.clock.Store(time.Now().Unix())
-	f.provider = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	f.provider = httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		switch r.URL.Path {

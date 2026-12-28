@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -21,7 +22,7 @@ func TestSynchronousArtworkGeneratesWithoutOriginalAndNeverReposts(t *testing.T)
 			for _, outcome := range []string{"succeeded", "running", "server_error", "observer_failure"} {
 				t.Run(outcome, func(t *testing.T) {
 					var submits, queries, observed atomic.Int32
-					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 						if r.Method != http.MethodPost {
 							queries.Add(1)
 							w.WriteHeader(500)

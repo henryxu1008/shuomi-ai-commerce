@@ -17,6 +17,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"
@@ -94,7 +95,7 @@ func TestFullImageProductReaderNeedsOnlySnapshotAndAppliedTitleReads(t *testing.
 func TestFullImageGenericUsesCurrentProductAndExactLiveSourceMembership(t *testing.T) {
 	f := newTitleFixture(t)
 	var revoked atomic.Bool
-	iam := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	iam := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "Bearer controlled-current-reader", r.Header.Get("Authorization"))
 		w.Header().Set("Content-Type", "application/json")
 		member := "member-B-admin"

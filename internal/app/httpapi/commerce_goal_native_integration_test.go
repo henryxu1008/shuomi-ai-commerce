@@ -39,6 +39,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/goalread"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/selection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/responsewire"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	"github.com/jackc/pgx/v5"
@@ -193,7 +194,7 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 			var count, create atomic.Int32
 			longText := strings.Repeat("## \u957f\u7bc7\u7ecf\u8425\u7b54\u590d\n\n", 850)
 			var localTool, localSample, localCompare, ownPrepare, ownMulti, ownPartial, ownNoSKU, ownCrossFacts, ownNumericGroup, ownWideQuote, ownCroppedQuote atomic.Bool
-			loop := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			loop := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, req *http.Request) {
 				require.Equal(t, "Bearer synthetic-dynamic-B", req.Header.Get("Authorization"))
 				var body goalInputWire
 				require.NoError(t, json.NewDecoder(req.Body).Decode(&body))

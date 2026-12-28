@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,7 +31,7 @@ func TestKnowledgeClientNeverFollowsObjectRedirects(t *testing.T) {
 					_, _ = io.WriteString(w, "synthetic private doc")
 				}))
 				defer target.Close()
-				source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				source := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 					sourceCalls.Add(1)
 					w.Header().Set("Location", target.URL+r.URL.Path)
 					w.WriteHeader(status)

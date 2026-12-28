@@ -35,6 +35,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	storehttp "github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter/httpapi"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -158,7 +159,7 @@ func TestMetaMockAuthorizationPublicationAndSavedResult(t *testing.T) {
 		time.Now().Add(-time.Minute), time.Now().Add(time.Hour), store.ID()).Error)
 
 	graph := &metaGraphFixture{}
-	upstream := httptest.NewServer(graph)
+	upstream := httptest.NewServer(httpfixture.AfterUpload(graph.ServeHTTP))
 	defer upstream.Close()
 	adapter, err := metaadapter.NewSimulation(upstream.URL)
 	require.NoError(t, err)

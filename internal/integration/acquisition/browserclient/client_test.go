@@ -11,6 +11,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/acquisition/browserclient"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/acquisition/browsercollector"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/stretchr/testify/require"
 )
 
@@ -28,7 +29,7 @@ func mustSource(t *testing.T) sourcing.AcquisitionSource {
 func TestClientAcquiresEvidenceAndSendsAdmission(t *testing.T) {
 	title := "Fixture bottle"
 	var sawPath, sawCredential string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		sawPath = r.URL.Path
 		sawCredential = r.Header.Get("X-Collector-Credential")
 		w.Header().Set("Content-Type", "application/json")
@@ -84,7 +85,7 @@ func TestClientMapsCollectorErrorCodes(t *testing.T) {
 		"unknown code":    {http.StatusBadGateway, `{"code":"future_code"}`, sourcing.ErrAcquisitionFailed},
 		"status only 504": {http.StatusGatewayTimeout, ``, context.DeadlineExceeded},
 	} {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(tc.status)
 			_, _ = w.Write([]byte(tc.body))
 		}))
@@ -99,7 +100,7 @@ func TestClientMapsCollectorErrorCodes(t *testing.T) {
 // An oversized collector response must be rejected before it is decoded, so a
 // broken or hostile peer cannot force an unbounded allocation.
 func TestClientRejectsOversizedResponse(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		// Pad far beyond the transport cap.
 		_, _ = w.Write([]byte(`{"title":"` + strings.Repeat("x", browsercollector.MaxResponseBytes+16) + `"}`))
