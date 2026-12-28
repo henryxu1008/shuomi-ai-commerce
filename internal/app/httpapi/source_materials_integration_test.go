@@ -27,6 +27,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
@@ -117,7 +118,7 @@ func TestSourceMaterialsMountedClosureUsesOriginalSourceAndIndependentAssetOwner
 	}
 	require.NoError(t, acquisitionstore.GrantRuntimePermissions(ctx, f.owner, acquisitionstore.RuntimeCapabilities{Collections: true, AcquisitionPlans: true}))
 	assets := sourceMaterialAssetFixture(t, f)
-	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	collector := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		source, err := sourcing.Canonical1688Source("981645030344")
 		require.NoError(t, err)
 		evidence, err := f.provider.Acquire(r.Context(), source)

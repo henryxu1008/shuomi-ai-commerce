@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/stretchr/testify/require"
 )
 
@@ -74,7 +75,7 @@ func TestGoogleSharedExecutorPreservesThoughtUsageAndUnknown(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var sends atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				sends.Add(1)
 				require.Equal(t, "/v1beta/interactions", r.URL.Path)
 				var payload map[string]any
@@ -160,7 +161,7 @@ func TestGoogleSharedTransportRejectsRetryRedirectAndPlanner(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			var sends atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			reply := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				sends.Add(1)
 				if status == 0 {
 					conn, _, err := w.(http.Hijacker).Hijack()
@@ -171,7 +172,11 @@ func TestGoogleSharedTransportRejectsRetryRedirectAndPlanner(t *testing.T) {
 				w.Header().Set("Location", googleTestOrigin+"/redirected")
 				w.WriteHeader(status)
 				_, _ = fmt.Fprint(w, `{"error":"sensitive-provider-body"}`)
-			}))
+			})
+			if status != 0 {
+				reply = httpfixture.AfterUpload(reply)
+			}
+			server := httptest.NewServer(reply)
 			defer server.Close()
 			guard, err := NewGuardedClient(GuardConfig{Adapter: AdapterKind("google-interactions"), Endpoint: googleTestOrigin, ModelID: "gemini-3.8-flash",
 				MaximumOutputTokens: 64, MaximumRequestBytes: 128 << 10, MaximumResponseBytes: 256 << 10, Timeout: time.Second}, googleLoopbackTransport(t, server.URL), func(context.Context) error { return nil })

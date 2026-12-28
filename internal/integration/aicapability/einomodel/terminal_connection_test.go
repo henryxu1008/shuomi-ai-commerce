@@ -12,6 +12,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/store"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -46,7 +47,7 @@ func TestInFlightChatKeepsItsWriterWhenSkillStarts(t *testing.T) {
 			ready := sync.OnceFunc(func() { close(skillReady) })
 			finish := sync.OnceFunc(func() { close(plainFinished) })
 			var sends atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, req *http.Request) {
 				wait := skillReady
 				if sends.Add(1) == 1 {
 					close(plainSent)

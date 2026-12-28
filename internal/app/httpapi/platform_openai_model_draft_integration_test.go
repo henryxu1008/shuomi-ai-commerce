@@ -27,6 +27,7 @@ import (
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	points "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	"github.com/stretchr/testify/require"
 )
@@ -549,7 +550,7 @@ func (f responsesFixture) exerciseAdditionalOfficialModels(t *testing.T, ctx con
 	require.NoError(t, f.db.Exec("INSERT INTO saas_organization_resource_buckets (quantity_unit,organization_id,resource_type,available,allocated,reserved,consumed,created_at,updated_at) VALUES ('ai-micropoint-v1','org-a','ai_point',50000000,0,0,0,?,?)", now, now).Error)
 	var networkCalls atomic.Int32
 	var selected atomic.Value
-	stub := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	stub := httptest.NewTLSServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "api.openai.com", r.Host)
 		require.Equal(t, "/v1/responses", r.URL.Path)
 		require.Equal(t, "Bearer synthetic-no-outbound", r.Header.Get("Authorization"))

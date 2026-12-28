@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 )
 
 const authorizationListPath = "/zitadel.authorization.v2.AuthorizationService/ListAuthorizations"
@@ -34,7 +35,7 @@ func TestAuthorizationClientUsesOfficialV2ContractAndSyntheticFixture(t *testing
 	fixture, err := os.ReadFile("testdata/list_authorizations_two_orgs.json")
 	require.NoError(t, err)
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodPost, r.Method)
 		assert.Equal(t, authorizationListPath, r.URL.Path)
 		assert.Equal(t, "Bearer synthetic-user-token", r.Header.Get("Authorization"))
@@ -85,7 +86,7 @@ func TestAuthorizationClientUsesOfficialV2ContractAndSyntheticFixture(t *testing
 }
 
 func TestExactServiceProjectAuthorizationUsesAllFiltersAndPreservesInactiveState(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		var request capturedAuthorizationListRequest
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
 		require.Equal(t, 2, request.Pagination.Limit)
@@ -114,7 +115,7 @@ func TestExactServiceProjectAuthorizationRejectsDuplicateAndUnknownState(t *test
 		"duplicate role": `{"pagination":{"totalResult":"1"},"authorizations":[{"id":"a","project":{"id":"p"},"organization":{"id":"o"},"user":{"id":"u"},"state":"STATE_ACTIVE","roles":[{"key":"listingkit_admin"},{"key":"listingkit_admin"}]}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(response)) }))
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(response)) }))
 			defer server.Close()
 			_, err := NewAuthorizationClient(server.URL, server.Client()).ReadExactServiceProjectAuthorization(context.Background(), "token", "u", "p", "o")
 			require.Error(t, err)
@@ -123,7 +124,7 @@ func TestExactServiceProjectAuthorizationRejectsDuplicateAndUnknownState(t *test
 }
 
 func TestExactServiceProjectAuthorizationTreatsZeroResultAsAuthoritativeAbsence(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"pagination":{"totalResult":"0"},"authorizations":[]}`))
 	}))
 	defer server.Close()
@@ -139,7 +140,7 @@ func TestAuthorizationClientPaginatesWithStableOffsets(t *testing.T) {
 		mu      sync.Mutex
 		offsets []int
 	)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		var request capturedAuthorizationListRequest
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
 		mu.Lock()
@@ -189,7 +190,7 @@ func TestAuthorizationClientAcceptsProtoJSONUint64Pagination(t *testing.T) {
 
 	for _, tt := range testCases {
 		t.Run(tt.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				writeAuthorizationListResponseValue(t, w, tt.totalResult, []map[string]any{
 					authorizationFixture("opaque-auth-id", "user-1", "project-1", "org-1", "Organization 1", "STATE_ACTIVE", "viewer"),
 				})
@@ -222,7 +223,7 @@ func TestAuthorizationClientRequiresCompleteSuccessfulResponse(t *testing.T) {
 
 	for _, tt := range testCases {
 		t.Run(tt.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				_, err := w.Write([]byte(tt.responseBody))
 				require.NoError(t, err)
@@ -241,7 +242,7 @@ func TestAuthorizationClientRequiresCompleteSuccessfulResponse(t *testing.T) {
 func TestAuthorizationClientAcceptsOfficialOmittedZeroValues(t *testing.T) {
 	for _, body := range []string{`{"pagination":{"appliedLimit":"100"}}`, `{"pagination":{},"authorizations":[]}`, `{"pagination":{"totalResult":"0"}}`} {
 		t.Run(body, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) }))
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) }))
 			defer server.Close()
 			grants, err := NewAuthorizationClient(server.URL, server.Client()).ListOwnProjectAuthorizations(context.Background(), "token", "no-org", "project")
 			require.NoError(t, err)
@@ -251,7 +252,7 @@ func TestAuthorizationClientAcceptsOfficialOmittedZeroValues(t *testing.T) {
 }
 
 func TestAuthorizationClientAcceptsExplicitEmptySuccessfulResponse(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		writeAuthorizationListResponseValue(t, w, "0", []map[string]any{})
 	}))
 	defer server.Close()
@@ -265,7 +266,7 @@ func TestAuthorizationClientAcceptsExplicitEmptySuccessfulResponse(t *testing.T)
 
 func TestAuthorizationClientRejectsRepeatedAuthorizationIDAcrossNonEmptyPages(t *testing.T) {
 	const opaqueAuthorizationID = "opaque/auth:id-not-an-integer"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		var request capturedAuthorizationListRequest
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
 		switch request.Pagination.Offset {
@@ -291,7 +292,7 @@ func TestAuthorizationClientRejectsRepeatedAuthorizationIDAcrossNonEmptyPages(t 
 }
 
 func TestAuthorizationClientRejectsChangedTotalResultAcrossPages(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		var request capturedAuthorizationListRequest
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
 		switch request.Pagination.Offset {
@@ -321,7 +322,7 @@ func TestAuthorizationClientRejectsChangedTotalResultAcrossPages(t *testing.T) {
 }
 
 func TestAuthorizationClientRejectsBlankAuthorizationID(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		writeAuthorizationListResponseValue(t, w, 1, []map[string]any{
 			authorizationFixture(" ", "user-1", "project-1", "org-1", "Organization 1", "STATE_ACTIVE", "viewer"),
 		})
@@ -357,7 +358,7 @@ func TestAuthorizationClientFiltersUntrustedItemsAndDeduplicatesScopedRoles(t *t
 }
 
 func TestAuthorizationClientRejectsConflictingOrganizationNamesAcrossRawPages(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		var request capturedAuthorizationListRequest
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
 		switch request.Pagination.Offset {
@@ -439,7 +440,7 @@ func TestAuthorizationClientRejectsDependencyFailuresWithoutSensitiveResponseDat
 
 	for _, tt := range testCases {
 		t.Run(tt.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(tt.status)
 				_, err := w.Write([]byte(tt.responseBody))
 				require.NoError(t, err)
@@ -460,7 +461,7 @@ func TestAuthorizationClientRejectsDependencyFailuresWithoutSensitiveResponseDat
 }
 
 func TestAuthorizationClientRejectsOversizedResponseBeforeDecoding(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, err := w.Write([]byte(strings.Repeat("x", (1<<20)+1)))
 		require.NoError(t, err)
@@ -489,7 +490,7 @@ func TestAuthorizationClientFailsClosedAboveOneThousandReturnedAuthorizations(t 
 
 func TestAuthorizationClientRejectsPaginationThatMakesNoProgress(t *testing.T) {
 	var calls int
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		if calls == 1 {
 			writeAuthorizationListResponse(t, w, 2, []map[string]any{
@@ -534,7 +535,7 @@ func TestAuthorizationClientRejectsBlankRequiredInputsBeforeSendingRequest(t *te
 
 func newAuthorizationListServer(t *testing.T, total int, authorizations []map[string]any) *httptest.Server {
 	t.Helper()
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		writeAuthorizationListResponse(t, w, total, authorizations)
 	}))
 }

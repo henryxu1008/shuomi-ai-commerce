@@ -24,6 +24,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	agentstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 )
 
 // Runs the ordinary compiled entrypoint twice, with identical private config
@@ -66,7 +67,7 @@ func TestCurrentApplicationKnowledgePreclaimCrashRecovery(t *testing.T) {
 	identity.role.Store("listingkit_admin")
 	var calls, unexpectedIO atomic.Int32
 	observed := make(chan knowledge.ContextBundle, 1)
-	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	model := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/chat/completions" || calls.Add(1) != 1 {
 			t.Errorf("unexpected synthetic dispatch: %s", r.URL.Path)
 			w.WriteHeader(http.StatusServiceUnavailable)

@@ -6,13 +6,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"testing"
 )
 
 func TestEnterpriseSlotInventoryRequiresCompletePagination(t *testing.T) {
 	for _, total := range []int{105, 0} {
 		t.Run(fmt.Sprint(total), func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				var body struct {
 					Query struct {
 						Offset int `json:"offset"`
@@ -43,7 +45,7 @@ func TestEnterpriseBootstrapNeverReplacesExistingGrant(t *testing.T) {
 	for _, same := range []bool{true, false} {
 		t.Run(fmt.Sprint(same), func(t *testing.T) {
 			writes := 0
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/zitadel.project.v2.ProjectService/ListProjectGrants" {
 					writes++
 					t.Errorf("unexpected native mutation %s", r.URL.Path)

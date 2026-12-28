@@ -8,12 +8,14 @@ import (
 	f "github.com/henryxu1008/shuomi-ai-commerce/internal/fulfillment"
 	"net/http"
 	"net/http/httptest"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"testing"
 )
 
 func TestNativeMethodAndLostResponse(t *testing.T) {
 	received := 0
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		received++
 		if r.URL.Path != "/api/method/commerce_fulfillment.api.execute" || r.Method != "POST" || r.Header.Get("Authorization") != "token test-key:test-secret" {
 			t.Error("lost fixed credential/method boundary")
@@ -53,7 +55,7 @@ func TestOriginAndRedirect(t *testing.T) {
 	reached := false
 	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true }))
 	defer target.Close()
-	redirect := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	redirect := httptest.NewTLSServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
 	}))
 	defer redirect.Close()

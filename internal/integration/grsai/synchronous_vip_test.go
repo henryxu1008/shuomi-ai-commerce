@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/stretchr/testify/require"
 )
 
@@ -15,7 +16,7 @@ func TestVIPSingleDispatchUsesMediumAndRejectsWrongQuality(t *testing.T) {
 	for _, artwork := range []bool{false, true} {
 		t.Run(map[bool]string{false: "edit", true: "artwork"}[artwork], func(t *testing.T) {
 			calls, observations := 0, 0
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				calls++
 				require.Equal(t, "/v1/api/generate", r.URL.Path)
 				var body map[string]any

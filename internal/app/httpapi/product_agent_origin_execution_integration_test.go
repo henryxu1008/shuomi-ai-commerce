@@ -3,16 +3,22 @@ package httpapi
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/stretchr/testify/require"
 )
 
@@ -25,7 +31,7 @@ type contentReviewIAM struct {
 func newContentReviewIAM(t *testing.T, replaced *atomic.Bool) *contentReviewIAM {
 	t.Helper()
 	iam := &contentReviewIAM{}
-	iam.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	iam.server = httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		iam.calls.Add(1)
 		require.Equal(t, "Bearer controlled-service-token", r.Header.Get("Authorization"))
 		if r.URL.Path == "/v2/users/admin" {
@@ -61,6 +67,40 @@ func newContentReviewIAM(t *testing.T, replaced *atomic.Bool) *contentReviewIAM 
 	}))
 	t.Cleanup(iam.server.Close)
 	return iam
+}
+
+func TestContentReviewIAMWaitsForUpload(t *testing.T) {
+	const path = "/zitadel.authorization.v2.AuthorizationService/ListAuthorizations"
+	iam := newContentReviewIAM(t, &atomic.Bool{})
+	// Withhold the upload until the HTTP/1.1 server requests it. An early
+	// final response on a closing connection skips the 100 Continue entirely.
+	t.Run("single-send", func(t *testing.T) {
+		var ready atomic.Bool
+		ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
+			Got100Continue: func() { ready.Store(true) },
+		})
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, iam.server.URL+path, strings.NewReader(`{"filters":[]}`+strings.Repeat(" ", 16<<10)))
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer controlled-service-token")
+		req.Header.Set("Expect", "100-continue")
+		req.Close = true
+		client := &http.Client{Transport: &http.Transport{ExpectContinueTimeout: 5 * time.Second}, Timeout: 10 * time.Second}
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		require.True(t, ready.Load(), "IAM replied before reading the upload")
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		require.EqualValues(t, 1, iam.calls.Load())
+	})
+	t.Run("interrupted after valid JSON", func(t *testing.T) {
+		before := iam.calls.Load()
+		req := httptest.NewRequest(http.MethodPost, path, io.MultiReader(strings.NewReader(`{"filters":[]}`), iotest.ErrReader(io.ErrUnexpectedEOF)))
+		req.Header.Set("Authorization", "Bearer controlled-service-token")
+		rec := httptest.NewRecorder()
+		iam.server.Config.Handler.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+		require.Equal(t, before, iam.calls.Load(), "a broken upload must not advance the script")
+	})
 }
 
 func (iam *contentReviewIAM) config() *config.Config {

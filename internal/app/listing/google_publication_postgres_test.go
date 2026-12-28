@@ -37,6 +37,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	google "github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter/googlemerchant"
 	storehttp "github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter/httpapi"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/stretchr/testify/require"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	"gorm.io/driver/postgres"
@@ -85,7 +86,7 @@ func TestGoogleMockAuthorizationPublicationAndSavedResult(t *testing.T) {
 	var failPreflight, loseResponse atomic.Bool
 	var replaceImageDuringPreflight, imageReplaced atomic.Bool
 	var challenge atomic.Value
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path != "/token" {
 			merchantRequests.Add(1)

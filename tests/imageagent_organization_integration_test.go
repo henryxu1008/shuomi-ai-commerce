@@ -46,6 +46,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	productimage "github.com/henryxu1008/shuomi-ai-commerce/internal/product/image"
 	platformtemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/temporal"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 )
 
@@ -203,7 +204,7 @@ func newScope339Fixture(t *testing.T) *scope339Fixture {
 	require.NoError(t, catalogstore.AutoMigrate(db))
 	require.NoError(t, aistore.AutoMigrateInvocationLedger(db))
 	f := &scope339Fixture{db: db, iam: &scope339IAM{}, temporal: &scope339TemporalServer{}, catalogs: map[string]imageagent.AssetCatalog{}}
-	upstream := httptest.NewServer(f.iam)
+	upstream := httptest.NewServer(httpfixture.AfterUpload(f.iam.ServeHTTP))
 	t.Cleanup(upstream.Close)
 	f.authClient = zitadel.NewAuthorizationClient(upstream.URL, upstream.Client())
 	f.auth, err = authz.NewListingKitAuthorizer(nil, nil)
@@ -708,7 +709,7 @@ func (f *scope339Fixture) verifyActivity(t *testing.T, wf imagetemporal.Workflow
 
 func TestServiceAuthorizationRequiresExactOrganization(t *testing.T) {
 	calls := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		require.Equal(t, "Bearer synthetic-service", r.Header.Get("Authorization"))
 		var request struct {

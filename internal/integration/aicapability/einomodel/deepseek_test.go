@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/stretchr/testify/require"
 )
 
@@ -70,7 +71,7 @@ func TestDeepSeekContentExecutorSendsFixedNonThinkingPolicy(t *testing.T) {
 func TestDeepSeekGuardEstimatesOnlyForItsExactModel(t *testing.T) {
 	for _, modelID := range []string{"deepseek-v4.1-flash", "deepseek-v4.1-flash-1017"} {
 		t.Run(modelID, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				_, _ = fmt.Fprintf(w, `{"model":%q,"created":1793664000,"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"prompt_tokens_details":{"cached_tokens":0}}}`, modelID)
 			}))
 			defer server.Close()
@@ -135,7 +136,7 @@ func TestDeepSeekGuardRequiresBooleanFalseBeforeHandoff(t *testing.T) {
 	for _, flag := range []string{"", `,"enable_thinking":true`, `,"enable_thinking":null`, `,"enable_thinking":"false"`, `,"enable_thinking":0`, `,"enable_thinking":false`} {
 		t.Run(flag, func(t *testing.T) {
 			var sends, gates atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, _ *http.Request) {
 				sends.Add(1)
 				_, _ = fmt.Fprint(w, `{}`)
 			}))
@@ -245,7 +246,7 @@ func TestDeepSeekIncompleteOrExcessUsageKeepsOriginalUnknownKey(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var sends atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, _ *http.Request) {
 				sends.Add(1)
 				_, _ = fmt.Fprint(w, `{"id":"synthetic","object":"chat.completion","model":"deepseek-v4.1-flash","choices":[{"index":0,"message":{"role":"assistant","content":"TITLE"`+tc.reasoning+`},"finish_reason":"stop"}],"usage":`+tc.usage+`}`)
 			}))

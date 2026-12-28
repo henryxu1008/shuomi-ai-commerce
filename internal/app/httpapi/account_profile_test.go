@@ -16,6 +16,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	profileStore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/accountprofile"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -119,7 +120,7 @@ func TestAccountIdentityMapsVerificationCodeToOfficialProviderField(t *testing.T
 		t.Run(string(operation.name), func(t *testing.T) {
 			// The deployed Auth v1 VerifyMyEmailRequest/VerifyMyPhoneRequest
 			// contract has only "code"; reject fields from other API versions.
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				var input struct {
 					Code string `json:"code"`
 				}

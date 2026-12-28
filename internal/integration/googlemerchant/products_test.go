@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"reflect"
 	"strings"
 	"testing"
@@ -35,7 +37,7 @@ func testProductResource(collection string) string {
 
 func TestInsertReadsExistingIdentityAndSubmitsOnlyFreeListings(t *testing.T) {
 	var methods []string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		methods = append(methods, r.Method+" "+r.URL.Path)
 		if r.Header.Get("Authorization") != "Bearer test-token" {
 			t.Errorf("wrong authorization header %q", r.Header.Get("Authorization"))
@@ -145,7 +147,7 @@ func TestInsertDoesNotWriteWhenOfferExistsOrProbeIsUnqualified(t *testing.T) {
 
 func TestInsertLostResponseIsUnknownWithoutResend(t *testing.T) {
 	writes := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		if testWriteSource(w, r, true) {
 			return
 		}
