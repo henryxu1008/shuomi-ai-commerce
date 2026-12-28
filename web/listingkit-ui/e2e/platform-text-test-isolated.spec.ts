@@ -29,11 +29,18 @@ for(const provider of ["Bailian images","OpenAI images","Bailian","OpenAI","Moon
  const target={connectionId,model,modelVersion,credentialRevision},scope={organizationId,actorId,memberId};
  const writes:string[]=[],quotes:string[]=[],reads:string[]=[];
  const tenant="org-target",priceId="auto-price",priceVersion="price-v2",changes:string[][]=[];
- let finished=false,enterprise=registered||images,linked=false,created=false,enrolled=false,directories=0;
+ let finished=false,linked=false,created=false,enrolled=false,directories=0;
+ // A prior estimate is already present. The current Bailian test uses
+ // enterprise terms; only its own failed price write can be resumed.
+ const awaitingLink=()=>!registered&&!images&&finished&&reads.length===2&&!linked;
  const selectedModels:string[]=[],tested:string[]=[];
+ const lookups:string[]=[],allowRecovery=Promise.withResolvers<void>();
+ const awaitingEdit=()=>images&&tested.includes("editing")&&!lookups.length;
+ const pendingImages=()=>awaitingEdit()?[{model,modelVersion,abilities:["editing"]}]:undefined;
  const imageTokens={textInput:1250000,imageInput:5000000,imageOutput:20000000};
  const imageView=()=>({...scope,...target,text:false,revision:"image-"+changes.length,availableOrganizations:[tenant],
-  abilities:["generation","editing"].map(ability=>({
+  abilities:["generation","editing"].map(ability=>ability==="editing"&&awaitingEdit()?
+   {ability,verified:false,pricePending:true,reason:"price-missing",organizations:[]}:({
    ability,currency,...openAI?{imageTokens,reason:ability==="generation"?"image-fx-unavailable":undefined}:{imageMicros:120000},
    verified:tested.includes(ability),proof:tested.includes(ability)?"proof-"+ability:undefined,
    publicationBlocked:ability==="generation"||undefined,organizations:ability==="editing"?changes.at(-1)??[]:[],
@@ -74,20 +81,40 @@ for(const provider of ["Bailian images","OpenAI images","Bailian","OpenAI","Moon
   }
   if(openAI&&url.pathname.endsWith("/platform-channels"))return json({organizationId,canWrite:true,textTestAvailable:true,organizations:["outside-scope"],
    openAIResponsesOrganizations:["outside-scope"],channels:[{connection,revision:"mini-price-head",verifiedTextModels:linked?[model]:[],
+    pendingAbilityPrices:pendingImages(),
     textProvider:{currency,maxCostMicros:10000},publication:{connectionId,priceId:"fixed-price",organizations:["fixed-tenant"]},
     registeredText:{revision:"head-"+changes.length,enterpriseOrganizations:[tenant],models:linked?publication().textModels:[
      {model,version:modelVersion,priceId:"",publicationVersion:"head-0",organizations:[]}]}}]});
   if(url.pathname.endsWith("/platform-channels"))return json({organizationId,canWrite:true,textTestAvailable:true,organizations:["outside-scope"],
-   bailianEnterpriseOrganizations:enterprise?[tenant]:[],channels:[{...row,...enterprise?{bailianEnterpriseText:true}:{},
+   bailianEnterpriseOrganizations:[tenant],channels:[{...row,bailianEnterpriseText:true,
+    pendingAbilityPrices:pendingImages(),pendingTextPrices:awaitingLink()?[{model,modelVersion}]:undefined,
     ...linked?{revision:"head-"+changes.length,publication:publication(),verifiedTextModels:[model]}:{}}]});
+  if(url.pathname.endsWith("/platform-channels/"+connectionId+"/recover-text-price")){
+   expect(req.method()).toBe("POST");
+   expect(awaitingLink()).toBe(true);
+   expect(req.postDataJSON()).toEqual({model,modelVersion,credentialRevision,expectedMemberId:memberId});
+   expect(req.headers()["x-expected-member-id"]).toBe(memberId);
+   const requestKey=req.headers()["idempotency-key"];
+   expect(requestKey).toBeTruthy();expect(writes).not.toContain(requestKey);
+   await allowRecovery.promise;
+   lookups.push("text");linked=true;
+   return json({organizationId,actorId,requestKey,result:{...target,status:"linked"}});
+  }
   if(url.pathname.endsWith("/platform-channels/"+connectionId+"/abilities")){
    expect(req.method()).toBe("GET");
    expect(req.headers()["x-expected-member-id"]).toBe(memberId);
    const current=url.searchParams.get("model")!;
+   if(url.searchParams.has("recover")){
+    expect(awaitingEdit()).toBe(true);
+    expect(Object.fromEntries(url.searchParams)).toEqual({model,modelVersion,credentialRevision,recover:"editing"});
+    await allowRecovery.promise;
+    lookups.push("editing");
+    return json({...scope,...target,ability:"editing",status:"current"});
+   }
    expect(openAI?[model,"gpt-5.4-mini-2026-03-17"]:[model]).toContain(current);
    selectedModels.push(current);
    if(images&&current===model)return json(imageView());
-   return json({...scope,...target,model:current,text:true,revision:"NONE",availableOrganizations:[tenant],
+   return json({...scope,...target,model:current,text:true,textVerified:current===model&&finished||undefined,revision:"NONE",availableOrganizations:[tenant],
     modelVersion:current!==model?"mini-price-head":registered&&linked?"linked-model-v1":modelVersion,
     abilities:openAI?[{ability:"vision",verified:false,currency,inputText:1500000,outputText:6000000,organizations:[]}]:[]});
   }
@@ -119,7 +146,7 @@ for(const provider of ["Bailian images","OpenAI images","Bailian","OpenAI","Moon
     ...registered?{registeredText:true,credentialRevision}:{}});
   }
   if(url.pathname.endsWith("/platform-prices")){
-   if(!linked&&reads.length<2)return json({status:"UNCONFIGURED",revision:null,preview:null});
+   if(!linked&&(registered||images))return json({status:"UNCONFIGURED",revision:null,preview:null});
    const verifiedAt="2026-12-19T00:00:00Z";
    const draft={inputText:1500000,outputText:6000000,currency:"CNY",verifiedAt,effectiveUntil:"2099-01-01T00:00:00Z"};
    const fx=openAI?[{currency,version:"fx-v1",rateDate:"2026-12-19",cnyMicrosPerCurrencyUnit:7000000,verifiedAt,
@@ -143,28 +170,23 @@ for(const provider of ["Bailian images","OpenAI images","Bailian","OpenAI","Moon
     expect(key).toBe(quotes.at(-1));
     if(images){
      const ability=req.postDataJSON().ability;
-     expect(ability).toBe(tested.length?"generation":"editing");
+     expect(ability).toBe(tested.length?"editing":"generation");
      tested.push(ability);
      return json({...scope,requestKey:key,result:{...target,ability,status:"verified",currency,images:1,costMicros:openAI?14500:120000,latencyMs:180}});
     }
     expect(req.postDataJSON()).not.toHaveProperty("ability");
-    if(enterprise){
-     linked=true;
-     if(registered)return route.abort("failed");
-     return json({...scope,requestKey:key,result:{...target,status:"verified",response:"OK",currency:"CNY",enterprisePrice:"automatic",
-      usage:{input:17,output:2,total:19},costMicros:80,latencyMs:80}});
-    }
+    linked=registered;
     return route.abort("failed");
    }
    expect(url.searchParams.get("model")).toBe(model);
    const requestKey=url.searchParams.get("requestKey");
    if(requestKey){
     reads.push(requestKey);
-    return json({...scope,requestKey,result:finished?{...target,status:"verified",response:"OK",currency,
+    return json({...scope,requestKey,result:finished?{...target,status:"verified",response:"OK",currency,enterprisePrice:linked?"automatic":"pending",
      usage:{input:17,output:2,total:19},costMicros:80,latencyMs:80}:{...target,status:"unknown",reason:"not-recorded"}});
    }
    quotes.push(url.searchParams.get("offerKey")!);
-   const ability=images?tested.length?"generation":"editing":null;
+   const ability=images?tested.length?"editing":"generation":null;
    expect(url.searchParams.get("ability")).toBe(ability);
    return json({...scope,result:{...target,ability:ability??undefined,status:"ready",offer:{modelVersion,id:"oaip-offer-a2ff6319-fdb7-8c55-9fa6-c7c16c0048d1",
     quoteToken:"1".repeat(19)+"."+"2".repeat(19)+"."+"a".repeat(64),quoteExpires:new Date(Date.now()+30000).toISOString()}}});
@@ -194,37 +216,47 @@ for(const provider of ["Bailian images","OpenAI images","Bailian","OpenAI","Moon
   expect(directories).toBe(1);
  }else await navigate(true);
  const testButton=page.getByRole("button",{name:"测试模型",exact:true});
+ await expect(testButton).toHaveCount(1);
+ await expect(page.getByRole("button",{name:/^测试(图片编辑|图片生成|看图理解)$/})).toHaveCount(0);
  if(images){
   const edit=page.getByRole("region",{name:"图片编辑"}),generate=page.getByRole("region",{name:"图片生成"});
-  await expect(edit.getByRole("button",{name:"测试图片编辑"})).toBeEnabled();
+  await expect(testButton).toBeEnabled();
+  await expect(testButton).toHaveAccessibleDescription(/按项计费.*单次和每分钟限额.*图片生成.*生成 1 张测试图.*图片编辑.*编辑 1 张测试图/);
   const blocked=openAI?/汇率.*70 点/:/尚未设置平台图片业务费用上限/;
   await expect(generate.getByText(blocked)).toBeVisible();
-  await expect(testButton).toHaveCount(0);
   if(openAI){
    const rates=/文字输入 US\$1\.25.*图片输入 US\$5.*图片输出 US\$20/;
    await expect(edit.getByText(rates)).toBeVisible();
-   await expect(edit.getByText(/low.*每分钟合计预留 US\$0\.10/)).toBeVisible();
+   await expect(testButton).toHaveAccessibleDescription(/low.*单次预算 US\$0\.1。.*low.*单次预算 US\$0\.1。/);
    await page.getByRole("button",{name:"获取模型列表"}).click();
    const directory=page.getByRole("dialog");
    await expect(directory.getByText(rates)).toBeVisible();
    await page.keyboard.press("Escape");
    await expect(directory).toHaveCount(0);
    expect(directories).toBe(1);
-  }else await expect(edit.getByText(/单次及每分钟合计最多 ¥0\.70/)).toBeVisible();
+  }else await expect(testButton).toHaveAccessibleDescription(/单次预算 ¥0\.7。.*单次预算 ¥0\.7。/);
   // Dev-mode remounts may repeat a read, only the selected model may be queried.
   expect(selectedModels).toContain(model);
   expect(quotes).toEqual([]);expect(writes).toEqual([]);
-  await edit.getByRole("button",{name:"测试图片编辑"}).click();
-  await expect(edit.getByText(/测试成功.*图片编辑/)).toBeVisible();
-  await expect(generate.getByText("待测试")).toBeVisible();
+  await testButton.click();
+  await expect(page.getByText(/测试成功.*图片生成/)).toBeVisible();
+  await expect(page.getByText(/测试成功.*图片编辑/)).toBeVisible();
+  await expect(generate.getByText("测试通过",{exact:true})).toBeVisible();
+  await expect(edit.getByText(/测试通过.*待恢复参考价/)).toBeVisible();
+  await expect(testButton).toBeDisabled();
+  await expect(edit.getByRole("button",{name:/开放企业/})).toHaveCount(0);
+  expect(tested).toEqual(["generation","editing"]);
+  allowRecovery.resolve();
+  await expect(edit.getByText("测试通过",{exact:true})).toBeVisible();
+  expect(lookups).toEqual(["editing"]);
+  expect(changes).toEqual([]);
   await edit.getByRole("button",{name:/设置开放企业/}).click();
   const selected=page.getByRole("checkbox",{name:/org-target/});
   await expect(page.getByRole("checkbox",{name:/outside-scope/})).toHaveCount(0);
   await selected.check();
   await page.getByRole("button",{name:"保存开放范围"}).click();
   await expect(edit.getByText(/已设置开放 1 家/)).toBeVisible();
-  await generate.getByRole("button",{name:"测试图片生成"}).click();
-  await expect(generate.getByText(/测试成功.*图片生成/)).toBeVisible();
+  await expect(testButton).toBeDisabled();
   await expect(generate.getByRole("button",{name:/开放企业/})).toHaveCount(0);
   await expect(generate.getByText(blocked)).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
@@ -235,16 +267,18 @@ for(const provider of ["Bailian images","OpenAI images","Bailian","OpenAI","Moon
   await selected.uncheck();
   await page.getByRole("button",{name:"保存开放范围"}).click();
   await expect(edit.getByRole("button",{name:/设置开放企业/})).toBeEnabled();
-  expect(tested).toEqual(["editing","generation"]);expect(new Set(writes).size).toBe(2);
+  expect(tested).toEqual(["generation","editing"]);expect(new Set(writes).size).toBe(2);
   expect(changes).toEqual([[tenant],[]]);expect(quotes).toEqual(writes);
   return;
  }
  await expect(testButton).toBeEnabled();
  expect(selectedModels).toContain(model);
- if(openAI)await expect(page.getByRole("button",{name:"测试看图理解"})).toBeEnabled();
+ if(!registered)await expect(page.getByText(/参考价草稿.*输入 1\.5.*输出 6/)).toBeVisible();
+ if(openAI)await expect(testButton).toHaveAccessibleDescription(/回复 OK.*看图理解.*识别 1 张测试图/);
  expect(quotes).toEqual([]);expect(writes).toEqual([]);
  await testButton.click();
  await expect(page.getByText(/结果待核实/)).toBeVisible();
+ if(openAI)await expect(page.getByText(/看图理解未发送/)).toBeVisible();
  await expect(page.getByRole("dialog")).toHaveCount(0);
  expect(writes).toHaveLength(1);expect(reads).toEqual(writes);
  finished=true;
@@ -253,18 +287,23 @@ for(const provider of ["Bailian images","OpenAI images","Bailian","OpenAI","Moon
  await expect(recover).toBeVisible();
  await recover.click();
  await expect(page.getByText(/测试成功.*OK/)).toBeVisible();
+ if(openAI){
+  await expect(testButton).toHaveAccessibleDescription(/看图理解.*识别 1 张测试图/);
+  await expect(testButton).not.toHaveAccessibleDescription(/测试会请模型回复 OK/);
+ }else await expect(testButton).toBeDisabled();
  await expect(page.getByText(preset?/自动跟随官方参考价/:openAI?/缓存输入.*0\.075/:/参考价草稿.*输入 1\.5.*输出 6/)).toBeVisible();
  await expect(page.getByRole("button",{name:"选择开放企业"})).toHaveCount(0);
  expect(quotes).toEqual(writes);expect(reads).toEqual([writes[0],writes[0]]);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
  await page.screenshot({path:info.outputPath("platform-test-"+width+".png"),animations:"disabled"});
- enterprise=true;
- await navigate(true);
  if(!registered){
   await expect(page.getByRole("button",{name:"设置开放企业"})).toHaveCount(0);
-  await testButton.click();
-  await expect(page.getByText(/测试成功.*OK/)).toBeVisible();
+  allowRecovery.resolve();
+  await expect(page.getByText(/自动跟随官方参考价/)).toBeVisible();
+  expect(lookups).toEqual(["text"]);
+  await expect(testButton).toBeDisabled();
  }
+ await navigate(true);
  const grant=page.getByRole("button",{name:"设置开放企业",exact:true});
  await grant.click();
  expect(changes).toEqual([]);
@@ -281,7 +320,8 @@ for(const provider of ["Bailian images","OpenAI images","Bailian","OpenAI","Moon
  await selected.uncheck();
  await save.click();
  await expect(grant).toBeEnabled();
- expect(changes).toEqual([[tenant],[]]);expect(writes).toHaveLength(registered?1:2);expect(quotes).toEqual(writes);
+ expect(changes).toEqual([[tenant],[]]);expect(writes).toHaveLength(1);expect(quotes).toEqual(writes);
+ expect(lookups).toEqual(registered?[]:["text"]);
  expect(directories).toBe(preset?1:0);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
  await page.screenshot({path:info.outputPath("platform-enterprise-"+width+".png"),animations:"disabled"});

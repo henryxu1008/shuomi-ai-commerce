@@ -42,6 +42,7 @@ func TestAutomaticEnterprisePrices(t *testing.T) {
 
 type revokeAfterLink struct {
 	d.Repository
+	scope  d.Scope
 	staged bool
 }
 
@@ -54,7 +55,11 @@ func (w *revokeAfterLink) Publish(ctx context.Context, cmd d.Command, build func
 		v, e := build(r, id)
 		if e == nil && v.PlatformPrices != nil && len(v.PlatformPrices.Automatic) == 1 {
 			a := v.PlatformPrices.Automatic[0]
-			saved, err := r.(d.CurrentReader).Current(ctx, d.PlatformRegisteredTextScope(a.ConnectionID))
+			scope := w.scope
+			if scope == (d.Scope{}) {
+				scope = d.PlatformRegisteredTextScope(a.ConnectionID)
+			}
+			saved, err := r.(d.CurrentReader).Current(ctx, scope)
 			w.staged = err == nil && saved.Payload.PlatformChannel.TextModels[0].PriceID == a.PriceID
 		}
 		return v, e
@@ -63,6 +68,175 @@ func (w *revokeAfterLink) Publish(ctx context.Context, cmd d.Command, build func
 
 func TestAutomaticPriceRollback(t *testing.T) {
 	runOneClickPlatformTextModels(t, true, true)
+}
+
+func TestFirstTextPriceRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		template, profile, model string
+	}{
+		{providerpreset.PlatformBailianTextSetup, qualified.BailianPlainChatDraftProfile, "future-bailian"},
+		{cred.OfficialMiniTemplate, cred.OpenAIResponsesTemplate, "future-openai"},
+		{"minimax-cn-chat-v1", providerpreset.PresetTextPolicy, "Future-X4"},
+	} {
+		t.Run(tc.template, func(t *testing.T) {
+			ctx := t.Context()
+			f := newResponsesFixture(t)
+			ledger := fixturePlatformTestLedger(t, &f)
+			op := qualified.PlatformOpenAITextProbeOperator{Organization: "fixture-maintainer-org", Project: "fixture-maintainer-project", Member: "fixture-maintainer-member", Actor: "fixture-maintainer-user"}
+			f.platform.MaintainerOrganization, f.platform.ProjectID = op.Organization, op.Project
+			auth := func(context.Context) bool { return true }
+			bailian, preset := tc.template == providerpreset.PlatformBailianTextSetup, tc.profile == providerpreset.PresetTextPolicy
+			reg := cred.RegistrationInput{Template: tc.template, Name: "Synthetic", APIKey: "synthetic-for-unit-tests"}
+			active := f.management
+			if bailian || preset {
+				require.NoError(t, f.db.Transaction(func(tx *gorm.DB) error {
+					if err := tx.Exec("SET LOCAL ROLE product_agent_owner").Error; err != nil {
+						return err
+					}
+					if bailian {
+						_, err := channelstore.EnablePlatformTextSetupRegistration(ctx, tx)
+						return err
+					}
+					_, err := channelstore.EnableProviderPresetRegistration(ctx, tx)
+					return err
+				}))
+				var err error
+				if bailian {
+					reg.BaseURL = "https://workspace-example.cn-beijing.maas.aliyuncs.com/"
+					active, err = active.WithPlatformTextSetupScopes(true, providerpreset.PlatformTextSetupTemplates())
+				} else {
+					active, err = active.WithPresetRegistrationScopes(true, []cred.PresetRegistrationScope{{OrganizationID: cred.PlatformOwner, Template: tc.template}})
+				}
+				require.NoError(t, err)
+				f.platform.Management = active
+			}
+			acc, err := active.CreateRegistration(ctx, cred.PlatformOwner, op.Actor, uuid.NewString(), reg)
+			require.NoError(t, err)
+			conn, rev := acc.Connection.ConnectionID, acc.Connection.Revision
+			anchor := "uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1"
+			if !bailian && !preset {
+				anchor = conn
+			}
+			f.platform.FixedMiniPurposes = &qualified.FixedMiniPurposes{ConnectionID: anchor, CredentialRevision: 1, OrganizationID: "trial", PriceID: "mini-price"}
+			now := time.Now().UTC()
+			cfg := qualified.TextTestConfig{Operator: op, Version: "price-recovery", From: now.Add(-time.Minute), Until: now.Add(time.Hour), Source: "official-public-v1", EnterpriseRates: true,
+				OpenAIEnterpriseText: !bailian, UnifiedText: preset, BailianEnterpriseText: preset,
+				Accounts: []qualified.TextTestAccount{{ConnectionID: conn, Provider: acc.Connection.Provider, CredentialRevision: rev}}}
+			sends, reads := 0, 0
+			send := platformProbeRoundTrip(func(r *http.Request) (*http.Response, error) {
+				sends++
+				require.Equal(t, "Bearer synthetic-for-unit-tests", r.Header.Get("Authorization"))
+				reply := `{"reply":"OK"}`
+				if bailian && !cfg.BailianEnterpriseText {
+					reply = "OK"
+				}
+				var body string
+				switch r.URL.Path {
+				case "/v1/responses/input_tokens":
+					body = `{"object":"response.input_tokens","input_tokens":24}`
+				case "/v1/responses":
+					body = fmt.Sprintf(`{"id":"resp_fixture","object":"response","model":%q,"status":"completed","service_tier":"default","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":24,"input_tokens_details":{"cached_tokens":0},"output_tokens":2,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":26}}`, tc.model, reply)
+				case "/compatible-mode/v1/chat/completions", "/v1/chat/completions":
+					body = fmt.Sprintf(`{"object":"chat.completion","model":%q,"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":%q}}],"usage":{"prompt_tokens":24,"completion_tokens":2,"total_tokens":26}}`, tc.model, reply)
+				default:
+					t.Fatalf("unexpected model path %s", r.URL.Path)
+				}
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			docs := platformProbeRoundTrip(func(r *http.Request) (*http.Response, error) {
+				reads++
+				require.Equal(t, http.MethodGet, r.Method)
+				require.Empty(t, r.Header.Get("Authorization"))
+				var body string
+				if preset {
+					require.Equal(t, providerpreset.OfficialTextPriceURL("minimax"), r.URL.String())
+					body = "## 语言模型\n\n### 官方模型\n\n| **模型** | **输入价格**  元/百万 tokens | **输出价格**  元/百万 tokens | **缓存读取**  元/百万 tokens |\n| :- | :-: | :-: | :-: |\n| **Future-X4** | 1.80 | 4.2 | 0.30 |\n"
+				} else {
+					body = strings.Replace(officialPricingFixture(t, r), "- Default snapshot: `future-openai`\n", "", 1)
+				}
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/markdown"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			restart := func() {
+				f.platform.TextTests, err = qualified.NewTextTests(cfg, ledger, f.channels, send, docs)
+				require.NoError(t, err)
+			}
+			restart()
+			registered, err := f.platform.PublishModel(ctx, op.Actor, uuid.NewString(), qualified.PlatformPublishInput{
+				ExpectedRevision: d.NoRevision, ExpectedConnectionRevision: rev, RegisteredText: !bailian, CapabilityProfile: tc.profile,
+				ModelAction: "register", Channel: d.PlatformChannel{ConnectionID: conn, Organizations: []string{}}, TextModel: &d.PlatformTextModelInput{Model: tc.model, Organizations: []string{}},
+			}, auth)
+			require.NoError(t, err)
+			in := qualified.PendingTextPrice{Model: tc.model, ModelVersion: registered.ID}
+			submit := func(want string) string {
+				t.Helper()
+				key := uuid.NewString()
+				v, e := f.platform.PlatformTextTest(ctx, op, conn, tc.model, key, false, nil, auth)
+				require.NoError(t, e)
+				require.NotNil(t, v.Offer, "%+v", v)
+				cmd := &qualified.FixedMiniInput{PlatformOpenAITextProbeInput: qualified.PlatformOpenAITextProbeInput{Model: tc.model, ModelVersion: registered.ID, CredentialRevision: rev, OfferID: v.Offer.ID}, QuoteToken: v.Offer.QuoteToken}
+				v, e = f.platform.PlatformTextTest(ctx, op, conn, tc.model, key, false, cmd, auth)
+				require.NoError(t, e)
+				require.Equal(t, "verified", v.Status)
+				require.Equal(t, want, v.EnterprisePrice)
+				return key
+			}
+			pending := func() []qualified.PendingTextPrice {
+				t.Helper()
+				rows, e := f.platform.List(ctx)
+				require.NoError(t, e)
+				require.Len(t, rows, 1)
+				f.platform.ProjectPendingTextPrices(ctx, op, rows)
+				return rows[0].PendingTextPrices
+			}
+			scope := d.PlatformRegisteredTextScope(conn)
+			if bailian {
+				scope = d.PlatformChannelScope(conn)
+				submit("draft")
+				cfg.BailianEnterpriseText = true
+				restart()
+				require.Empty(t, pending(), "a plain test cannot promote a draft")
+			}
+			writer := &revokeAfterLink{Repository: f.platform.Writer, scope: scope}
+			f.platform.Writer = writer
+			key := submit("pending")
+			require.True(t, writer.staged)
+			f.platform.Writer = writer.Repository
+			restart()
+			before, public := sends, reads
+			require.Equal(t, []qualified.PendingTextPrice{in}, pending())
+			require.Equal(t, public, reads)
+			require.NoError(t, f.platform.RefreshEnterprisePrices(ctx))
+			require.Equal(t, []qualified.PendingTextPrice{in}, pending(), "background maintenance must not enroll a price")
+			v, err := f.platform.RecoverTextPrice(ctx, op, conn, in, rev, auth)
+			require.NoError(t, err)
+			require.Equal(t, "linked", v.Status)
+			require.Greater(t, reads, public)
+			require.Empty(t, pending())
+			book, err := f.prices.Current(ctx)
+			require.NoError(t, err)
+			require.Equal(t, "auto-rate-"+key, book.Key)
+			require.Len(t, book.Payload.PlatformPrices.Automatic, 1)
+			a := book.Payload.PlatformPrices.Automatic[0]
+			require.Nil(t, a.Draft)
+			require.NotEmpty(t, a.PriceID)
+			head, err := f.platform.Reader.Current(ctx, scope)
+			require.NoError(t, err)
+			require.Equal(t, book.Key, head.Key)
+			require.Equal(t, book.Fingerprint, head.Fingerprint)
+			row := head.Payload.PlatformChannel.TextModels[0]
+			require.Equal(t, a.PriceID, row.PriceID)
+			require.Empty(t, row.Organizations)
+			restart()
+			v, err = f.platform.RecoverTextPrice(ctx, op, conn, in, rev, auth)
+			require.NoError(t, err)
+			require.Equal(t, "linked", v.Status)
+			skip, err := f.platform.PlatformTextTest(ctx, op, conn, tc.model, uuid.NewString(), false, nil, auth)
+			require.NoError(t, err)
+			require.Equal(t, "already-verified", skip.Reason)
+			require.Nil(t, skip.Offer)
+			require.Equal(t, before, sends)
+		})
+	}
 }
 
 func runOneClickPlatformTextModels(t *testing.T, automatic, rollback bool) {
@@ -398,6 +572,25 @@ func runOneClickPlatformTextModels(t *testing.T, automatic, rollback bool) {
 			require.NotContains(t, rr.Body.String(), originalKey)
 			require.Equal(t, reads, lookups.Load())
 		}
+		// A legitimate text test does not authorize a different ability,
+		// even when the caller knows the current versions.
+		path := "/platform-channels/" + connA + "/abilities?model=" + saved.Model + "&credentialRevision=1&modelVersion=" + version
+		reads := lookups.Load()
+		for _, suffix := range []string{"&recover=text", "&recover=vision&recover=generation", "&recover=editing&unexpected=1", ""} {
+			status, _ := hit(ctx, "GET", path+suffix, "", nil)
+			require.Equal(t, http.StatusBadRequest, status, suffix)
+		}
+		req := httptest.NewRequest("GET", modelRouteBase+path+"&recover=vision", nil)
+		req.Header.Set("Authorization", "Bearer synthetic-fixture")
+		req.Header.Set("X-Expected-Member-ID", member)
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code)
+		var result struct{ Status, Ability, Model, ModelVersion, CredentialRevision, ConnectionID, MemberID string }
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &result))
+		require.Equal(t, []string{"changed", "vision", saved.Model, version, "1", connA, member}, []string{result.Status, result.Ability, result.Model, result.ModelVersion, result.CredentialRevision, result.ConnectionID, result.MemberID})
+		require.Equal(t, reads, lookups.Load())
+		require.Equal(t, before, calls.Load())
 		checkPending(1)
 		code, pending := recoverPrice()
 		require.Equal(t, 200, code)

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"github.com/google/uuid"
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
@@ -13,9 +14,11 @@ import (
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/testrates"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 	"image"
 	"image/png"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +45,14 @@ func (a *mediaAccounts) ResolvePlatformBailianTest(ctx context.Context, m cred.M
 type mediaVersions struct {
 	*bailianVerificationFixture
 	accounts *mediaAccounts
+}
+
+func (v *mediaVersions) Revision(ctx context.Context, scope d.Scope, id string) (d.Revision, error) {
+	row, err := v.Current(ctx, scope)
+	if err != nil || row.ID != id {
+		return d.Revision{}, d.ErrNotFound
+	}
+	return row, nil
 }
 
 func (v *mediaVersions) LockPlatformSettingsOrigin(ctx context.Context, conn string) (cred.Registration, cred.Metadata, error) {
@@ -77,6 +88,9 @@ func TestAbilityAccountRoundTripPostgres(t *testing.T) {
 func TestArtworkModelChoiceRoundTripPostgres(t *testing.T) {
 	testImageAbility(t, "generation", "editing", 0)
 }
+func TestVisionPriceRecoveryPostgres(t *testing.T) {
+	roundTripAbility(t, "openai", "vision", "editing", 0)
+}
 func testImageAbility(t *testing.T, kind, otherKind string, pos int) {
 	for _, provider := range []string{"openai", "bailian"} {
 		t.Run(provider, func(t *testing.T) { roundTripAbility(t, provider, kind, otherKind, pos) })
@@ -84,8 +98,12 @@ func testImageAbility(t *testing.T, kind, otherKind string, pos int) {
 }
 func roundTripAbility(t *testing.T, provider, kind, otherKind string, pos int) {
 	ctx := t.Context()
-	_, ledger := ownedTestLedger(t)
-	const org, model, project = "enterprise", "future-output", "model-test"
+	db, ledger := ownedTestLedger(t)
+	const org, project = "enterprise", "model-test"
+	model := "future-output"
+	if kind == "vision" {
+		model = "future-text"
+	}
 	const sheet = `## 图像生成
 ### 千问图像生成与编辑
 #### 千问图像生成与编辑2.0系列 <span id="qwen-image-2-0-series-pricing" />
@@ -149,15 +167,26 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 		}
 		docs := unifiedDirectoryRoundTrip(func(r *http.Request) (*http.Response, error) {
 			require.Empty(t, r.Header.Get("Authorization"))
+			if kind == "vision" {
+				return visionDocuments(t, "future-text-2026-01-01").RoundTrip(r)
+			}
 			if provider == "openai" {
 				return ownedTestResponse("text/markdown", mockImagePriceSheet(t, r.URL.Path)), nil
 			}
 			return ownedTestResponse("text/markdown", sheet), nil
 		})
-		calls := 0
+		calls, counts := 0, 0
 		transport := unifiedDirectoryRoundTrip(func(r *http.Request) (*http.Response, error) {
-			calls++
 			require.Equal(t, "Bearer provider-test", r.Header.Get("Authorization"))
+			if kind == "vision" && r.URL.Path == "/v1/responses/input_tokens" {
+				counts++
+				return ownedTestResponse("application/json", `{"object":"response.input_tokens","input_tokens":500}`), nil
+			}
+			calls++
+			if kind == "vision" {
+				require.Equal(t, "/v1/responses", r.URL.Path)
+				return ownedTestResponse("application/json", `{"id":"resp_fake","object":"response","model":"future-text-2026-01-01","service_tier":"default","status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"RED"}]}],"usage":{"input_tokens":500,"output_tokens":2,"total_tokens":502}}`), nil
+			}
 			if provider == "openai" {
 				require.Equal(t, map[string]string{"editing": "https://api.openai.com/v1/images/edits", "generation": "https://api.openai.com/v1/images/generations"}[kind], r.URL.String())
 				var out bytes.Buffer
@@ -185,6 +214,10 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 			v, e = test(kind, in)
 			require.NoError(t, e)
 			require.Equal(t, "verified", v.Status, "%+v", v)
+			if kind == "vision" {
+				require.EqualValues(t, 384, v.CostMicros)
+				continue
+			}
 			require.EqualValues(t, map[string]int64{"openai": 6090, "bailian": 320000}[provider], v.CostMicros)
 			require.EqualValues(t, 1, v.Images)
 		}
@@ -196,6 +229,18 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 		require.NoError(t, err)
 		require.Equal(t, "already-verified", again.Reason)
 		require.Nil(t, again.Offer)
+		if kind == "vision" {
+			view, err := s.AccountAbilities(ctx, op, conn, model, owned, allow)
+			require.NoError(t, err)
+			require.Len(t, view.Abilities, 1)
+			require.True(t, view.Abilities[0].Verified)
+			// A stale directory suggesting only images cannot erase a settled vision receipt.
+			s.DirectoryHint = func(string, int64, string) DirectoryHint { return DirectoryHint{Generation: true} }
+			checkMediaPriceRecovery(t, db, s, op, account, AbilityChange{Model: model, Ability: kind, ExpectedProof: view.Abilities[0].Proof, ExpectedModelVersion: rev.ID, ExpectedCredentialRevision: 1, Organizations: []string{}}, docs)
+			require.Equal(t, 1, calls)
+			require.Equal(t, 1, counts)
+			continue
+		}
 		otherQuote, err := test(otherKind, nil)
 		require.NoError(t, err)
 		require.NotNil(t, otherQuote.Offer)
@@ -219,6 +264,8 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 			require.Error(t, s.PublishAbility(ctx, op, conn, uuid.NewString(), wrong, allow))
 			require.NoError(t, s.PublishAbility(ctx, op, conn, uuid.NewString(), change, allow))
 		}
+		checkMediaPriceRecovery(t, db, s, op, account, change, docs)
+		require.Equal(t, 1, calls)
 		rows, e := s.Catalog.ReadAbilityImages(ctx, org)
 		require.NoError(t, e)
 		require.Len(t, rows, 1)
@@ -294,8 +341,16 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 		} else {
 			require.EqualValues(t, map[string]int64{"openai": 70000000, "bailian": 32000000}[provider], rows[0].Profile.Points)
 			change.ExpectedRevision = repo.heads[d.ModelAbilityScope(conn)].ID
+			// Withdrawal is local even while the active rate is missing.
+			rates := s.TextTests.rates
+			s.TextTests.rates = testrates.New(unifiedDirectoryRoundTrip(func(*http.Request) (*http.Response, error) {
+				t.Fatal("withdrawal must not read public prices")
+				return nil, nil
+			}))
+			change.ExpectedProof = ""
 			change.Organizations = []string{}
 			require.NoError(t, s.PublishAbility(ctx, op, conn, uuid.NewString(), change, allow))
+			s.TextTests.rates = rates
 		}
 		if !owned {
 			afterRevoke, err := s.Catalog.ReadAbilityImages(ctx, org)
@@ -316,6 +371,173 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 		}
 		require.Zero(t, f.charged.Load())
 	}
+}
+
+func checkMediaPriceRecovery(t *testing.T, db *gorm.DB, s *PlatformChannels, op PlatformOpenAITextProbeOperator, account *scopedDirectoryAccount, change AbilityChange, docs http.RoundTripper) {
+	t.Helper()
+	ctx := t.Context()
+	owned := account.meta.OrganizationID != cred.PlatformOwner
+	conn, model, kind := account.meta.ConnectionID, change.Model, change.Ability
+	allow := func(context.Context) bool { return true }
+	ledger := func() string {
+		var rows string
+		require.NoError(t, db.Raw("SELECT jsonb_agg(i ORDER BY invocation_id)::text FROM ai_invocations i").Scan(&rows).Error)
+		return rows
+	}
+	before, keys := ledger(), account.reads.Load()
+	target, err := s.abilityTarget(ctx, op.Organization, conn, model, "", owned)
+	require.NoError(t, err)
+	list := func() []PendingAbilityPrice {
+		if !owned {
+			rows, err := s.List(ctx)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			s.ProjectPendingAbilityPrices(ctx, op, rows)
+			return rows[0].PendingAbilityPrices
+		}
+		connections, err := s.Management.RegisteredConnections(ctx, op.Organization)
+		require.NoError(t, err)
+		providers, err := s.OwnedTextProviders(ctx, op.Organization, connections)
+		require.NoError(t, err)
+		return providers[conn].PendingAbilityPrices
+	}
+	recoverPrice := func(a, version string, rev int64) string {
+		status, err := s.RecoverAbilityPrice(ctx, op, conn, model, a, version, rev, owned, allow)
+		require.NoError(t, err)
+		return status
+	}
+	requests := 0
+	online, revokeOnRead, revoked := false, false, false
+	public := unifiedDirectoryRoundTrip(func(r *http.Request) (*http.Response, error) {
+		requests++
+		require.Equal(t, http.MethodGet, r.Method)
+		require.Empty(t, r.Header.Get("Authorization"))
+		require.Empty(t, r.Header.Get("X-Goog-Api-Key"))
+		if !online {
+			return nil, errors.New("offline")
+		}
+		if revokeOnRead {
+			revoked = true
+		}
+		return docs.RoundTrip(r)
+	})
+	s.TextTests.rates = testrates.New(public)
+	require.Equal(t, []PendingAbilityPrice{{Model: model, ModelVersion: target.version, Abilities: []string{kind}}}, list())
+	_, err = s.RecoverAbilityPrice(ctx, op, conn, model, kind, target.version, target.meta.Revision, owned, func(context.Context) bool { return false })
+	require.ErrorIs(t, err, ErrModelQueryForbidden)
+	require.Equal(t, "changed", recoverPrice(kind, "other", target.meta.Revision))
+	require.Equal(t, "changed", recoverPrice(kind, target.version, target.meta.Revision+1))
+	other := "generation"
+	if kind == other {
+		other = "editing"
+	}
+	require.Equal(t, "changed", recoverPrice(other, target.version, target.meta.Revision))
+	require.Zero(t, requests)
+	require.Equal(t, "pending", recoverPrice(kind, target.version, target.meta.Revision))
+	require.Positive(t, requests)
+	detail := func() AccountAbility {
+		view, err := s.AccountAbilities(ctx, op, conn, model, owned, allow)
+		require.NoError(t, err)
+		pos := slices.IndexFunc(view.Abilities, func(a AccountAbility) bool { return a.Ability == kind })
+		require.NotEqual(t, -1, pos, "%+v", view)
+		for i, row := range view.Abilities {
+			if i != pos {
+				require.False(t, row.PricePending || row.Verified)
+			}
+		}
+		return view.Abilities[pos]
+	}
+	pending := detail()
+	require.True(t, pending.PricePending)
+	require.Equal(t, "price-missing", pending.Reason)
+	require.False(t, pending.Verified)
+	require.Empty(t, pending.Proof)
+	if !owned {
+		require.Equal(t, change.Organizations, pending.Organizations)
+	}
+	unavailable, err := s.admittedAbilities(ctx, s.PresetEnterpriseOrganization(), kind)
+	require.NoError(t, err)
+	require.Empty(t, unavailable)
+	online, revokeOnRead = true, true
+	_, err = s.RecoverAbilityPrice(ctx, op, conn, model, kind, target.version, target.meta.Revision, owned, func(context.Context) bool {
+		return !revoked
+	})
+	require.ErrorIs(t, err, ErrModelQueryForbidden)
+	require.NotEmpty(t, list())
+	revokeOnRead, revoked = false, false
+	// Also drop the anonymous sheet shared across abilities to simulate a restart.
+	s.TextTests.rates = testrates.New(public)
+	requests = 0
+	require.Equal(t, "current", recoverPrice(kind, target.version, target.meta.Revision))
+	require.Equal(t, map[string]int{"openai": 2, "bailian": 1, "google": 1}[target.meta.Provider], requests)
+	require.Empty(t, list())
+	requests = 0
+	require.Equal(t, "current", recoverPrice(kind, target.version, target.meta.Revision))
+	require.Equal(t, "changed", recoverPrice(other, target.version, target.meta.Revision))
+	require.Zero(t, requests)
+	current := detail()
+	require.True(t, current.Verified)
+	require.False(t, current.PricePending)
+	require.Equal(t, change.ExpectedProof, current.Proof)
+	require.Equal(t, pending.Organizations, current.Organizations)
+	check, err := s.TestAccountAbility(ctx, op, conn, model, uuid.NewString(), kind, false, nil, allow, owned)
+	require.NoError(t, err)
+	require.Equal(t, "already-verified", check.Reason)
+	require.Nil(t, check.Offer)
+	if kind == "vision" {
+		// Keep the same protocol and prices but omit the tested alias mapping.
+		// A missing mapping must not issue a fresh offer or authorize use.
+		snapshot := ""
+		cards := 0
+		s.TextTests.rates = testrates.New(unifiedDirectoryRoundTrip(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/api/docs/models/future-text.md" {
+				cards++
+			}
+			return visionDocuments(t, snapshot).RoundTrip(r)
+		}))
+		missing := detail()
+		r, ok := s.TextTests.rates.CurrentAbility("openai", model, kind, time.Now())
+		require.True(t, ok)
+		require.Empty(t, r.Snapshot)
+		require.Empty(t, r.ConfirmedSnapshot)
+		check, err := s.TestAccountAbility(ctx, op, conn, model, uuid.NewString(), kind, false, nil, allow, owned)
+		require.NoError(t, err)
+		require.Nil(t, check.Offer)
+		require.Equal(t, "already-verified", check.Reason)
+		require.True(t, missing.PricePending)
+		require.Equal(t, "price-missing", missing.Reason)
+		require.False(t, missing.Verified)
+		require.Empty(t, missing.Proof)
+		require.Zero(t, missing.Input)
+		require.Zero(t, missing.Output)
+		if !owned {
+			grant := change
+			grant.ExpectedRevision = d.NoRevision
+			grant.Organizations = []string{s.PresetEnterpriseOrganization()}
+			require.ErrorIs(t, s.PublishAbility(ctx, op, conn, uuid.NewString(), grant, allow), d.ErrConflict)
+		}
+		require.Equal(t, []PendingAbilityPrice{{Model: model, ModelVersion: target.version, Abilities: []string{kind}}}, list())
+		unavailable, err = s.admittedAbilities(ctx, s.PresetEnterpriseOrganization(), kind)
+		require.NoError(t, err)
+		require.Empty(t, unavailable)
+		require.Equal(t, 1, cards, "normal reads still use the cache")
+		require.Equal(t, "pending", recoverPrice(kind, target.version, target.meta.Revision))
+		snapshot = "future-text-2026-01-01"
+		require.Equal(t, "current", recoverPrice(kind, target.version, target.meta.Revision))
+		require.Equal(t, change.ExpectedProof, detail().Proof)
+		require.Empty(t, list())
+		require.Equal(t, 3, cards, "recovery can confirm an omitted alias without waiting for expiry")
+		s.TextTests.rates = testrates.New(visionDocuments(t, "future-text-2026-01-02"))
+		require.Equal(t, "changed", recoverPrice(kind, target.version, target.meta.Revision))
+		changed := detail()
+		require.False(t, changed.PricePending || changed.Verified)
+		require.Empty(t, list())
+		manual, err := s.TestAccountAbility(ctx, op, conn, model, uuid.NewString(), kind, false, nil, allow, owned)
+		require.NoError(t, err)
+		require.NotNil(t, manual.Offer)
+	}
+	require.Equal(t, keys, account.reads.Load())
+	require.Equal(t, before, ledger())
 }
 
 func mockImagePriceSheet(t *testing.T, path string) string {

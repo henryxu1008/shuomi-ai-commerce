@@ -56,14 +56,14 @@ func (c *Catalog) RefreshProviderCommerceDocuments(ctx context.Context, provider
 	done := make(chan struct{})
 	b.commerceRefresh[model] = commerceDocumentRefresh{done: done}
 	b.mu.Unlock()
-	observation, reason := c.resolveAbility(ctx, provider, model, "", allow)
+	observation, reason := c.resolveAbility(ctx, provider, model, "", allow, false)
 	// Different models share the existing supplier fetch slot. Local
 	// contention is not an upstream failure and must not impose cooldown.
 	for reason == priceFetchBusy && ctx.Err() == nil {
 		timer := time.NewTimer(100 * time.Millisecond)
 		select {
 		case <-timer.C:
-			observation, reason = c.resolveAbility(ctx, provider, model, "", allow)
+			observation, reason = c.resolveAbility(ctx, provider, model, "", allow, false)
 		case <-ctx.Done():
 			timer.Stop()
 		}

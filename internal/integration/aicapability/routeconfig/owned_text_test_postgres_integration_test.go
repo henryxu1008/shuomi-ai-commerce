@@ -213,6 +213,65 @@ Standard
 	require.Equal(t, "verified", v.Status, "%+v", v)
 	require.Empty(t, v.EnterprisePrice)
 	require.EqualValues(t, 44, v.CostMicros)
+	// An ordinary receipt must survive a cold price cache. Looking up the
+	// current rate needs neither the provider credential nor a second send.
+	cold := *s
+	offline := true
+	cold.TextTests, e = NewTextTests(cfg, ledger, f, provider, unifiedDirectoryRoundTrip(func(req *http.Request) (*http.Response, error) {
+		if offline {
+			return nil, io.ErrUnexpectedEOF
+		}
+		return public.RoundTrip(req)
+	}))
+	require.NoError(t, e)
+	channel := cred.ManagedConnection{OrganizationID: org, ConnectionID: conn, Registration: &account.reg, Revision: 1, Enabled: true, KeyPresent: true}
+	list := func() OwnedTextProvider {
+		providers, err := cold.OwnedTextProviders(ctx, org, []cred.ManagedConnection{channel})
+		require.NoError(t, err)
+		return providers[conn]
+	}
+	beforeDocs := docs.Load()
+	require.Equal(t, []PendingAbilityPrice{{model, rev.ID, []string{"text"}}}, list().PendingAbilityPrices)
+	recoverRate := func(kind, version string, revision int64) (string, error) {
+		return cold.RecoverAbilityPrice(ctx, op, conn, model, kind, version, revision, true, allow)
+	}
+	revoked.Store(true)
+	_, e = recoverRate("text", rev.ID, 1)
+	require.ErrorIs(t, e, ErrModelQueryForbidden)
+	revoked.Store(false)
+	for _, entry := range []struct {
+		kind, version string
+		credential    int64
+	}{
+		{"vision", rev.ID, 1}, {"text", "replaced", 1}, {"text", rev.ID, 2},
+	} {
+		status, err := recoverRate(entry.kind, entry.version, entry.credential)
+		require.NoError(t, err)
+		require.Equal(t, "changed", status)
+	}
+	require.Equal(t, beforeDocs, docs.Load())
+	status, err := recoverRate("text", rev.ID, 1)
+	require.NoError(t, err)
+	require.Equal(t, "pending", status)
+	require.True(t, list().Models[0].Ready)
+	pending, err := cold.AccountAbilities(ctx, op, conn, model, true, allow)
+	require.NoError(t, err)
+	require.True(t, pending.Text && pending.TextPricePending)
+	require.Nil(t, pending.TextRate)
+	offline = false
+	for i := 0; i < 2; i++ {
+		status, err = recoverRate("text", rev.ID, 1)
+		require.NoError(t, err)
+		require.Equal(t, "current", status)
+	}
+	require.Empty(t, list().PendingAbilityPrices)
+	require.Equal(t, beforeDocs+2, docs.Load())
+	detail, err := cold.AccountAbilities(ctx, op, conn, model, true, allow)
+	require.NoError(t, err)
+	require.False(t, detail.TextPricePending)
+	require.Equal(t, &DirectoryRate{"USD", 750000, 4500000, 75000}, detail.TextRate)
+	require.EqualValues(t, 1, sends.Load())
+	require.EqualValues(t, 1, counts.Load())
 	// A second tab can have received a valid quote before the first test.
 	for _, in := range []*FixedMiniInput{nil, second} {
 		skipped, err := s.OwnedTextTest(ctx, op, conn, model, secondKey, false, in, allow)
@@ -233,6 +292,25 @@ Standard
 	var n int
 	require.NoError(t, db.Raw("SELECT count(*) FROM ai_invocations WHERE tenant_id=? AND billing_mode='usage_only' AND settlement_due_at IS NULL AND shared_usage_observed_at IS NOT NULL AND shared_dispatch_account=? AND estimated_cost_known=false", org, ai.OwnedTextTestAccount(org, "openai")).Scan(&n).Error)
 	require.Equal(t, 1, n)
+	// The newer attempt has the same target, but no settled success. A cold
+	// lookup must not pick the earlier success by filtering on outcome first.
+	previous := target.meta
+	for _, outcome := range []ai.InvocationOutcome{ai.InvocationFailed, ai.InvocationDispatched, ai.InvocationSucceeded} {
+		t.Run("newer-"+string(outcome), func(t *testing.T) {
+			tx := db.Begin()
+			require.NoError(t, tx.Error)
+			defer tx.Rollback()
+			res := tx.Exec(`INSERT INTO ai_invocations SELECT (jsonb_populate_record(NULL::ai_invocations,to_jsonb(i)||
+				jsonb_build_object('invocation_id',?::text,'started_at',started_at+interval '1 second','outcome',?::text,
+				    'shared_usage_observed_at',NULL,'settlement_due_at',now()))).*
+				FROM ai_invocations i WHERE credential_reference=? AND outcome='succeeded'`, ai.TextTestInvocationID(uuid.NewString()), outcome, previous.Reference)
+			require.NoError(t, res.Error)
+			require.EqualValues(t, 1, res.RowsAffected)
+			svc := cold
+			svc.TextTests = &TextTests{cfg: cfg, ledger: store.NewGormInvocationRecorder(tx), rates: testrates.New(public)}
+			require.Empty(t, svc.pendingAbilityPrices(ctx, []categoryModel{{target: target, text: true}}))
+		})
+	}
 	account.meta.Revision++
 	account.meta = account.meta.WithIdentity()
 	current, e := s.ownedTextTarget(ctx, org, conn, model)

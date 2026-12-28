@@ -1,5 +1,5 @@
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
-import {cleanup,render,screen,waitFor} from "@testing-library/react";
+import {act,cleanup,render,screen,waitFor} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
 import {ManagedModelChannels} from "./managed-model-channels";
@@ -17,6 +17,8 @@ const list={organizationId,channels:[connection],bindings:[],bindingTemplates:[]
  canSave:true,canRename:true,canAttach:true,modelQueryTargets:null,textProviders:{[connectionId]:provider}};
 const clients:QueryClient[]=[];
 beforeEach(()=>{
+ Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true;}});
+ Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false;}});
  Object.defineProperty(navigator,"locks",{configurable:true,value:{request:async(name:string,options:unknown,run:(lock:object)=>Promise<void>)=>run({name})}});
 });
 afterEach(()=>{
@@ -31,6 +33,140 @@ it("keeps the draft version on rotation and uses current proof only on an enable
   ...[{...entry,credentialRevision:"2"},{...entry,model:"a b"}].map(item=>({...list,textProviders:{[connectionId]:{...provider,models:[item]}}})),
   {...rotated,channels:[{...connection,revision:"2",enabled:false}]}
  ])expect(managedChannels.safeParse(invalid).success).toBe(false);
+});
+
+it("refreshes an owned text rate and unopened image abilities serially without charging or changing selection",async()=>{
+ const client=new QueryClient();clients.push(client);
+ const unopened={...entry,model:"other/image",version:"v2",abilities:["generation","editing"]};
+ const items=[{model,modelVersion:entry.version,abilities:["text"]},{model:unopened.model,modelVersion:"v2",abilities:unopened.abilities}];
+ const refreshed:string[]=[],saved=vi.fn(),selected=vi.fn();
+ const account={...provider,revision:"v2",models:[{...entry,ready:true,abilities:["text"]},unopened]};
+ const visible=vi.spyOn(document,"visibilityState","get").mockReturnValue("hidden");
+ const read=vi.fn(async(url:string,init?:RequestInit)=>{
+  const params=new URL(url,"http://localhost").searchParams;
+  const ability=params.get("recover");
+  if(url.endsWith("/managed-channels")){
+   const pendingAbilityPrices=items.map(item=>({...item,abilities:item.abilities.filter(a=>!refreshed.includes(a))})).filter(item=>item.abilities.length);
+   return Response.json({...list,textProviders:{[connectionId]:{...account,pendingAbilityPrices}}});
+  }
+  const target={organizationId,actorId:scope.userId,memberId,connectionId,model:params.get("model"),credentialRevision:"1"};
+  if(ability){
+   expect(new Headers(init?.headers).get("X-Expected-Member-ID")).toBe(memberId);
+   expect(params.get("credentialRevision")).toBe("1");
+   expect(target.model).toBe(ability==="text"?model:unopened.model);
+   expect(params.get("modelVersion")).toBe(ability==="text"?entry.version:unopened.version);
+   refreshed.push(ability);
+   return Response.json({...target,ability,modelVersion:params.get("modelVersion"),status:"current"});
+  }
+  if(target.model!==model)throw Error("Unexpected detail");
+  return Response.json({...target,modelVersion:entry.version,revision:"NONE",text:true,abilities:[],...refreshed.includes("text")?
+   {textRate:{currency:"USD",inputText:1500000,outputText:6000000,cachedInputText:750000}}:{textPricePending:true}});
+ });
+ vi.stubGlobal("fetch",read);
+ try{
+  const renderPanel=(allowed:boolean)=><QueryClientProvider client={client}><ManagedModelChannels scope={scope} memberId={memberId}
+   testMemberId={allowed?memberId:undefined} providerWorkspace activeChannelId={connectionId}
+   blocked={false} onSaved={saved} onCredentials={vi.fn()} onSelect={selected}/></QueryClientProvider>;
+  const page=render(renderPanel(true));
+  expect(await screen.findByText(/文字回复已通过.*参考价/)).toBeVisible();
+  expect(screen.getByRole("button",{name:"测试模型"})).toBeDisabled();
+  vi.useFakeTimers();
+  await act(async()=>{await vi.advanceTimersByTimeAsync(500)});
+  page.rerender(renderPanel(false));
+  visible.mockReturnValue("visible");
+  await act(async()=>{document.dispatchEvent(new Event("visibilitychange"));await vi.advanceTimersByTimeAsync(500)});
+  expect(refreshed).toEqual([]);
+  vi.useRealTimers();
+  page.rerender(renderPanel(true));
+  expect(await screen.findByText(/USD.*输入 1\.5.*输出 6.*缓存输入 0\.75/)).toBeVisible();
+  await waitFor(()=>expect(refreshed).toEqual(["text","generation","editing"]),{timeout:3000});
+  const queryKey=["model-services",scope,"managed-channels"];
+  await waitFor(()=>expect(client.getQueryData(queryKey)).toMatchObject({textProviders:{[connectionId]:{pendingAbilityPrices:[]}}}));
+  // A later expiry is a fresh recovery, even when no credential or model version changed.
+  refreshed.shift();
+  await act(async()=>{await client.invalidateQueries({queryKey,exact:true})});
+  await waitFor(()=>expect(refreshed).toEqual(["generation","editing","text"]));
+  expect(read.mock.calls.every(([url,init])=>init?.method!=="POST"&&!url.includes("/text-test"))).toBe(true);
+  expect(read.mock.calls.some(([url])=>url.includes("other%2Fimage")&&!url.includes("recover="))).toBe(false);
+  expect(saved).not.toHaveBeenCalled();expect(selected).not.toHaveBeenCalled();
+ }finally{vi.useRealTimers();visible.mockRestore()}
+});
+
+it.each(["text","vision"])("rereads the open account's own %s detail after another account refreshed their shared public rate",async ability=>{
+ const client=new QueryClient();clients.push(client);
+ const first=connectionId.replace("92ff","12ff"),other={...connection,connectionId:first,
+  registration:{...registration,connectionId:first,name:"OpenAI 另一账号"}};
+ const lookups:string[]=[],details:string[]=[];
+ function account(version:string){
+  return {...provider,revision:version,models:[{...entry,version,ready:true,abilities:ability==="text"?["text"]:["text",ability]}],
+   pendingAbilityPrices:lookups.length?undefined:[{model,modelVersion:version,abilities:[ability]}]};
+ }
+ const read=vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url.endsWith("/managed-channels"))return Response.json({...list,channels:[other,connection],
+   textProviders:{[first]:account("first-version"),[connectionId]:account(entry.version)}});
+  const params=new URL(url,"http://localhost").searchParams;
+  const id=url.includes(first)?first:connectionId;
+  const target={organizationId,actorId:scope.userId,memberId,model,connectionId:id,credentialRevision:"1",modelVersion:id===first?"first-version":entry.version};
+  expect(new Headers(init?.headers).get("X-Expected-Member-ID")).toBe(memberId);
+  if(params.has("recover")){
+   lookups.push(id);
+   expect(params.get("modelVersion")).toBe(target.modelVersion);
+   return Response.json({...target,ability,status:"current"});
+  }
+  details.push(id);
+  const rate={currency:"USD",inputText:1500000,outputText:6000000};
+  return Response.json({...target,text:true,revision:"NONE",abilities:[],...ability==="text"?
+   lookups.length?{textRate:rate}:{textPricePending:true}:
+   {abilities:[{ability,organizations:[],...lookups.length?{verified:true,...rate}:{pricePending:true,verified:false,reason:"price-missing"}}]}});
+ });
+ vi.stubGlobal("fetch",read);
+ render(<QueryClientProvider client={client}><ManagedModelChannels scope={scope} memberId={memberId} testMemberId={memberId}
+  providerWorkspace activeChannelId={connectionId} blocked={false} onSaved={vi.fn()} onCredentials={vi.fn()}/></QueryClientProvider>);
+ await screen.findByText(/联网后会自动核对参考价/);
+ await screen.findByText(/输入 (?:US\$)?1\.5.*输出 (?:US\$)?6/);
+ expect(lookups).toEqual([first]);
+ expect(details).toEqual([connectionId,connectionId]);
+ expect(read.mock.calls.every(([url,init])=>init?.method!=="POST"&&!url.includes("/text-test"))).toBe(true);
+});
+
+it("waits for a user test to finish before recovering the other owned ability and bounds retries",async()=>{
+ const client=new QueryClient();clients.push(client);
+ const row={...entry,abilities:["text","vision"]};
+ const pendingAbilityPrices=[{model,modelVersion:entry.version,abilities:["vision"]}];
+ const online=vi.spyOn(navigator,"onLine","get").mockReturnValue(false);
+ const target={organizationId,actorId:scope.userId,memberId,connectionId,model,modelVersion:entry.version,credentialRevision:"1"};
+ const pending=vi.fn(),offer=vi.fn();
+ const result=Promise.withResolvers<Response>();
+ const read=vi.fn(async(url:string)=>{
+  if(url.endsWith("/managed-channels"))return Response.json({...list,textProviders:{[connectionId]:{...provider,models:[row],pendingAbilityPrices}}});
+  if(url.includes("/text-test?")){offer(url);return result.promise}
+  if(url.includes("recover=vision")){pending();return Response.json({...target,ability:"vision",status:"pending"})}
+  return Response.json({...target,revision:"NONE",text:true,
+   abilities:[{ability:"vision",pricePending:true,verified:false,reason:"price-missing",organizations:[]}]});
+ });
+ vi.stubGlobal("fetch",read);
+ try{
+  render(<QueryClientProvider client={client}><ManagedModelChannels scope={scope} memberId={memberId}
+   testMemberId={memberId} providerWorkspace activeChannelId={connectionId} blocked={false}
+   onSaved={vi.fn()} onCredentials={vi.fn()}/></QueryClientProvider>);
+  const button=await screen.findByRole("button",{name:"测试模型"});
+  await waitFor(()=>expect(button).toBeEnabled());
+  expect(button).toHaveAccessibleDescription(/回复 OK/);
+  expect(button).not.toHaveAccessibleDescription(/识别 1 张/);
+  online.mockReturnValue(true);
+  await userEvent.setup().click(button);
+  await waitFor(()=>expect(offer).toHaveBeenCalledTimes(1));
+  vi.useFakeTimers();
+  await act(async()=>{window.dispatchEvent(new Event("online"));await vi.advanceTimersByTimeAsync(500)});
+  expect(pending).not.toHaveBeenCalled();
+  vi.useRealTimers();
+  result.resolve(Response.json({organizationId,actorId:scope.userId,memberId,result:{connectionId,model,modelVersion:entry.version,credentialRevision:"1",status:"unavailable",reason:"price-missing"}}));
+  await waitFor(()=>expect(pending).toHaveBeenCalledTimes(1));
+  vi.useFakeTimers();
+  for(let i=0;i<5;i++)await act(async()=>{window.dispatchEvent(new Event("online"));await vi.advanceTimersByTimeAsync(500)});
+  expect(pending).toHaveBeenCalledTimes(3);
+  expect(offer).toHaveBeenCalledTimes(1);
+ }finally{vi.useRealTimers();online.mockRestore()}
 });
 
 it("accepts the shared per-model abilities only once each, separately from readiness",()=>{
@@ -103,6 +239,50 @@ it.each([false,true])("merges enabled fixed text evidence with the same unverifi
  await user.click(screen.getByRole("button",{name:/OpenAI 官方/}));
  expect(await screen.findByRole("article",{name:mini})).toBeVisible();
  expect(screen.getByRole("button",{name:"文本模型"})).toHaveTextContent("文本模型1");
+});
+
+it("defers automatic price reads while confirming and submitting the owned text default",async()=>{
+ const client=new QueryClient();clients.push(client);
+ const online=vi.spyOn(navigator,"onLine","get").mockReturnValue(false),user=userEvent.setup();
+ const option={model,category:"text",source:"enterprise",billingMode:"usage_only",channel:"openai-direct",channelName:"官方账号",
+  reference:{id:"um-a",version:"owned-v1-"+connectionId+"."+entry.version},ready:true,quote:"quote-a"};
+ const selection=Promise.withResolvers<Response>(),recover=vi.fn(),submit=vi.fn();
+ const pendingAbilityPrices=[{model,modelVersion:entry.version,abilities:["text"]}];
+ const read=vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url.endsWith("/managed-channels"))return Response.json({...list,textProviders:{[connectionId]:{...provider,
+   models:[{...entry,ready:true,abilities:["text"]}],pendingAbilityPrices}}});
+  if(url.endsWith("/enterprise/text-choice"))return Response.json({organizationId,view:{revision:"rev",options:[option]}});
+  if(url.endsWith("/enterprise/text-choice/select")){submit(init);return selection.promise}
+  const target={organizationId,actorId:scope.userId,memberId,connectionId,model,modelVersion:entry.version,credentialRevision:"1"};
+  if(url.includes("recover=text")){recover();return Response.json({...target,ability:"text",status:"pending"})}
+  return Response.json({...target,revision:"NONE",text:true,textPricePending:true,abilities:[]});
+ });
+ vi.stubGlobal("fetch",read);
+ const reconnect=async()=>{
+  vi.useFakeTimers();
+  online.mockReturnValue(true);
+  await act(async()=>{window.dispatchEvent(new Event("online"));await vi.advanceTimersByTimeAsync(500)});
+  vi.useRealTimers();
+  expect(recover).not.toHaveBeenCalled();
+ };
+ try{
+  render(<QueryClientProvider client={client}><ProviderSelectionAvailability value={{text:true,purposes:true}}>
+   <ManagedModelChannels scope={scope} memberId={memberId} testMemberId={memberId} blocked={false} providerWorkspace activeChannelId={connectionId}
+    onSelect={vi.fn()} onSaved={vi.fn()} onCredentials={vi.fn()}/></ProviderSelectionAvailability></QueryClientProvider>);
+  await user.click(await screen.findByRole("button",{name:"设为默认文本模型"}));
+  await user.click(await screen.findByRole("radio"));
+  await reconnect();
+  await user.click(screen.getByRole("button",{name:"确认切换"}));
+  await waitFor(()=>expect(submit).toHaveBeenCalledTimes(1));
+  await user.click(screen.getByRole("button",{name:"取消"}));
+  await reconnect();
+  const input=submit.mock.calls[0][0] as RequestInit;
+  expect(input.signal?.aborted).toBe(false);
+  selection.resolve(Response.json({actorId:scope.userId,organizationId,requestKey:new Headers(input.headers).get("Idempotency-Key"),
+   revision:"saved",reference:option.reference}));
+  await waitFor(()=>expect(recover).toHaveBeenCalledTimes(1));
+  expect(submit).toHaveBeenCalledTimes(1);
+ }finally{vi.useRealTimers();online.mockRestore()}
 });
 
 it.each(["default","content","already","stale","forbidden"])("shows verified model actions in provider detail only for the current candidate (%s)",async state=>{

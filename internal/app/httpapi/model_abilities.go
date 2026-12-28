@@ -3,13 +3,15 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/url"
+	"strconv"
+	"time"
+
 	"github.com/gin-gonic/gin"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
-	"net/http"
-	"net/url"
-	"time"
 )
 
 func channelRequestTimeout(action string) time.Duration {
@@ -44,11 +46,33 @@ func (m modelRoutePricingModule) serveAccountAbilities(c *gin.Context, id authid
 	switch c.Request.Method {
 	case http.MethodGet:
 		q, e := url.ParseQuery(c.Request.URL.RawQuery)
-		if e != nil || len(q) != 1 || len(q["model"]) != 1 || len(c.Request.URL.RawQuery) > 512 {
+		if e != nil || len(q["model"]) != 1 || len(c.Request.URL.RawQuery) > 1024 {
 			fail(d.ErrInvalid)
 			return
 		}
 		model = q.Get("model")
+		if q.Has("recover") {
+			revision, err := strconv.ParseInt(q.Get("credentialRevision"), 10, 64)
+			if len(q) != 4 || len(q["recover"]) != 1 || len(q["modelVersion"]) != 1 || len(q["credentialRevision"]) != 1 || err != nil || revision < 1 || strconv.FormatInt(revision, 10) != q.Get("credentialRevision") {
+				fail(d.ErrInvalid)
+				return
+			}
+			status, err := svc.RecoverAbilityPrice(ctx, op, conn, model, q.Get("recover"), q.Get("modelVersion"), revision, owned, live)
+			if err != nil {
+				fail(err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{
+				"organizationId": id.EffectiveOrganizationID, "actorId": id.UserID, "memberId": id.EffectiveMemberID,
+				"connectionId": conn, "model": model, "modelVersion": q.Get("modelVersion"),
+				"credentialRevision": q.Get("credentialRevision"), "ability": q.Get("recover"), "status": status,
+			})
+			return
+		}
+		if len(q) != 1 || len(c.Request.URL.RawQuery) > 512 {
+			fail(d.ErrInvalid)
+			return
+		}
 	case http.MethodPost:
 		if owned || len(c.Request.Header.Values("Idempotency-Key")) != 1 {
 			fail(d.ErrInvalid)

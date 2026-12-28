@@ -224,7 +224,7 @@ func (s *PlatformChannels) applyEnterprisePrice(ctx context.Context, t textTestT
 			if linkErr != nil {
 				return d.Payload{}, linkErr
 			}
-			if mode == recoverPrice && (!link.unpriced(t.model) || priceExists(old, conn, t.model)) {
+			if mode == recoverPrice && (!link.unpriced(t.model) || p.priceBlocksRecovery(old, t)) {
 				return d.Payload{}, d.ErrConflict
 			}
 			row := d.PublishedModelPrice{ID: link.price, PlatformConnectionID: conn, Region: m.Region, Channel: m.Channel, Model: t.model, Provider: m.Provider, ServiceType: "standard-sync", Currency: currency, UsageVersion: ai.ReferenceTextTotalsV1,
@@ -237,6 +237,9 @@ func (s *PlatformChannels) applyEnterprisePrice(ctx context.Context, t textTestT
 				row.SourceURL = miniPriceSource
 				row.UsageVersion = "openai-text-v1"
 				row.Rates.CachedInputText = r.Cached
+			case refresh && prior != nil && prior.OpenAIProtocol == ai.PlatformOpenAITextPolicy && prior.OpenAISnapshot != "" && r.ConfirmedSnapshot == "":
+				// An omitted alias is neither a confirmed change nor proof for renewal.
+				return d.Payload{}, errPriceUnchanged
 			case t.enterpriseOpenAI && (!refresh || prior != nil && prior.OpenAIProtocol == ai.PlatformOpenAITextPolicy && prior.OpenAISnapshot == r.Snapshot):
 				// Refresh can preserve an exact tested snapshot, never sign another.
 				// A changed snapshot falls back to an unqualified price until a new test.

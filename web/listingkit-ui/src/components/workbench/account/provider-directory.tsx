@@ -7,7 +7,7 @@ import type {ProviderResult} from "@/lib/contracts/channel-credentials";
 import {bailianDirectoryMaxPage,platformTextDirectoryReply,type PlatformTextDirectory} from "@/lib/contracts/platform-model-channels";
 import {formatCurrencyMicros} from "@/lib/contracts/model-route-pricing";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
-import {abilityLabels,formatImageTokenRates,formatPresetImagePrice} from "@/lib/contracts/model-abilities";
+import {abilityLabels,formatImageTokenRates,formatPresetImagePrice,formatTextRate} from "@/lib/contracts/model-abilities";
 import {officialOpenAIModelServices,publicOpenAIServiceLabels} from "@/lib/contracts/official-openai-services";
 import type {ProviderServices} from "@/lib/contracts/provider-services";
 import {AccountDialog} from "./account-dialog";
@@ -210,8 +210,7 @@ function DirectoryRows({models,registered,supported,selected,onChooseModel,catal
      {imageMicros&&<small>¥{formatCurrencyMicros(imageMicros)} / 张</small>}
      {imageTokens&&<small>{formatImageTokenRates(imageTokens)}</small>}
      {imagePrices?.map(price=><small key={price.ability}>{abilityLabels[price.ability]} · {formatPresetImagePrice(price)}</small>)}
-     {catalog&&(rate||!imageMicros&&!imageTokens&&!imagePrices?.length)&&<small>{rate?rate.currency+" / 百万 token · 输入 "+formatCurrencyMicros(rate.inputText)+" · 输出 "+formatCurrencyMicros(rate.outputText)+
-      (rate.cachedInputText!==undefined?" · 缓存输入 "+formatCurrencyMicros(rate.cachedInputText):""):"暂无公开参考价，测试前会重新查价"}</small>}
+     {catalog&&(rate||!imageMicros&&!imageTokens&&!imagePrices?.length)&&<small>{rate?formatTextRate(rate):"暂无公开参考价，测试前会重新查价"}</small>}
     </div></div>
     <span className={styles.state} data-ready={!!record?.ready} data-enrolled={!!record}>
      {record?.ready&&<Check size={13} aria-hidden/>}

@@ -199,6 +199,7 @@ type OwnedTextModel struct {
 	CommerceCapacityVerified bool     `json:"commerceCapacityVerified,omitempty"`
 }
 type OwnedTextProvider struct {
+	PendingAbilityPrices []PendingAbilityPrice `json:"pendingAbilityPrices,omitempty"`
 	*PlatformTextProvider
 	Revision                  string           `json:"revision"`
 	CanRegister               bool             `json:"canRegister"`
@@ -274,6 +275,9 @@ func (s *PlatformChannels) OwnedTextProviders(ctx context.Context, org string, r
 			v.Models = append(v.Models, model)
 		}
 		if legacy {
+			if !row.ReadOnly {
+				v.PendingAbilityPrices = s.pendingAbilityPrices(ctx, models)
+			}
 			categories := s.modelCategories(ctx, models)
 			for i := range v.Models {
 				v.Models[i].Abilities = categories[v.Models[i].Model]

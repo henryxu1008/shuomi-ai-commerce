@@ -31,8 +31,9 @@ export const platformTextDirectoryInput=providerInput.extend({page:bailianDirect
 const textCurrency=z.enum(["USD","CNY"]);
 const textProvider=z.strictObject({currency:textCurrency,maxCostMicros:z.number().int().positive()});
 export const mediaAbility=z.enum(["vision","generation","editing"]);
-export const modelAbilities=z.array(z.union([z.literal("text"),mediaAbility])).max(4).refine(types=>new Set(types).size===types.length);
-const catalogRate=officialRates.pick({inputText:true,outputText:true,cachedInputText:true}).partial({cachedInputText:true}).extend({currency:textCurrency});
+export const modelAbility=z.union([z.literal("text"),mediaAbility]);
+export const modelAbilities=z.array(modelAbility).max(4).refine(types=>new Set(types).size===types.length);
+export const catalogRate=officialRates.pick({inputText:true,outputText:true,cachedInputText:true}).partial({cachedInputText:true}).extend({currency:textCurrency});
 const tokenRate=z.number().int().positive();
 export const imageTokenRates=z.strictObject({textInput:tokenRate,imageInput:tokenRate,imageOutput:tokenRate});
 export const presetImagePrice=z.strictObject({
@@ -64,6 +65,8 @@ const registeredChatOption=registeredChatProfile.extend({ready:z.boolean(),saved
 const credentialRevision=z.string().regex(/^[1-9][0-9]{0,18}$/);
 export const bailianPlainChatDraftProfile="bailian-plain-chat-draft-v1";
 const pendingTextPrice=z.strictObject({model:platformTextModelId,modelVersion:routeFact});
+export const pendingAbilityPrices=z.array(pendingTextPrice.extend({abilities:modelAbilities.min(1)}))
+ .max(128).refine(rows=>new Set(rows.map(row=>row.model)).size===rows.length);
 export const recoverTextPriceInput=pendingTextPrice.extend({credentialRevision,expectedMemberId:routeFact});
 export const recoveredTextPrice=z.strictObject({...receipt,result:pendingTextPrice.extend({
  connectionId:uc,credentialRevision,status:z.enum(["linked","pending","changed","conflict","unconfirmed"]),
@@ -135,6 +138,7 @@ export const platformChannelList = z.strictObject({...context, providerOperation
  verifiedPurposes:z.array(z.strictObject({model:routeFact,plainChatReady:z.literal(true).optional(),purposes:z.array(routeFact).min(1).max(128)})).max(32).optional(),
  plainChatVerificationAvailable:z.boolean().optional(),
  pendingTextPrices:z.array(pendingTextPrice).max(128).refine(rows=>new Set(rows.map(row=>row.model)).size===rows.length).optional(),
+ pendingAbilityPrices:pendingAbilityPrices.refine(rows=>rows.every(row=>!row.abilities.includes("text"))).optional(),
  modelAbilities:z.array(z.strictObject({model:routeFact,abilities:modelAbilities})).max(128).refine(rows=>new Set(rows.map(row=>row.model)).size===rows.length).optional(),
  verifiedOpenAITextProbes:z.array(platformTextModelId).max(32).optional(),modelDraft:platformModelDraftView.optional(),registeredText:registeredTextView.optional(),
  bailianChatDrafts:bailianChatDraftView.optional(),bailianEnterpriseText:z.boolean().optional()})).max(128),

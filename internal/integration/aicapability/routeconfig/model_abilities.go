@@ -23,6 +23,8 @@ type AccountAbilities struct {
 	CommerceActionCurrent     bool             `json:"commerceActionCurrent,omitempty"`
 	CommerceDocumentsPending  bool             `json:"commerceDocumentsPending,omitempty"`
 	TextVerified              bool             `json:"textVerified,omitempty"`
+	TextPricePending          bool             `json:"textPricePending,omitempty"`
+	TextRate                  *DirectoryRate   `json:"textRate,omitempty"`
 	PriceUnavailable          bool             `json:"priceUnavailable,omitempty"`
 	ConnectionID              string           `json:"connectionId"`
 	Model                     string           `json:"model"`
@@ -46,7 +48,7 @@ func (v *AccountAbilities) projectHints(h DirectoryHint) {
 		return kind == "generation" && h.Generation || kind == "editing" && h.Editing || kind == "vision" && h.Vision
 	}
 	v.Abilities = slices.DeleteFunc(v.Abilities, func(a AccountAbility) bool {
-		return len(a.Organizations) == 0 && (a.Reason == "unsupported-protocol" || a.Reason == "price-missing") && !supports(a.Ability)
+		return !a.PricePending && len(a.Organizations) == 0 && (a.Reason == "unsupported-protocol" || a.Reason == "price-missing") && !supports(a.Ability)
 	})
 	for _, kind := range []string{"generation", "editing", "vision"} {
 		if !supports(kind) {
@@ -63,6 +65,7 @@ type AccountAbility struct {
 	ImageTokens        *testrates.ImageTokenRate `json:"imageTokens,omitempty"`
 	Ability            string                    `json:"ability"`
 	Verified           bool                      `json:"verified"`
+	PricePending       bool                      `json:"pricePending,omitempty"`
 	PublicationBlocked bool                      `json:"publicationBlocked,omitempty"`
 	Stale              bool                      `json:"stale,omitempty"`
 	Organizations      []string                  `json:"organizations"`
@@ -120,25 +123,38 @@ func (s *PlatformChannels) abilityProof(ctx context.Context, t textTestTarget, r
 // The grant and any saved choice identify the tested version. Keep the live
 // target separate for eligibility, publication and locking checks.
 func (s *PlatformChannels) mediaProof(ctx context.Context, t textTestTarget, rate *testrates.Observation) (string, string, error) {
+	evidence, err := s.mediaEvidence(ctx, t, rate)
+	return evidence.proof, evidence.version, err
+}
+
+// A missing alias mapping can suppress a redundant test but must never
+// supply the credential for a grant, saved choice or execution.
+type mediaEvidence struct {
+	proof, version  string
+	snapshotPending bool
+}
+
+func (s *PlatformChannels) mediaEvidence(ctx context.Context, t textTestTarget, rate *testrates.Observation) (mediaEvidence, error) {
 	p := s.TextTests
 	m, op := t.meta, p.cfg.Operator
 	f, ok, e := s.abilityReceipt(ctx, t, p.cfg.Version, op.Project)
 	if e != nil {
-		return "", "", d.ErrUnavailable
+		return mediaEvidence{}, d.ErrUnavailable
 	}
 	if !ok {
-		return "", "", nil
+		return mediaEvidence{}, nil
 	}
 	if m.OrganizationID == cred.PlatformOwner && (f.TenantID != op.Organization || f.UserID != op.Actor || f.MemberID != op.Member) {
-		return "", "", nil
+		return mediaEvidence{}, nil
 	}
 	if m.OrganizationID != cred.PlatformOwner && (f.PlatformVerification.TextTest.Owned == nil || f.PlatformVerification.TextTest.Owned.Template != t.source) {
-		return "", "", nil
+		return mediaEvidence{}, nil
 	}
 	// A nil price is a cheap preliminary filter before fetching public rates.
 	snapshot := f.PlatformVerification.TextTest.VisionSnapshot
 	if rate != nil && snapshot != t.visionSnapshot(*rate) {
-		return "", "", nil
+		pending := t.unconfirmedVision(*rate) && snapshot != "" && !p.rates.OwnedTextSnapshotChanged(t.model, snapshot)
+		return mediaEvidence{snapshotPending: pending}, nil
 	}
 	// Only a current, successful receipt reaches this point. Retesting the
 	// same wire does not silently withdraw the enterprise's existing grant.
@@ -147,7 +163,7 @@ func (s *PlatformChannels) mediaProof(ctx context.Context, t textTestTarget, rat
 	if t.presetImage() {
 		plan := f.PlatformVerification.TextTest.PresetImage
 		if !plan.Matches(m.Provider, t.model, t.ability) || rate != nil && rate.Preset != plan {
-			return "", "", nil
+			return mediaEvidence{}, nil
 		}
 		base := m.BaseURL
 		if m.OrganizationID != cred.PlatformOwner {
@@ -155,22 +171,29 @@ func (s *PlatformChannels) mediaProof(ctx context.Context, t textTestTarget, rat
 		}
 		wire, ok := governed.NewPresetImageProbe(plan, base)
 		if !ok || f.InputHash != wire.Digest() {
-			return "", "", nil
+			return mediaEvidence{}, nil
 		}
 		frozen, _ = json.Marshal([]any{plan, d.PresetImageProtocol})
 	} else if t.openAIImageTest() {
 		e := f.PlatformVerification.TextTest
 		if e.ImageSnapshot == "" || rate != nil && (!rate.ImageCandidate || e.ImageSnapshot != rate.Snapshot || e.ImageRates != openAIImageRates(*rate)) {
-			return "", "", nil
+			return mediaEvidence{}, nil
 		}
 		wire, ok := governed.NewAbilityProbe(m.Provider, m.BaseURL, t.model, e.ImageSnapshot, t.ability)
 		if !ok || f.InputHash != wire.Digest() {
-			return "", "", nil
+			return mediaEvidence{}, nil
 		}
 		frozen, _ = json.Marshal([]any{e.ImageRates, e.ImageSnapshot, d.OpenAIAbilityImageProtocol})
 	}
-	return ai.ScopedCommandID("ability-", "ability-proof-v1", m.OrganizationID, m.ConnectionID, string(identity)+string(frozen)), f.ConfigurationVersion, nil
+	proof := ai.ScopedCommandID("ability-", "ability-proof-v1", m.OrganizationID, m.ConnectionID, string(identity)+string(frozen))
+	return mediaEvidence{proof: proof, version: f.ConfigurationVersion}, nil
 }
+
+func (t textTestTarget) unconfirmedVision(r testrates.Observation) bool {
+	return t.ability == "vision" && t.meta.Provider == "openai" && r.Provider == t.meta.Provider && r.Model == t.model &&
+		r.Snapshot == "" && r.ConfirmedSnapshot == ""
+}
+
 func (s *PlatformChannels) permitsAbilityPublication(ctx context.Context, kind string, rate testrates.Observation) bool {
 	if rate.Preset.Provider != "" {
 		p := rate.Preset
@@ -254,8 +277,7 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 	imageOnly := hint != (DirectoryHint{}) && !hint.Text && !hint.Vision || m.OwnedGRSaiImageAccount()
 	if m.Provider == "bailian" || m.Provider == "openai" || ai.PresetImageProvider(m.Provider) {
 		for _, kind := range []string{"generation", "editing", "vision"} {
-			candidate := t
-			candidate = s.withAbility(candidate, kind)
+			candidate := s.withAbility(t, kind)
 			a := AccountAbility{Ability: kind, Organizations: []string{}}
 			var openedProof string
 			for _, g := range publication.Grants {
@@ -264,13 +286,18 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 					a.Organizations = append(a.Organizations, g.Organization)
 				}
 			}
-			if kind == "vision" && imageOnly && !hint.Vision && len(a.Organizations) == 0 {
+			if kind == "vision" && imageOnly && !hint.Vision && len(a.Organizations) == 0 && s.abilityRateEvidence(ctx, candidate) == "" {
 				continue
 			}
 			rate, why := p.rates.ResolveAbility(ctx, m.Provider, model, kind, canReadPrices)
+			// A settled test can survive a missing document. Only the normal
+			// current-price path below can populate Verified and Proof.
+			if why == "price-missing" || why == "price-unavailable" {
+				a.PricePending = s.abilityRateEvidence(ctx, candidate) != ""
+			}
 			if rate.ImageCandidate {
 				imageOnly = true
-				if rate.ImageTokens != (testrates.ImageTokenRate{}) {
+				if !a.PricePending && rate.ImageTokens != (testrates.ImageTokenRate{}) {
 					a.ImageTokens = &rate.ImageTokens
 					a.Currency = "USD"
 				}
@@ -281,7 +308,7 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 				}
 				// A failed attempt at finding an image or vision price
 				// is not evidence that the model supports that modality.
-				if len(a.Organizations) == 0 && !rate.ImageCandidate {
+				if !a.PricePending && len(a.Organizations) == 0 && !rate.ImageCandidate {
 					continue
 				}
 				a.Reason = "price-missing"
@@ -308,10 +335,15 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 					a.Reason = "image-fx-unavailable"
 				}
 				if reason == "" {
-					a.Proof, err = s.abilityProof(ctx, candidate, &rate)
+					evidence, err := s.mediaEvidence(ctx, candidate, &rate)
 					if err != nil {
 						return zero, err
 					}
+					if evidence.snapshotPending {
+						a.PricePending, a.Reason = true, "price-missing"
+						a.Input, a.Output, a.Currency = 0, 0, ""
+					}
+					a.Proof = evidence.proof
 					a.Verified = a.Proof != ""
 				}
 			}
@@ -348,11 +380,15 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 			}
 		}
 	}
+	v.Text = hint.Text
+	v.projectHints(hint)
+	if owned {
+		v.projectOwnedTextPrice(ctx, s, t, op)
+		v.Text = v.Text || v.TextPricePending || v.TextRate != nil
+	}
 	if !live(ctx) {
 		return zero, d.ErrConflict
 	}
-	v.Text = hint.Text
-	v.projectHints(hint)
 	return v, nil
 }
 

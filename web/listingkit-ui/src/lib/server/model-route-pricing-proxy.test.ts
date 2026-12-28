@@ -74,6 +74,48 @@ it.each(["platform-channels","managed-channels"])("binds %s media offers and res
   expect(await (await post()).json()).toEqual({code:"OUTCOME_UNKNOWN"});
  }
 });
+it.each(["managed-channels","platform-channels"])("binds %s price recovery to one authorized capability and exact account version",async family=>{
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",model="future/model",owned=family==="managed-channels";
+ const path="/"+family+"/"+connectionId+"/abilities?model=future%2Fmodel";
+ const read=(query="",extra={})=>proxyModelRoutePricing(request(undefined,{"X-Expected-Member-ID":"m",...extra},path+query,"GET"),"token","maintainer");
+ const target={organizationId:"org-a",actorId:"maintainer",memberId:"m",connectionId,model,modelVersion:"v1",credentialRevision:"2"};
+ const suffix="&credentialRevision=2&modelVersion=v1&recover=",query=suffix+"vision";
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ for(const invalid of ["&recover=editing",suffix+"commerce-action-v2",query+"&recover=editing",query+"&extra=1",query.replace("=2","=02"),...owned?[]:[suffix+"text"]])
+  expect((await read(invalid)).status).toBe(400);
+ expect((await read(query,{purpose:"prefetch"})).status).toBe(403);
+ expect((await read(query,{Origin:"https://other.test"})).status).toBe(403);
+ expect(fetch).not.toHaveBeenCalled();
+ const longModel="x"+"/".repeat(127),longVersion="v".repeat(96);
+ const search=new URLSearchParams({model:longModel,recover:"vision",credentialRevision:"2",modelVersion:longVersion});
+ expect(search.toString().length).toBeGreaterThan(512);
+ fetch.mockResolvedValueOnce(Response.json({...target,model:longModel,modelVersion:longVersion,ability:"vision",status:"pending"}));
+ const long=request(undefined,{"X-Expected-Member-ID":"m"},"/"+family+"/"+connectionId+"/abilities?"+search,"GET");
+ expect((await proxyModelRoutePricing(long,"token","maintainer")).status).toBe(200);
+ for(const ability of ["vision","generation","editing",...owned?["text"]:[]]){
+  fetch.mockResolvedValueOnce(Response.json({...target,ability,status:"current"}));
+  expect((await read(suffix+ability)).status).toBe(200);
+  expect(fetch).toHaveBeenLastCalledWith(expect.stringContaining(path+suffix+ability),expect.objectContaining({method:"GET",cache:"no-store"}));
+ }
+ for(const invalid of [{ability:"generation"},{actorId:"other"},{organizationId:"other"},{memberId:"other"},{model:"other"},{modelVersion:"v2"},
+   {credentialRevision:"3"},{connectionId:connectionId.replace("92ff","11ff")},{status:"verified"},{proof:"proof"}]){
+  fetch.mockResolvedValueOnce(Response.json({...target,ability:"vision",status:"pending",...invalid}));
+  expect((await read(query)).status).toBe(502);
+ }
+ const pending={ability:"vision",organizations:[],verified:false,pricePending:true,reason:"price-missing"};
+ const details={...target,revision:"NONE",text:true,abilities:[pending]};
+ fetch.mockResolvedValueOnce(Response.json(details));
+ expect((await read()).status).toBe(200);
+ for(const invalid of [{verified:true},{proof:"proof"},{reason:"over-limit"}]){
+  fetch.mockResolvedValueOnce(Response.json({...details,abilities:[{...pending,...invalid}]}));
+  expect((await read()).status).toBe(502);
+ }
+ for(const extra of [{textPricePending:true},{textRate:{currency:"USD",inputText:250000,outputText:750000}}]){
+  fetch.mockResolvedValueOnce(Response.json({...details,...extra}));
+  expect((await read()).status).toBe(owned?200:502);
+ }
+});
+
 it("validates media publication identity, the specific model, revisions and individual grants",async()=>{
  const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",model="future/model",key="70c77e2d-929d-4afb-87fc-23962790c619";
  const path="/platform-channels/"+connectionId+"/abilities",headers={"Idempotency-Key":key,"X-Expected-Member-ID":"m"};

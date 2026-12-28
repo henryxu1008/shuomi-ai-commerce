@@ -22,8 +22,8 @@ func (s *PlatformChannels) testVerified(ctx context.Context, t textTestTarget, r
 		q, err := s.commerceTestQualification(ctx, t, "")
 		return q.BoundEvidenceVersion != "", err
 	case t.ability != "":
-		proof, err := s.abilityProof(ctx, t, rate)
-		return proof != "", err
+		evidence, err := s.mediaEvidence(ctx, t, rate)
+		return evidence.proof != "" || evidence.snapshotPending, err
 	case t.meta.OrganizationID != cred.PlatformOwner:
 		proof, err := s.ownedTextEvidence(ctx, t, nil)
 		if errors.Is(err, d.ErrNotFound) {
