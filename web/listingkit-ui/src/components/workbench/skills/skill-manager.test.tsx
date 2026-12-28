@@ -1,7 +1,7 @@
 import {installCreationLocks} from "../resources/creation-lock.fixture";
 import {afterEach,beforeAll,beforeEach,expect,it,vi} from "vitest";
 import {webcrypto} from "node:crypto";
-import {cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
+import {act,cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
 import {SkillManagerTrigger,SkillManager} from "./skill-manager";
 import {skillRequest,SkillError} from "@/lib/api/skill";
 import {parseSkillLaunch} from "@/lib/contracts/skill-launch";
@@ -9,6 +9,250 @@ vi.mock("@/lib/api/skill",async original=>({...await original<typeof import("@/l
 beforeAll(()=>{HTMLDialogElement.prototype.showModal=function(){this.setAttribute("open","")};HTMLDialogElement.prototype.close=function(){this.removeAttribute("open")}});
 beforeEach(()=>{installCreationLocks();vi.stubGlobal("crypto",webcrypto)});
 afterEach(()=>{cleanup();vi.clearAllMocks();vi.unstubAllGlobals();sessionStorage.clear();localStorage.clear();Reflect.deleteProperty(navigator,"locks")});
+const originalId="11111111-1111-4111-8111-111111111111";
+function lostSkillWrites(state="ENABLED",access?:{allowed:boolean;deniedOn?:number;sourceReads?:string[];editAllowed?:boolean}){
+ const version={skill:{id:originalId,owner:access?{kind:"ORGANIZATION",id:"team-a"}:{kind:"USER",id:"member"},creator:access?"other-author":"member",headVersion:9,revision:12},version:7,state,
+  package:{name:"original",displayName:"甲技能",description:"原说明",target:"product-title",digest:"a".repeat(64),files:[{path:"SKILL.md",text:"原正文"}]}};
+ const item={version,canUse:true,canCopy:true,canExport:true,canEdit:true,canPublish:true};
+ const writes:{path:string;key:string|null;revision:string|null;body:unknown}[]=[];
+ vi.mocked(skillRequest).mockImplementation(async(_scope,path,_schema,init)=>{
+  if(init?.method==="POST"||init?.method==="PUT"){
+   const headers=new Headers(init.headers);
+   writes.push({path,key:headers.get("Idempotency-Key"),revision:headers.get("If-Match"),body:JSON.parse(String(init.body))});
+   if(writes.length===access?.deniedOn)throw new SkillError("SKILL_FORBIDDEN");
+   throw new SkillError("OUTCOME_UNKNOWN",true);
+  }
+  if(access&&path.includes("/versions/")){access.sourceReads?.push(path);if(!access.allowed)throw new SkillError("SKILL_FORBIDDEN")}
+  const projection={...item,canEdit:access?.editAllowed??true,canPublish:access?.editAllowed??true};
+  return path.endsWith("/info")?{available:true,canCreate:true,reason:""}:
+   path.endsWith("/admission")?{policy:{allowPersonal:false,revision:"17"},canConfigure:access?.allowed??true}:
+   path.endsWith("/versions")?{items:[version]}:path.includes("/versions/")?projection:{items:access?.allowed===false?[]:[projection],nextCursor:""};
+ });
+ return writes;
+}
+const actor={userId:"member",organizationId:"team-a"};
+const skillButton=(name:string|RegExp)=>screen.getByRole("button",{name});
+async function expectOriginalRetry(writes:ReturnType<typeof lostSkillWrites>){
+ fireEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
+ await waitFor(()=>expect(writes).toHaveLength(2));
+ expect(writes[1]).toEqual(writes[0]);
+ expect(writes[0].key).toBeTruthy();
+}
+
+it.each([
+ ["ENABLED","撤销该版本","revoke","撤销"],["ENABLED","停用该版本","disable","停用"],
+ ["DISABLED","启用该版本","enable","启用"],["DRAFT","发布该版本","publish","发布"],
+])("identifies %s %s after closing the original detail and only resends that version",async(state,label,action,verb)=>{
+ const writes=lostSkillWrites(state);
+ render(<SkillManager scope={actor} home="personal" presentation="page"/>);
+ fireEvent.click(await screen.findByRole("button",{name:/甲技能/}));
+ fireEvent.click(await screen.findByRole("button",{name:label}));
+ await screen.findByRole("button",{name:"核实原操作"});
+ fireEvent.click(within(screen.getByRole("dialog")).getByRole("button",{name:"关闭"}));
+ const retry=skillButton("核实原操作");
+ expect(retry.parentElement).toHaveTextContent(verb);
+ expect(retry.parentElement).toHaveTextContent("甲技能");
+ expect(retry.parentElement).toHaveTextContent("v7");
+ expect(retry.parentElement).toHaveTextContent(originalId);
+ expect(writes[0]).toMatchObject({path:"personal/"+originalId+"/versions/7/"+action,revision:'"12"',body:{}});
+ await expectOriginalRetry(writes);
+});
+
+it("shows the original enterprise policy change and revision while recovering",async()=>{
+ const writes=lostSkillWrites();
+ render(<SkillManager scope={actor} home="organization" canConfigure presentation="page"/>);
+ fireEvent.click(await screen.findByRole("button",{name:"允许个人技能"}));
+ const retry=await screen.findByRole("button",{name:"核实原操作"});
+ expect(retry.parentElement).toHaveTextContent("允许个人技能");
+ expect(retry.parentElement).toHaveTextContent("team-a");
+ expect(retry.parentElement).toHaveTextContent("17");
+ await expectOriginalRetry(writes);
+ expect(writes[0]).toMatchObject({path:"organization/admission",revision:'"17"',body:{allowPersonal:true}});
+});
+
+it.each(["admission","publish"] as const)("preserves the original %s after a denied recheck and waits for exact access to return",async kind=>{
+ const access={allowed:true,deniedOn:2,sourceReads:[] as string[]},writes=lostSkillWrites("DRAFT",access);
+ render(<SkillManager scope={actor} home="organization" canConfigure presentation="page"/>);
+ if(kind==="publish")fireEvent.click(await screen.findByRole("button",{name:/甲技能/}));
+ fireEvent.click(await screen.findByRole("button",{name:kind==="publish"?"发布该版本":"允许个人技能"}));
+ const verify=await screen.findByRole("button",{name:"核实原操作"});
+ access.allowed=false;
+ fireEvent.click(verify);
+ await screen.findByRole("button",{name:"重新读取技能权限"});
+ expect(screen.queryByRole("button",{name:"核实原操作"})).toBeNull();
+ fireEvent.click(skillButton("重新读取技能权限"));
+ await screen.findByRole("button",{name:"重新读取技能权限"});
+ expect(writes).toHaveLength(2);
+ expect(document.body.textContent).not.toContain("甲技能");
+ expect(screen.queryByRole("button",{name:"核实原操作"})).toBeNull();
+ access.allowed=true;
+ fireEvent.click(skillButton("重新读取技能权限"));
+ fireEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
+ await waitFor(()=>expect(writes).toHaveLength(3));
+ expect(writes[0].key).toBeTruthy();
+ expect(writes[0].revision).toBe(kind==="publish"?'"12"':'"17"');
+ expect(writes).toEqual(Array(3).fill(writes[0]));
+});
+
+it("does not show a pending private team version on reopen just because this user can still create skills",async()=>{
+ const access={allowed:true,sourceReads:[] as string[]},writes=lostSkillWrites("DRAFT",access);
+ render(<SkillManagerTrigger scope={actor} space="organization" canConfigure/>);
+ fireEvent.click(skillButton("团队技能"));
+ fireEvent.click(await screen.findByRole("button",{name:/甲技能/}));
+ fireEvent.click(await screen.findByRole("button",{name:"保存为新版本"}));
+ fireEvent.change(screen.getByLabelText("文件内容"),{target:{value:"PRIVATE_TEAM_NEW_VERSION"}});
+ fireEvent.click(skillButton("保存技能版本"));
+ await screen.findByRole("button",{name:"核实原操作"});
+ fireEvent.click(skillButton("关闭"));
+ access.allowed=false;
+ fireEvent.click(skillButton("团队技能"));
+ await screen.findByRole("button",{name:"重新读取技能权限"});
+ expect(access.sourceReads).toEqual(Array(2).fill("organization/"+originalId+"/versions/7"));
+ expect(document.body.textContent).not.toMatch(/PRIVATE_TEAM_NEW_VERSION|甲技能|原正文/);
+ expect(screen.queryByRole("button",{name:"核实原操作"})).toBeNull();
+ expect(writes).toHaveLength(1);
+ access.allowed=true;
+ fireEvent.click(skillButton("重新读取技能权限"));
+ const retry=await screen.findByRole("button",{name:"核实原操作"});
+ expect(retry.parentElement).toHaveTextContent("PRIVATE_TEAM_NEW_VERSION");
+ await expectOriginalRetry(writes);
+});
+
+it.each(["save","lifecycle"] as const)("rechecks a readable team source after losing write rights, without showing unsaved version text: %s",async action=>{
+ const access={allowed:true,editAllowed:true},writes=lostSkillWrites("ENABLED",access);
+ render(<SkillManagerTrigger scope={actor} space="organization" canConfigure/>);
+ fireEvent.click(skillButton("团队技能"));
+ fireEvent.click(await screen.findByRole("button",{name:/甲技能/}));
+ if(action==="save"){
+  fireEvent.click(await screen.findByRole("button",{name:"保存为新版本"}));
+  fireEvent.change(screen.getByLabelText("文件内容"),{target:{value:"UNSAVED_TEAM_VERSION"}});
+  fireEvent.click(skillButton("保存技能版本"));
+ }else fireEvent.click(await screen.findByRole("button",{name:"停用该版本"}));
+ await screen.findByRole("button",{name:"核实原操作"});
+ if(action==="lifecycle")fireEvent.click(within(screen.getByRole("dialog",{name:"甲技能"})).getByRole("button",{name:"关闭"}));
+ fireEvent.click(skillButton("关闭"));
+ access.editAllowed=false;
+ fireEvent.click(skillButton("团队技能"));
+ const verify=await screen.findByRole("button",{name:"核实原操作"});
+ expect(verify.parentElement).toHaveTextContent("甲技能");
+ expect(document.body.textContent).not.toContain("UNSAVED_TEAM_VERSION");
+ expect(screen.queryByText("查看原提交内容和权限")).toBeNull();
+ await expectOriginalRetry(writes);
+});
+
+it("does not retain an initially denied admission write as an unknown result",async()=>{
+ const access={allowed:true,deniedOn:1},writes=lostSkillWrites("DRAFT",access);
+ render(<SkillManager scope={actor} home="organization" canConfigure presentation="page"/>);
+ fireEvent.click(await screen.findByRole("button",{name:"允许个人技能"}));
+ await screen.findByRole("alert");
+ expect(screen.queryByRole("button",{name:"核实原操作"})).toBeNull();
+ expect(skillButton("允许个人技能")).toBeEnabled();
+ expect(writes).toHaveLength(1);
+});
+
+it.each([false,true])("does not save A while importing B or change its frozen retry, reference=%s",async reference=>{
+ const writes=lostSkillWrites();
+ const held=Promise.withResolvers<string>();
+ render(<SkillManager scope={actor} home="personal" presentation="page"/>);
+ fireEvent.click(await screen.findByRole("button",{name:"新建技能"}));
+ fireEvent.change(screen.getByLabelText("方法内容"),{target:{value:"ORIGINAL_A"}});
+ const input=screen.getByLabelText(reference?"添加参考文本或模板":"导入 SKILL.md / 文本包");
+ const submit=skillButton("保存技能版本");
+ fireEvent.change(input,{target:{files:[{name:reference?"sample.md":"SKILL.md",size:8,text:()=>held.promise}]}});
+ fireEvent.submit(submit.closest("form")!);
+ await act(async()=>held.resolve("OTHER_B"));
+ await waitFor(()=>expect(submit).toBeEnabled());
+ expect(writes).toHaveLength(0);
+ expect(screen.getByDisplayValue("OTHER_B")).toBeVisible();
+ fireEvent.click(submit);
+ await screen.findByRole("button",{name:"核实原操作"});
+ expect(input).toBeDisabled();
+ expect(screen.getByDisplayValue("OTHER_B")).toBeDisabled();
+ expect(JSON.stringify(writes[0].body)).toContain("OTHER_B");
+ expect(JSON.stringify(writes[0].body).includes("ORIGINAL_A")).toBe(reference);
+ await expectOriginalRetry(writes);
+});
+
+it("keeps the exact source, editable package and rights for a pending new version after reopening",async()=>{
+ const writes=lostSkillWrites();
+ render(<SkillManagerTrigger scope={actor} space="personal"/>);
+ fireEvent.click(skillButton("我的技能"));
+ fireEvent.click(await screen.findByRole("button",{name:/甲技能/}));
+ fireEvent.click(await screen.findByRole("button",{name:"保存为新版本"}));
+ fireEvent.change(screen.getByLabelText("文件内容"),{target:{value:"NEW_VERSION_BODY"}});
+ fireEvent.click(skillButton("保存技能版本"));
+ await screen.findByRole("button",{name:"核实原操作"});
+ fireEvent.click(skillButton("关闭"));fireEvent.click(skillButton("我的技能"));
+ const retry=await screen.findByRole("button",{name:"核实原操作"});
+ expect(retry.parentElement).toHaveTextContent(/新版本.*甲技能.*v7/);
+ expect(retry.parentElement).toHaveTextContent("NEW_VERSION_BODY");
+ expect(retry.parentElement).toHaveTextContent("不允许复制");
+ await expectOriginalRetry(writes);
+ expect(writes[0]).toMatchObject({path:"personal/"+originalId+"/versions",revision:'"12"',body:{files:[{path:"SKILL.md",text:"NEW_VERSION_BODY"}],allowCopy:false,allowExport:false}});
+});
+
+it("hides the pending save when the team cannot be read on reopen and allows the original after access returns",async()=>{
+ const writes=lostSkillWrites();
+ render(<SkillManagerTrigger scope={actor} space="organization" canConfigure/>);
+ fireEvent.click(skillButton("团队技能"));
+ fireEvent.click(await screen.findByRole("button",{name:"新建技能"}));
+ fireEvent.change(screen.getByLabelText("方法内容"),{target:{value:"UNCONFIRMED_TEAM_INPUT"}});
+ fireEvent.click(skillButton("保存技能版本"));
+ await screen.findByRole("button",{name:"核实原操作"});
+ fireEvent.click(skillButton("关闭"));
+ vi.mocked(skillRequest).mockRejectedValueOnce(new SkillError("SKILL_FORBIDDEN"));
+ await act(async()=>fireEvent.click(skillButton("团队技能")));
+ await screen.findByRole("alert");
+ expect(document.body.textContent).not.toContain("UNCONFIRMED_TEAM_INPUT");
+ expect(screen.queryByRole("button",{name:"核实原操作"})).toBeNull();
+ expect(writes).toHaveLength(1);
+ fireEvent.click(skillButton("关闭"));fireEvent.click(skillButton("团队技能"));
+ const retry=await screen.findByRole("button",{name:"核实原操作"});
+ expect(retry.parentElement).toHaveTextContent("UNCONFIRMED_TEAM_INPUT");
+ await expectOriginalRetry(writes);
+});
+
+it.each(["AUTHENTICATION_REQUIRED","IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED"])("suspends the original save after %s until the same team can be read again",async code=>{
+ const writes=lostSkillWrites();
+ render(<SkillManagerTrigger scope={actor} space="organization" canConfigure/>);
+ fireEvent.click(skillButton("团队技能"));
+ fireEvent.click(await screen.findByRole("button",{name:"新建技能"}));
+ fireEvent.change(screen.getByLabelText("方法内容"),{target:{value:"TEAM_ONLY_CONTENT"}});
+ fireEvent.click(skillButton("保存技能版本"));
+ const retry=await screen.findByRole("button",{name:"核实原操作"});
+ vi.mocked(skillRequest).mockRejectedValueOnce(new SkillError(code));
+ fireEvent.click(retry);
+ await screen.findByRole("alert");
+ expect(document.body.textContent).not.toContain("TEAM_ONLY_CONTENT");
+ expect(screen.queryByLabelText("方法内容")).toBeNull();
+ expect(screen.queryByRole("button",{name:/甲技能|核实原操作/})).toBeNull();
+ fireEvent.click(skillButton("重新读取技能权限"));
+ const restored=await screen.findByRole("button",{name:"核实原操作"});
+ expect(restored.parentElement).toHaveTextContent("TEAM_ONLY_CONTENT");
+ expect(writes).toHaveLength(1);
+ await expectOriginalRetry(writes);
+});
+
+it("discards a slow import across close and reopen, including during an unknown save",async()=>{
+ const writes=lostSkillWrites();
+ const held=Promise.withResolvers<string>();
+ render(<SkillManagerTrigger scope={actor} space="personal"/>);
+ fireEvent.click(skillButton("我的技能"));
+ fireEvent.click(await screen.findByRole("button",{name:"新建技能"}));
+ fireEvent.change(screen.getByLabelText("导入 SKILL.md / 文本包"),{target:{files:[{name:"SKILL.md",size:8,text:()=>held.promise}]}});
+ fireEvent.click(skillButton("关闭"));fireEvent.click(skillButton("我的技能"));
+ await waitFor(()=>expect(skillButton("新建技能")).toBeEnabled());
+ fireEvent.click(skillButton("新建技能"));
+ fireEvent.change(screen.getByLabelText("方法内容"),{target:{value:"NEW_SESSION"}});
+ fireEvent.click(skillButton("保存技能版本"));
+ await screen.findByRole("button",{name:"核实原操作"});
+ await act(async()=>held.resolve("OLD_IMPORT"));
+ expect(screen.queryByDisplayValue("OLD_IMPORT")).toBeNull();
+ expect(screen.getByDisplayValue("NEW_SESSION")).toBeDisabled();
+ await expectOriginalRetry(writes);
+ expect(JSON.stringify(writes[0].body)).toContain("NEW_SESSION");
+});
+
 it("imports the saved Python entry and manifest together without executing them",async()=>{
  vi.mocked(skillRequest).mockImplementation(async(_scope,path)=>path.endsWith("/info")?{available:true,canCreate:true,reason:""}:path.endsWith("/validate")?{valid:true,name:"saved-title",description:"Format title",digest:"a".repeat(64),fileCount:3}:{items:[],nextCursor:""});
  render(<SkillManager scope={{userId:"actor"}} home="personal" initialSpace="personal" presentation="page"/>);

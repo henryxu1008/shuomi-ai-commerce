@@ -1,7 +1,7 @@
 import {afterEach,beforeAll,beforeEach,expect,it,vi} from "vitest";
 import {webcrypto} from "node:crypto";
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
-import {SkillManager} from "./skill-manager";
+import {SkillManager,SkillManagerTrigger} from "./skill-manager";
 beforeAll(()=>{HTMLDialogElement.prototype.showModal=function(){this.setAttribute("open","")};HTMLDialogElement.prototype.close=function(){this.removeAttribute("open")}});
 beforeEach(()=>{vi.stubGlobal("crypto",webcrypto)});
 afterEach(()=>{cleanup();vi.clearAllMocks();vi.unstubAllGlobals();sessionStorage.clear()});
@@ -134,7 +134,9 @@ it("personal sharing preserves consent and the same key after dismissal, lost re
  expect(writes[1]).toEqual(writes[0]);
  expect(writes[1].body).toMatchObject({consent:true,skillId:id,version:2});
  await screen.findByText("当前身份无权操作该技能。");
- fireEvent.click(screen.getByRole("button",{name:"核实原操作"}));
+ expect(screen.queryByRole("button",{name:"核实原操作"})).toBeNull();
+ fireEvent.click(screen.getByRole("button",{name:"重新读取技能权限"}));
+ fireEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
  await waitFor(()=>expect(writes).toEqual([writes[0],writes[0],writes[0]]));
 });
 
@@ -149,4 +151,95 @@ it("can verify the original decision without retaining private contents",async()
  fireEvent.click(retry);
  await waitFor(()=>expect(writes).toHaveLength(2));
  expect(writes[1]).toBe(writes[0]);
+});
+
+it.each(["receipt","no-receipt","permission-invalid","first-invalid","wrong-owner","destination-denied"] as const)("rechecks a revoked personal source's original sharing request without granting new copy rights: %s",async outcome=>{
+ const writes:{path:string;key:string|null;body:unknown;user:string|null;organization:string|null}[]=[];
+ const reads:string[]=[];
+ const owner={userId:"user",organizationId:"org-a"};
+ let committed:typeof writes[number]|undefined,revoked=false;
+ const projection=()=>({version:{...v,allowExport:true,state:revoked?"REVOKED":"ENABLED"},canUse:!revoked,canCopy:!revoked,canExport:true,canEdit:true,canPublish:true});
+ vi.stubGlobal("fetch",vi.fn(async(path:string,init:RequestInit)=>{
+  const headers=new Headers(init.headers);
+  if(init.method==="POST"){
+   const command={path,key:headers.get("Idempotency-Key"),body:JSON.parse(String(init.body)),user:headers.get("X-Expected-User-ID"),organization:headers.get("X-Expected-Organization-ID")};
+   writes.push(command);
+   if(writes.length===1){
+    if(outcome==="first-invalid")return Response.json({code:"SKILL_INVALID"},{status:400});
+    if(outcome==="receipt"||outcome==="permission-invalid")committed=command;
+    return Response.json({code:"OUTCOME_UNKNOWN"},{status:503});
+   }
+   if(outcome==="permission-invalid"&&writes.length===2)return Response.json({code:"SKILL_INVALID"},{status:400});
+   if(committed&&JSON.stringify(command)===JSON.stringify(committed))return Response.json(share);
+   return Response.json({code:"SKILL_FORBIDDEN"},{status:403});
+  }
+  if(path.endsWith("/info")){
+   reads.push(path);
+   if(revoked&&outcome==="destination-denied"&&path.endsWith("/organization/info"))return Response.json({code:"ORGANIZATION_ACCESS_REVOKED"},{status:403});
+   return Response.json(info);
+  }
+  if(path.endsWith("/versions/2")){
+   reads.push(path);
+   const item=projection();
+   if(revoked&&outcome==="wrong-owner")return Response.json({...item,version:{...item.version,skill:{...item.version.skill,owner:{kind:"USER",id:"other"}}}});
+   return Response.json(item);
+  }
+  if(path.endsWith("/versions"))return Response.json({items:[projection().version]});
+  return Response.json({items:[projection()],nextCursor:""});
+ }));
+ render(<SkillManagerTrigger scope={owner} space="personal"/>);
+ fireEvent.click(screen.getByRole("button",{name:"我的技能"}));
+ fireEvent.click(await screen.findByRole("button",{name:/原客户商品方法/}));
+ const sourceDialog=await screen.findByRole("dialog",{name:"原客户商品方法"});
+ fireEvent.click(within(sourceDialog).getByRole("checkbox"));
+ fireEvent.click(within(sourceDialog).getByRole("button",{name:"提交指定版本给当前企业"}));
+ if(outcome==="first-invalid"){
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("button",{name:"核实原操作"})).toBeNull();
+  expect(within(sourceDialog).getByRole("button",{name:"提交指定版本给当前企业"})).toBeEnabled();
+  expect(writes).toHaveLength(1);
+  return;
+ }
+ await screen.findByRole("button",{name:"核实原操作"});
+ fireEvent(sourceDialog,new Event("cancel",{cancelable:true}));
+ fireEvent.click(screen.getByRole("button",{name:"关闭"}));
+ revoked=true;
+ fireEvent.click(screen.getByRole("button",{name:"我的技能"}));
+ if(outcome==="wrong-owner"||outcome==="destination-denied"){
+  const refresh=await screen.findByRole("button",{name:"重新读取技能权限"});
+  expect(refresh.parentElement).not.toHaveTextContent("原客户商品方法");
+  expect(document.body.textContent).not.toContain(v.package.files[0].text);
+  expect(screen.queryByRole("button",{name:"核实原操作"})).toBeNull();
+  expect(writes).toHaveLength(1);
+  return;
+ }
+ const retry=await screen.findByRole("button",{name:"核实原操作"});
+ expect(retry.parentElement).toHaveTextContent("原客户商品方法");
+ expect(retry.parentElement).not.toHaveTextContent(v.package.files[0].text);
+ expect(screen.getByRole("button",{name:"新建技能"})).toBeDisabled();
+ expect(screen.queryByRole("button",{name:"提交指定版本给当前企业"})).toBeNull();
+ expect(reads.filter(path=>path.endsWith("/personal/"+id+"/versions/2"))).toHaveLength(2);
+ expect(reads.filter(path=>path.endsWith("/organization/info"))).toHaveLength(1);
+ fireEvent.click(retry);
+ await waitFor(()=>expect(writes).toHaveLength(2));
+ expect(writes[1]).toEqual(writes[0]);
+ expect(writes[0]).toMatchObject({path:"/api/workbench/skills/organization/shares",key:expect.any(String),user:owner.userId,organization:owner.organizationId,body:{skillId:id,version:2,digest:v.package.digest,consent:true}});
+ if(outcome==="receipt"){
+  await screen.findByText(/操作已保存/);
+  fireEvent.click(await screen.findByRole("button",{name:/原客户商品方法/}));
+  await screen.findByRole("dialog",{name:"原客户商品方法"});
+  expect(screen.queryByRole("button",{name:"提交指定版本给当前企业"})).toBeNull();
+  expect(writes).toHaveLength(2);
+ }else{
+  await screen.findByRole("alert");
+  expect(screen.queryByText(/操作已保存/)).toBeNull();
+  expect(screen.queryByRole("button",{name:"核实原操作"})).toBeNull();
+  expect(screen.getByRole("button",{name:"重新读取技能权限"})).toBeEnabled();
+  if(outcome==="permission-invalid"){
+   fireEvent.click(screen.getByRole("button",{name:"重新读取技能权限"}));
+   fireEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
+   await screen.findByText(/操作已保存/);
+   expect(writes).toEqual(Array(3).fill(writes[0]));
+  }
+ }
 });
