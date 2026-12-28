@@ -46,7 +46,7 @@ func (s *PlatformChannels) testVerified(ctx context.Context, t textTestTarget, r
 	if !p.matchesPlatformTextTest(t, f) {
 		return false, nil
 	}
-	if snapshot := f.PlatformVerification.TextTest.TextSnapshot; snapshot != "" && rate != nil && snapshot != textSnapshot(*rate) {
+	if rate != nil && snapshotChanged(f.PlatformVerification.TextTest.TextSnapshot, *rate) {
 		return false, nil
 	}
 	if t.enterpriseOpenAI && p.cfg.EnterpriseRates {
@@ -59,7 +59,7 @@ func (s *PlatformChannels) testVerified(ctx context.Context, t textTestTarget, r
 		a := findAuto(book.Payload.PlatformPrices, m.ConnectionID, t.model)
 		if a != nil && a.ModelVersion == t.version && a.CredentialRevision == m.Revision {
 			if a.OpenAIProtocol == ai.PlatformOpenAITextPolicy {
-				return rate == nil || a.OpenAISnapshot == rate.Snapshot, nil
+				return rate == nil || rate.ConfirmedSnapshot == "" && rate.Snapshot == "" || a.OpenAISnapshot == rate.Snapshot, nil
 			}
 			if book.PublishedAt.After(f.FinishedAt) {
 				return false, nil

@@ -93,6 +93,9 @@ func (s *PlatformChannels) ProjectPendingTextPrices(ctx context.Context, op Plat
 			if err != nil || proof == nil {
 				continue
 			}
+			if rate, ok := s.TextTests.rates.Current(t.meta.Provider, t.model, time.Now().UTC()); ok && snapshotChanged(proof.TextSnapshot, rate) {
+				continue
+			}
 			link, err := readPriceLink(ctx, s.Reader, t, row.Connection.Registration.Template)
 			if err == nil && link.unpriced(t.model) {
 				rows[i].PendingTextPrices = append(rows[i].PendingTextPrices, PendingTextPrice{t.model, t.version})
@@ -109,13 +112,18 @@ func textSnapshot(rate testrates.Observation) string {
 	return rate.Model
 }
 
-// Old facts contain only the offer identifier. Reconstruct it exactly for
+// An omitted snapshot in a public document is not a confirmed alias change.
+func snapshotChanged(previous string, rate testrates.Observation) bool {
+	return previous != "" && rate.ConfirmedSnapshot != "" && previous != rate.ConfirmedSnapshot
+}
+
+// Without both explicit snapshots, require the exact old offer identifier for
 // comparison, never use an expired observation to write or authorize a price.
 func (p *TextTests) matchesPriceSnapshot(t textTestTarget, e *ai.TextTestEvidence, rate testrates.Observation) bool {
 	if !t.enterpriseOpenAI {
 		return true
 	}
-	if e.TextSnapshot != "" {
+	if e.TextSnapshot != "" && rate.ConfirmedSnapshot != "" {
 		return textSnapshot(rate) == e.TextSnapshot
 	}
 	rate.Until = e.Expires
@@ -168,7 +176,7 @@ func (s *PlatformChannels) RecoverTextPrice(ctx context.Context, op PlatformOpen
 		return v, d.ErrInvalid
 	}
 	p := s.TextTests
-	state := func() (textTestTarget, string) {
+	readState := func() (textTestTarget, string) {
 		t, err := s.textTestTarget(ctx, conn, in.Model)
 		if err != nil || t.meta.Revision != revision || !p.recoverable(t) {
 			return t, "changed"
@@ -178,6 +186,15 @@ func (s *PlatformChannels) RecoverTextPrice(ctx context.Context, op PlatformOpen
 			return t, "pending"
 		}
 		return t, s.priceState(ctx, t, in.ModelVersion, head.Payload.PlatformPrices)
+	}
+	state := func() (textTestTarget, string) {
+		t, status := readState()
+		// A concurrent first link can commit between reading the book and
+		// reading its channel. Reconcile both before returning a conflict.
+		if status == "conflict" {
+			return readState()
+		}
+		return t, status
 	}
 	t, status := state()
 	if status != "" {
@@ -214,6 +231,9 @@ func (s *PlatformChannels) RecoverTextPrice(ctx context.Context, op PlatformOpen
 	}
 	if !p.matchesPriceSnapshot(t, e, rate) {
 		v.Status = "unconfirmed"
+		if snapshotChanged(e.TextSnapshot, rate) {
+			v.Status = "changed"
+		}
 		return v, nil
 	}
 	current := func(c context.Context) bool {

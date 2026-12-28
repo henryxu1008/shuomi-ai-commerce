@@ -87,7 +87,7 @@ func runOneClickPlatformTextModels(t *testing.T, automatic, rollback bool) {
 	deployment.Operator = qualified.PlatformOpenAITextProbeOperator{Organization: org, Project: project, Member: member, Actor: user}
 	var calls atomic.Int32
 	var duringCount func()
-	var changedTable atomic.Bool
+	var changedTable, newSnapshot atomic.Bool
 	var malformed atomic.Bool
 	transport := platformProbeRoundTrip(func(r *http.Request) (*http.Response, error) {
 		calls.Add(1)
@@ -163,6 +163,9 @@ func runOneClickPlatformTextModels(t *testing.T, automatic, rollback bool) {
 		}
 		body := officialPricingFixture(t, r)
 		if rollback && strings.HasSuffix(r.URL.Path, "/future-openai.md") {
+			if newSnapshot.Load() {
+				body = strings.Replace(body, "Default snapshot: `future-openai`", "Default snapshot: `future-openai-2026-01-01`", 1)
+			}
 			body = strings.Replace(body, "- Output modalities: text\n", "- Output modalities: text\n- 400,000 context window\n- Maximum input tokens: 272,000\n- 128,000 max output tokens\n", 1) + "\n## Supported features\n\n- structured_outputs\n"
 		}
 		if changedTable.Load() && r.URL.Path == "/api/docs/pricing.md" {
@@ -406,6 +409,13 @@ func runOneClickPlatformTextModels(t *testing.T, automatic, rollback bool) {
 		require.Equal(t, 200, code)
 		require.Equal(t, "changed", stale.Status)
 		version = saved.Version
+		newSnapshot.Store(true)
+		_, different := recoverPrice()
+		require.Equal(t, "changed", different.Status)
+		checkPending(0)
+		newSnapshot.Store(false)
+		restart()
+		checkPending(1)
 		_, err = f.prices.Current(ctx)
 		require.ErrorIs(t, err, d.ErrNotFound)
 		results := make(chan string, 2)

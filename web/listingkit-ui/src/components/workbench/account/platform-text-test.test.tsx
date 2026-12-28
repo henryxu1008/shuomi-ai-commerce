@@ -1318,6 +1318,34 @@ it.each(["overview","account"] as const)("continues a completed text test on %s 
  expect(t.publish).not.toHaveBeenCalled();
 });
 
+it("reconciles a concurrent first link even when another tab wins the publication",async()=>{
+ const t=enterpriseOpenAI("overview");
+ Object.assign(t.row,{pendingTextPrices:[{model:t.model,modelVersion:t.target.modelVersion}]});
+ const recover=vi.fn((init:RequestInit)=>{
+  t.link();
+  Object.assign(t.row,{pendingTextPrices:undefined});
+  return Response.json({organizationId:scope.organizationId,actorId:scope.userId,
+   requestKey:new Headers(init.headers).get("Idempotency-Key"),result:{...t.target,status:"conflict"}});
+ });
+ vi.stubGlobal("fetch",(url:string,init:RequestInit)=>url.endsWith("/recover-text-price")?recover(init):t.fetch(url,init));
+ t.mount();await t.select();
+ expect(await screen.findByRole("button",{name:"设置开放企业"})).toBeEnabled();
+ expect(recover).toHaveBeenCalledTimes(1);
+ expect(t.calls).toHaveLength(0);
+});
+
+it("permits manual verification after an explicitly changed snapshot",async()=>{
+ const t=enterpriseOpenAI("overview");
+ Object.assign(t.row,{pendingTextPrices:[{model:t.model,modelVersion:t.target.modelVersion}]});
+ const recover=vi.fn((init:RequestInit)=>Response.json({organizationId:scope.organizationId,actorId:scope.userId,
+   requestKey:new Headers(init.headers).get("Idempotency-Key"),result:{...t.target,status:"changed"}}));
+ vi.stubGlobal("fetch",(url:string,init:RequestInit)=>url.endsWith("/recover-text-price")?recover(init):t.fetch(url,init));
+ t.mount();await t.select();
+ await waitFor(()=>expect(recover).toHaveBeenCalledTimes(1));
+ await waitFor(()=>expect(screen.getByRole("button",{name:"测试模型"})).toBeEnabled());
+ expect(t.calls).toHaveLength(0);
+});
+
 it("preserves verification when recovery cannot confirm the original snapshot",async()=>{
  const t=enterpriseOpenAI("overview");
  Object.assign(t.row,{pendingTextPrices:[{model:t.model,modelVersion:t.target.modelVersion}]});

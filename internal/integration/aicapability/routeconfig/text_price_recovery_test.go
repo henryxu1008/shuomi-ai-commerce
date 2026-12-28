@@ -30,9 +30,15 @@ func TestRecoverTextPriceSnapshot(t *testing.T) {
 	changed.Detail[1] = 5
 	require.False(t, p.matchesPriceSnapshot(target, &e, changed))
 	e.TextSnapshot = rate.Snapshot
+	require.False(t, p.matchesPriceSnapshot(target, &e, changed))
+	changed.ConfirmedSnapshot = rate.Snapshot
 	changed.Input++
 	require.True(t, p.matchesPriceSnapshot(target, &e, changed))
 	changed.Snapshot = ""
+	changed.ConfirmedSnapshot = ""
+	require.False(t, snapshotChanged(e.TextSnapshot, changed))
+	changed.ConfirmedSnapshot = target.model
+	require.True(t, snapshotChanged(e.TextSnapshot, changed))
 	require.False(t, p.matchesPriceSnapshot(target, &e, changed))
 	e.TextSnapshot = target.model
 	require.True(t, p.matchesPriceSnapshot(target, &e, changed))

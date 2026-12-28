@@ -142,6 +142,8 @@ func checkLinkedVisionGrant(t *testing.T, s *PlatformChannels, repo *testLinkRep
 		switch r.URL.Path {
 		case "/api/docs/pricing.md":
 			body = "# Pricing\n\n    Prices per 1M tokens.\n\nStandard\n\n### Standard pricing data\n\n" +
+				"| Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output | Long context cached input | Long context 30m write | Long context 12h write |\n" +
+				"| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| other | $2 | $10 | $0.10 | $2.5 | $5 | $4 | $15 | $0.2 | $5 | $10 |\n\n" +
 				"| Model | Input | Output | Cached input |\n| --- | --- | --- | --- |\n| future-text | $0.75 | $4.50 | $0.075 |\n"
 		case "/api/docs/models/future-text.md":
 			body = "Model ID: `future-text`\n\n## Model details\n\n- Default snapshot: `future-text`\n- Input modalities: text, image\n- Output modalities: text\n\n" +

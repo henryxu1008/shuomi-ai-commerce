@@ -2,6 +2,7 @@
 
 import {useEffect,useEffectEvent,useState} from "react";
 import type {z} from "zod";
+import {useQueryClient} from "@tanstack/react-query";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
 import {type platformChannelList,recoveredTextPrice} from "@/lib/contracts/platform-model-channels";
 
@@ -24,6 +25,7 @@ export function useTextPriceRecovery(scope:ModelRouteScope,member:string,channel
  const {organizationId,userId}=scope;
  const [attempts,setAttempts]=useState<Record<string,Attempt>>({});
  const [running,setRunning]=useState<string>();
+ const client=useQueryClient();
  const reload=useEffectEvent(refresh);
  function key(row:Channel,model:string,modelVersion:string){
   const {connectionId,revision,registration}=row.connection;
@@ -70,7 +72,10 @@ export function useTextPriceRecovery(scope:ModelRouteScope,member:string,channel
    const next=status==="pending"&&count<delays.length?Date.now()+delays[count]:Infinity;
    setAttempts(old=>({...old,[id]:{count:count+1,after:next,status}}));
    setRunning(undefined);
-   if(status==="linked"||status==="pending")reload();
+   if(status==="changed"){
+    void client.invalidateQueries({queryKey:["model-abilities","platform",organizationId,userId,member,connectionId,credentialRevision,item.model,item.modelVersion],exact:true});
+   }
+   if(status==="linked"||status==="pending"||status==="conflict"||status==="changed")reload();
   }
   schedule();
   window.addEventListener("online",schedule);
@@ -81,12 +86,15 @@ export function useTextPriceRecovery(scope:ModelRouteScope,member:string,channel
    document.removeEventListener("visibilitychange",schedule);
    if(started)setRunning(undefined);
   };
- },[enabled,channels,member,organizationId,userId,attempts]);
+ },[enabled,channels,member,organizationId,userId,attempts,client]);
 
  function notice(row:Channel,model:string){
   const item=row.pendingTextPrices?.find(item=>item.model===model);
   if(!item)return;
   const id=key(row,model,item.modelVersion);
+  // A confirmed change can invalidate the previous test. Let the newly
+  // authorized detail decide which capabilities can be tested manually.
+  if(attempts[id]?.status==="changed")return;
   const message=messages[attempts[id]?.status]??"联网后将自动关联参考价。";
   return "文字回复已通过，无需重复测试。"+(running===id?"正在关联参考价。":message);
  }
