@@ -55,7 +55,7 @@ func buildOperationsCockpit(ctx context.Context, db *gorm.DB, deps routeAuthDepe
 	if err != nil {
 		return nil, err
 	}
-	h := &cockpithttp.Handler{Repository: repo, Bind: boundary.Bind, Current: boundary.Current, Directory: boundary.ListStores, Revalidate: boundary.ReadStores, Observations: (operationscockpitobservations.Orders{Service: observations}).Read, Now: time.Now, Scope: func(ctx context.Context) (c.Scope, error) {
+	h := &cockpithttp.Handler{Repository: repo, Bind: boundary.Bind, Current: boundary.Current, Directory: boundary, Revalidate: boundary.ReadStores, Observations: (operationscockpitobservations.Orders{Service: observations}).Read, Now: time.Now, Scope: func(ctx context.Context) (c.Scope, error) {
 		id, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
 		s := c.Scope{OrganizationID: id.EffectiveOrganizationID, ActorID: id.UserID}
 		if !ok || !s.Valid() || id.TenantID != s.OrganizationID || !id.TokenExpiresAt.After(time.Now()) {

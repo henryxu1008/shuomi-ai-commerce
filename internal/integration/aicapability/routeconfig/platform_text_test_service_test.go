@@ -1,8 +1,13 @@
 package routeconfiguration
 
 import (
+	"context"
+	"slices"
+
+	"github.com/google/uuid"
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/testrates"
 	"github.com/stretchr/testify/require"
@@ -115,4 +120,68 @@ func TestTextTestPricingIsByProtocolAndAccount(t *testing.T) {
 	require.True(t, cfg.Valid())
 	cfg.Source = "unknown"
 	require.False(t, cfg.Valid())
+}
+
+type testLinkRepository struct {
+	d.Repository
+	parent, child, prices d.Revision
+}
+
+func (r testLinkRepository) Revision(_ context.Context, scope d.Scope, id string) (d.Revision, error) {
+	for _, x := range []d.Revision{r.parent, r.child} {
+		if x.Scope == scope && x.ID == id {
+			return x, nil
+		}
+	}
+	return d.Revision{}, d.ErrNotFound
+}
+func (r testLinkRepository) Receipt(_ context.Context, scope d.Scope, key string) (d.Revision, error) {
+	if r.prices.Scope == scope && r.prices.Key == key {
+		return r.prices, nil
+	}
+	return d.Revision{}, d.ErrNotFound
+}
+
+func TestFirstPriceLinkRequiresExactPairAndModelTransition(t *testing.T) {
+	const actor, model = "operator", "future-text"
+	conn := ai.ScopedCommandID("uc-", "fixture", credential.PlatformOwner, actor, "one")
+	key := uuid.NewString()
+	target := textTestTarget{model: model, version: "new", source: "registered-text", registeredScope: true, meta: credential.Metadata{ConnectionID: conn, Revision: 3}}
+	price := ai.ScopedCommandID("text-", "auto-price-v1", conn, actor, model)
+	before := d.PlatformChannel{ConnectionID: conn}
+	require.NoError(t, before.SetTextModel(d.PlatformTextModelInput{Model: model}, "original-model"))
+	require.NoError(t, before.SetTextModel(d.PlatformTextModelInput{Model: "another"}, "parent"))
+	after := before
+	after.TextModels = slices.Clone(before.TextModels)
+	require.NoError(t, after.SetTextModel(d.PlatformTextModelInput{Model: model, PriceID: price}, "new"))
+	scope := d.PlatformRegisteredTextScope(conn)
+	book := &d.PlatformPricesSnapshot{Automatic: []d.AutomaticTextPrice{{ConnectionID: conn, Model: model, ModelVersion: "new", PriceID: price, CredentialRevision: 3}}}
+	repo := &testLinkRepository{
+		parent: d.Revision{ID: "parent", Scope: scope, Payload: d.Payload{PlatformChannel: &before}},
+		child:  d.Revision{ID: "new", Parent: "parent", Scope: scope, Key: "auto-rate-" + key, ActorID: actor, Fingerprint: "same", Payload: d.Payload{PlatformChannel: &after, PlatformRegisteredTextCredentialRevision: 3}},
+		prices: d.Revision{Scope: d.PlatformPricesScope(), Key: "auto-rate-" + key, ActorID: actor, Fingerprint: "same", Payload: d.Payload{PlatformPrices: book}},
+	}
+	s := PlatformChannels{Writer: repo, TextTests: &TextTests{cfg: TextTestConfig{Operator: PlatformOpenAITextProbeOperator{Actor: actor}}}}
+	check := func(version, original string) {
+		t.Helper()
+		got, k, err := s.firstTestPriceLink(t.Context(), target)
+		require.NoError(t, err)
+		require.Equal(t, version, got)
+		require.Equal(t, original, k)
+	}
+	check("original-model", key) // the model version can predate the channel parent
+	repo.prices.Fingerprint = "other"
+	check("", "")
+	repo.prices.Fingerprint = "same"
+	target.meta.Revision++
+	check("", "")
+	target.meta.Revision--
+	after.TextModels[1].Version = "other"
+	check("", "")
+	after.TextModels[1].Version = "parent"
+	before.TextModels[0].PriceID = "manual"
+	check("", "")
+	before.TextModels[0].PriceID = ""
+	repo.child.Key = "manual"
+	check("", "")
 }

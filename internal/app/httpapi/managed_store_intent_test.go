@@ -9,6 +9,7 @@ import (
 	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einorouter"
 	"github.com/stretchr/testify/require"
 )
@@ -70,6 +71,52 @@ func TestManagedStoreIntentWiring(t *testing.T) {
 	for _, key := range live.keys {
 		require.Equal(t, chat, key)
 	}
+	t.Run("unrelated dedicated route keeps its own sender and replay policy", func(t *testing.T) {
+		a.config.AllowedOrganizationIDs = []string{"other", org}
+		defer func() { a.config.AllowedOrganizationIDs = []string{org} }()
+		multi := cfg
+		multi.AllowedOrganizationIDs = []string{org, "other"}
+		multi.StoreRouteTextPolicies = map[string]governed.RoutePolicy{"other": {}}
+		mixed := build(multi)
+		require.True(t, mixed.allowed[org])
+		require.True(t, mixed.ReadOnlyStoreRouteReplay(aiworkbench.StoreRouteCommand{Scope: aiworkbench.Scope{OrganizationID: org}}))
+		require.False(t, mixed.ReadOnlyStoreRouteReplay(aiworkbench.StoreRouteCommand{Scope: aiworkbench.Scope{OrganizationID: "other"}}))
+		own, err := mixed.executor.Resolve(t.Context(), question)
+		require.NoError(t, err)
+		require.Equal(t, p.ConnectionID, own.Profile.ConnectionID)
+		other := question
+		other.OrganizationID = "other"
+		_, err = mixed.executor.Resolve(t.Context(), other)
+		require.Error(t, err)
+		require.Equal(t, governed.RouteKey{OrganizationID: "other", Operation: ai.OperationAIWorkbenchStoreRoute}, live.keys[len(live.keys)-1])
+		multi.StoreRouteTextPolicies[org] = governed.RoutePolicy{}
+		require.False(t, build(multi).allowed[org])
+		multi.StoreRouteTextPolicies = nil
+		multi.StoreRouteChoice = &routeconfiguration.StoreRouteChoiceBinding{
+			Organizations: []string{"other"}, ConnectionID: "uc-aaaaaaaa-aaaa-8aaa-aaaa-aaaaaaaaaaaa",
+			CredentialVersion: "test-v1", Model: "fixture", PriceID: "choice", Qualification: "fixture-choice", ValidUntil: time.Now().Add(time.Hour),
+			MaximumTokens: 4096, MaximumBytes: 16384, ResponseBytes: 8192, DeadlineSeconds: 10,
+			Policy: ai.SharedPlatformSendPolicy{Account: "fixture-payer", Window: time.Hour, ActualLimitMicropoints: 1_000_000, MaxInFlight: 1},
+		}
+		mixed = build(multi)
+		require.True(t, mixed.allowed[org])
+		for _, invalid := range [][]string{{"outside"}, {"other", "other"}, {""}} {
+			bad := multi
+			choice := *multi.StoreRouteChoice
+			choice.Organizations = invalid
+			bad.StoreRouteChoice = &choice
+			probe := &workbenchStoreRouter{app: mixed.app, routes: routes, executor: &governed.Executor{}, allowed: map[string]bool{}}
+			require.Error(t, probe.configureStoreRoute(bad), "%v", invalid)
+		}
+		require.True(t, mixed.choiceSelected("other"))
+		require.False(t, mixed.choiceSelected(org))
+		multi.StoreRouteChoice.Organizations = []string{org, "other"}
+		mixed = build(multi)
+		require.False(t, mixed.allowed[org])
+		require.False(t, mixed.choiceSelected(org))
+		require.True(t, mixed.choiceSelected("other"))
+		require.True(t, mixed.ReadOnlyStoreRouteReplay(aiworkbench.StoreRouteCommand{Scope: aiworkbench.Scope{OrganizationID: org}}))
+	})
 	live.err = governed.ErrNotDispatched
 	_, err = router.executor.Resolve(t.Context(), question)
 	require.Error(t, err)

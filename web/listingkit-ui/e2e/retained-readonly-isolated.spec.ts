@@ -16,12 +16,51 @@ const contextData={user:{id:"user"},homeOrganizationId:"org",effectiveOrganizati
  storeObservationsAvailable:true,storeObservationsHistoryReadOnly:true,browserKernelCatalogOnly:true,
  organizations:[{id:"org",name:"隔离测试企业",roles:["listingkit_admin","listingkit.platform_admin"],permissions:["listingkit.platform_admin","workbench.store.read","workbench.store.products.read","workbench.store.products.sync","workbench.store.orders.read","workbench.store.orders.sync"]}]};
 const saved=JSON.stringify({key:productID,input:{kind:"products",stores:[productID]}});
-for(const width of [1440,390]){
- test("retained store and browser catalog read only "+width,async({page,context,baseURL},info)=>{
+test.beforeEach(async({context,baseURL})=>{
   const origin=new URL(baseURL!).origin;
   const namespace=createHash("sha256").update(JSON.stringify([origin,issuer,client])).digest("hex").slice(0,32);
   const name="shuomi."+namespace+".session-token",value=await encode({secret,salt:name,maxAge:600,token:{accessToken:"synthetic-retained-readonly",expiresAt:Math.floor(Date.now()/1000)+600,identityVersion:3,identity:{tenantId:"org",userId:"user",userType:"zitadel",roles:["listingkit.platform_admin"]}}});
   await context.addCookies([{name,value,url:origin,httpOnly:true,sameSite:"Lax"}]);
+});
+for(const width of [1440,390]){
+ test("listing product actions need no horizontal scroll "+width,async({page,baseURL})=>{
+  const [batch,store,id]=[1,2,3].map(n=>"00000000-0000-4000-8000-00000000000"+n);
+  const createdAt="2026-10-08T00:00:00Z",path="/api/workbench/supply-preparations/"+batch;
+  const source={id,preparationId:batch,collectionItemId:id,collectionRevision:1,source:{kind:"own",productKey:"fixture",publicationId:batch,version:"1"}};
+  const data:Record<string,unknown>={
+   "/api/workbench/context":{...contextData,organizations:[{...contextData.organizations[0],permissions:["workbench.supply.read","workbench.store.read"]}]},
+   "/api/workbench/stores":{items:[{id:store,name:"测试店铺",platform:"shopify",region:"US",externalStoreId:"fixture",
+    recordStatus:"active",serviceStatus:"pending_activation",serviceStartedAt:null,serviceExpiresAt:null,connectionStatus:"disconnected",version:2,createdAt,updatedAt:createdAt}],pagination:{page:1,pageSize:100,total:1}},
+   [path]:{id:batch,sourceBatchId:batch,sourceRevision:1,name:"测试批次",count:1,revision:1,createdAt},
+   [path+"/stages"]:{items:[{sourceId:id,stage:"waiting",summary:{source,title:"测试商品",sku:"LONG-SKU-123456789012345678901234567890"}}],
+    total:1,batchTotal:1,counts:{all:1,waiting:1,missing:0,ready:0,review:0,uploaded:0}},
+   [path+"/operations"]:{items:[],total:0},
+  };
+  const writes:string[]=[];
+  await page.setViewportSize({width,height:844});
+  await page.route("**/*",route=>{
+   const req=route.request(),url=new URL(req.url());
+   if(url.origin!==baseURL)return route.abort();
+   if(!url.pathname.startsWith("/api/"))return route.continue();
+   if(req.method()!=="GET"){writes.push(url.pathname);return route.abort()}
+   return url.pathname in data?route.fulfill({json:data[url.pathname]}):route.fulfill({status:404,json:{code:"NOT_FOUND"}});
+  });
+  await page.goto("/workbench/listing/waiting?preparation="+batch+"&store="+store);
+  const action=page.getByRole("button",{name:"查看 / 补全"});
+  await expect(action).toBeVisible({timeout:45000});
+  // Measure before Playwright can scroll the table sideways to reach the button.
+  await expect.poll(()=>action.evaluate(button=>{
+   const bounds=button.getBoundingClientRect(),table=button.closest("table")!.parentElement!;
+   return table.scrollLeft===0&&bounds.left>=0&&bounds.right<=Math.min(innerWidth,table.getBoundingClientRect().right);
+  })).toBe(true);
+  await expect(page.getByRole("checkbox",{name:"选择 测试商品"})).toBeEnabled();
+  await expect(page.getByText("当前批次在这家店铺还没有操作记录。")).toBeVisible();
+  await action.click({trial:true});
+  await expect(action).toBeInViewport({ratio:1});
+  expect(writes).toEqual([]);
+ });
+ test("retained store and browser catalog read only "+width,async({page,baseURL},info)=>{
+  const origin=new URL(baseURL!).origin;
   await page.addInitScript(pending=>sessionStorage.setItem("store-observations:org:user:products",pending),saved);
   await page.setViewportSize({width,height:width===390?844:1000});
   const prohibited:string[]=[], reads:string[]=[];

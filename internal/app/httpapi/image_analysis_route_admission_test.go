@@ -1,13 +1,37 @@
 package httpapi
 
 import (
+	"fmt"
+	"github.com/gin-gonic/gin"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	"github.com/stretchr/testify/require"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
+
+func TestImageAnalysisReadErrors(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{fmt.Errorf("supply: %w", preparation.ErrForbidden), http.StatusForbidden, "FORBIDDEN"},
+		{agent.ErrUnavailable, http.StatusServiceUnavailable, "PRODUCT_AGENT_UNAVAILABLE"},
+		{agent.ErrConflict, http.StatusConflict, "AGENT_CONFLICT"},
+	} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		writeImageAnalysisReadError(c, tc.err)
+		require.Equal(t, tc.status, rec.Code)
+		require.JSONEq(t, fmt.Sprintf(`{"code":%q}`, tc.code), rec.Body.String())
+		require.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+	}
+}
 
 func TestImageAnalysisAdmissionKeepsItsExactBoundaryIndependentOfGeneration(t *testing.T) {
 	core := []httproute.Descriptor{}

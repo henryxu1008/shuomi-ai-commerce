@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/referral"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,7 +21,7 @@ func TestReadCombinesOnlyMatchingFixedUserAndProof(t *testing.T) {
 		{"wrong subject", `{"user":{"userId":"other","details":{"resourceOwner":"signup"},"human":{"email":{"email":"new@example.test","isVerified":true}}}}`, `{"metadata":[{"key":"referral-registration-proof","value":"cHJvb2Y="}]}`, referral.ErrUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewTLSServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				switch r.Method + " " + r.URL.Path {
 				case "GET /v2/users/fixed-subject":
 					_, _ = w.Write([]byte(tc.user))

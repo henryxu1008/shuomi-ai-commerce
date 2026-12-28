@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { z } from "zod";
-import { templateRefSchema, titleTemplateSchema, type configReceiptSchema, type TemplateRef } from "@/lib/contracts/agent-configuration";
+import { templateRefSchema, titleTemplateSchema, type configReceiptSchema } from "@/lib/contracts/agent-configuration";
 import { ConfigurationError } from "@/lib/api/agent-configuration";
 
 // Kept with the original command for presentation. Only the path, payload,
@@ -28,7 +28,7 @@ export function setDefault(agentId:string, revision:string, template:Selection) 
   } as const;
 }
 
-export function clearDefault(agentId:string, revision:string, ref:TemplateRef, template?:Selection) {
+export function clearDefault(agentId:string, revision:string, ref:z.infer<typeof templateRefSchema>, template?:Selection) {
   const name=template?.templateId===ref.templateId && template.version===ref.revision ? template.name : undefined;
   return {
     path:`${agentId}/default-template`,method:"PUT",operation:"default",payload:{templateId:null,revision:null},revision,

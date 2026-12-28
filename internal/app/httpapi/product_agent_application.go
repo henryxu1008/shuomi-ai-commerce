@@ -171,10 +171,10 @@ type productAgentApplication struct {
 }
 
 func buildProductAgentApplication(ctx context.Context, productDB *gorm.DB, receipts sourcing.PublishedAcquisitionReader, resolver organizationIdentityResolver, auth *authz.ListingKitAuthorizer, cfg ProductAgentDependencies) (*productAgentApplication, error) {
-	if !cfg.Enabled || len(cfg.AllowedOrganizationIDs) == 0 || !cfg.Limits.Valid() || cfg.Limits.Runtime > 2*time.Minute || cfg.Limits.Steps > 16 || cfg.Limits.ModelCalls > 8 || productDB == nil || !cfg.ContentTitleOnly && !cfg.ContentOnly && cfg.AssetDB == nil || receipts == nil || resolver == nil || auth == nil {
+	if !cfg.Enabled || !cfg.Limits.Valid() || cfg.Limits.Runtime > 2*time.Minute || cfg.Limits.Steps > 16 || cfg.Limits.ModelCalls > 8 || productDB == nil || !cfg.ContentTitleOnly && !cfg.ContentOnly && cfg.AssetDB == nil || receipts == nil || resolver == nil || auth == nil {
 		return nil, agent.ErrUnavailable
 	}
-	if cfg.OwnedTitleOptimization && (!cfg.ContentOnly || !cfg.ContentImageConfigurationOnly || len(cfg.AllowedOrganizationIDs) != 1 || cfg.CurrentTextPolicies == nil || cfg.TitlePilotOperator != nil || cfg.AssetDB == nil) {
+	if cfg.OwnedTitleOptimization && (!cfg.ContentOnly || !cfg.ContentImageConfigurationOnly || cfg.CurrentTextPolicies == nil || cfg.TitlePilotOperator != nil || cfg.AssetDB == nil) {
 		return nil, agent.ErrUnavailable
 	}
 	if cfg.OwnedResearchSelection && (!cfg.ContentOnly || !cfg.ContentImageConfigurationOnly || cfg.CurrentTextPolicies == nil || !governed.OwnedDecisionTemplates(cfg.AllowedOrganizationIDs, cfg.ResearchTextPolicies, cfg.SelectionTextPolicies, cfg.Limits.Tokens)) {
@@ -186,12 +186,9 @@ func buildProductAgentApplication(ctx context.Context, productDB *gorm.DB, recei
 	if (cfg.ContentTitleOnly || cfg.ContentOnly) && (!cfg.OwnedTitleOptimization && (cfg.AssetDB != nil || len(cfg.TextPolicies) != 0) || len(cfg.ContentTextPolicies) == 0 || len(cfg.MaterialsTextPolicies) != 0 || !cfg.OwnedResearchSelection && (len(cfg.ResearchTextPolicies) != 0 || len(cfg.SelectionTextPolicies) != 0) || len(cfg.DiagnosisTextPolicies) != 0 || len(cfg.ImageAnalysisPolicies) != 0) {
 		return nil, agent.ErrUnavailable
 	}
-	allowedOrganizations := make(map[string]bool, len(cfg.AllowedOrganizationIDs))
-	for _, organizationID := range cfg.AllowedOrganizationIDs {
-		if !agent.ValidID(organizationID) || allowedOrganizations[organizationID] {
-			return nil, agent.ErrUnavailable
-		}
-		allowedOrganizations[organizationID] = true
+	allowedOrganizations := agentconfig.OrganizationSet(cfg.AllowedOrganizationIDs)
+	if allowedOrganizations == nil {
+		return nil, agent.ErrUnavailable
 	}
 	for organizationID, policy := range cfg.TextPolicies {
 		profile := policy.ShapeProfile()
@@ -435,6 +432,9 @@ func buildProductAgentApplication(ctx context.Context, productDB *gorm.DB, recei
 		a.executionReviews.WithExecutionGate(a.acquireSkillReview)
 	}
 	if a.policyAdoption != nil {
+		if a.content != nil {
+			a.policyAdoption.WithWorkbenchAccess(a.content.authorizeWorkbenchReview)
+		}
 		a.policyAdoption.WithExecutionGate(a.acquireSkillReview)
 	}
 	if a.executionPolicyAdoption != nil {

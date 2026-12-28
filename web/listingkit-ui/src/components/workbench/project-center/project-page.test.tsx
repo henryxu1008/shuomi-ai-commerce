@@ -475,20 +475,32 @@ it("offers archive recovery only on the original project and resends its exact r
  expect(await screen.findByRole("button",{name:"恢复项目"})).toBeEnabled();
 });
 
-it("retains an archive request without retrying while the original project is unreadable",async()=>{
+it.each(["before","after"])("retains an archive request without retrying while the original project is unreadable (access restored %s visit)",async timing=>{
  const original=JSON.stringify({path:"/"+id+"/archive",method:"POST",body:{},key:id,revision:1});
  sessionStorage.setItem(storageKey,original);
+ // The visit is independent of the detail GET and can arrive after the error renders.
+ let readable=false;
+ const detailReads:boolean[]=[],visits:boolean[]=[];
  f.request.mockImplementation(async(_scope,path)=>{
-   if(path.endsWith("/visit"))return {id,revision:1,replayed:false};
+   if(path==="/"+id+"/visit"){visits.push(readable);return {id,revision:1,replayed:false};}
+   if(path!=="/"+id)throw new Error("unexpected project path");
+   detailReads.push(readable);
+   if(readable)return p;
+   if(timing==="before")readable=true;
    throw new ProjectError("NOT_FOUND");
  });
  render(<ProjectPage projectId={id}/>);
  await screen.findByText("内容不存在或当前不可访问。");
  expect(screen.queryByRole("button",{name:/重试原操作|重新提交/})).toBeNull();
  expect(sessionStorage.getItem(storageKey)).toBe(original);
- f.request.mockResolvedValueOnce(p);
+ if(timing==="after"){
+   await waitFor(()=>expect(visits).toEqual([false]));
+   readable=true;
+ }
  fireEvent.click(screen.getByRole("button",{name:"刷新"}));
  expect(await screen.findByRole("button",{name:"重新提交归档请求"})).toBeEnabled();
+ expect(detailReads).toEqual([false,true]);
+ expect(visits).toEqual([timing==="before"]);
  expect(f.request.mock.calls.every(c=>!c[4] || c[1].endsWith("/visit"))).toBe(true);
 });
 

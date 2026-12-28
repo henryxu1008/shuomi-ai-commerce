@@ -23,6 +23,12 @@ func PlatformTextProfile(template string) (Profile, bool) {
 	return p, true
 }
 
+// SupportsBoundedCommerce requires a fixed origin. OpenRouter additionally
+// pins the approved publisher for the exact model in the wire adapter.
+func (p Profile) SupportsBoundedCommerce() bool {
+	return p.BillingService != "" && (!p.Broker || p.BillingService == "openrouter")
+}
+
 func PlatformTextService(provider string) (Profile, bool) {
 	if provider == "grsai" {
 		return PlatformTextProfile(PlatformGRSaiTextSetup)

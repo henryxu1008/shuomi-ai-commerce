@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"testing"
 
 	domain "github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter/metacatalog"
@@ -13,7 +15,7 @@ import (
 
 func TestMetaSimulationSendsCreateOnlyAndChecksWhatsAppCatalog(t *testing.T) {
 	var writes int
-	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	host := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		require.Equal(t, "Bearer simulated-customer", r.Header.Get("Authorization"))
 		switch r.URL.Path {

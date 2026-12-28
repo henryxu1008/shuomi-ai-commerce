@@ -20,20 +20,18 @@ func validOwnedTestIdentity(f ai.InvocationRecord, p *ai.PlatformVerificationEvi
 	if f.Operation != ai.OperationOwnedTextVerification || f.Capability != ai.CapabilityOwnedTextVerification ||
 		f.PromptVersion != ai.OwnedTextTestVersion || f.BillingMode != ai.ModelUsageOnly ||
 		f.InvocationID != ai.OwnedTextTestInvocationID(f.TenantID, q.RequestKey) ||
-		p.Account != ai.OwnedTextTestAccount(f.TenantID, f.ProviderID) ||
-		!safeVerificationDigest(e.InferenceSHA) || !safeVerificationDigest(e.SourceSHA) ||
-		e.MaxInput < f.MaximumPromptTokens || e.MaxInput > 1_000_000_000 {
+		p.Account != ai.OwnedTextTestAccount(f.TenantID, f.ProviderID) {
 		return false
 	}
 	protocol, _ := ai.CommerceProtocolForAbility(q.Ability)
-	if c := e.CommerceCapacity; c != (ai.CommerceModelCapacity{}) && (!ai.IsCommerceActionAbility(q.Ability) || f.PolicyVersion != protocol.TestPolicy || f.ProviderID != "openai" || !c.Valid() || c.SourceSHA != e.SourceSHA || c.Snapshot != e.Snapshot || c.ObservedAt > f.StartedAt.Unix() || c.ValidUntil <= f.StartedAt.Unix() || c.PublicModel != f.ModelID && c.Snapshot != f.ModelID) {
+	if !validTestModelEvidence(f, e, protocol.TestPolicy) {
 		return false
 	}
 	if f.ProviderID == "openai" {
 		return e.Template == credential.OfficialMiniTemplate && e.InferenceSHA == p.EndpointSHA &&
 			ai.ValidRegisteredPlatformTextModel(e.Snapshot) && ai.TextTestLimit(f.ProviderID, e.Snapshot) == ai.TextTestLimit(f.ProviderID, f.ModelID)
 	}
-	if e.Snapshot != "" {
+	if e.Snapshot != "" && q.Ability != ai.CommerceActionTestAbilityV2 {
 		return false
 	}
 	if f.ProviderID == "bailian" {
@@ -44,6 +42,32 @@ func validOwnedTestIdentity(f ai.InvocationRecord, p *ai.PlatformVerificationEvi
 	}
 	profile, ok := providerpreset.Lookup(e.Template)
 	return ok && profile.BillingService == f.ProviderID && e.InferenceSHA == p.EndpointSHA && (f.ProviderID != "siliconflow" || q.ImageTest())
+}
+
+func validTestModelEvidence(f ai.InvocationRecord, e *ai.OwnedTextTestEvidence, policy string) bool {
+	if e == nil || !safeVerificationDigest(e.InferenceSHA) || !safeVerificationDigest(e.SourceSHA) ||
+		e.MaxInput < f.MaximumPromptTokens || e.MaxInput > 1_000_000_000 {
+		return false
+	}
+	c := e.CommerceCapacity
+	if f.ProviderID != "openai" && f.PlatformVerification.TextTest.Ability == ai.CommerceActionTestAbilityV2 {
+		if c.Version != ai.CommerceBoundedCapacityV1 || !c.CurrentAt(f.StartedAt) || c.Provider != f.ProviderID || c.Currency != f.Currency ||
+			c.SourceSHA != e.SourceSHA || c.InputTokens != min(e.MaxInput, 1<<20) || c.Snapshot != e.Snapshot || e.Snapshot != f.ModelID ||
+			c.EndpointDigest != f.PlatformVerification.EndpointSHA || c.InferenceDigest != e.InferenceSHA ||
+			policy == "" || f.PolicyVersion != policy {
+			return false
+		}
+		if f.Operation == ai.OperationOwnedTextVerification {
+			return e.Template == c.Channel
+		}
+		if f.ProviderID == "bailian" {
+			return e.Template == providerpreset.PlatformBailianTextSetup && e.Template == c.Channel
+		}
+		return e.Template == "registered-text"
+	}
+	return c == (ai.CommerceModelCapacity{}) || policy != "" && f.PolicyVersion == policy && f.ProviderID == "openai" &&
+		c.Version == ai.CommerceModelCapacityVersion && c.Valid() && c.SourceSHA == e.SourceSHA && c.Snapshot == e.Snapshot && c.ObservedAt <= f.StartedAt.Unix() &&
+		c.ValidUntil > f.StartedAt.Unix() && (c.PublicModel == f.ModelID || c.Snapshot == f.ModelID)
 }
 
 // Receipts are personal. Other members can only use a current binding proof,

@@ -1,7 +1,7 @@
 "use client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -47,11 +47,16 @@ function subscribe(callback: () => void) {
     window.removeEventListener("storage", callback);
   };
 }
-export function readPending(raw: string) {
+export function readPending(raw: string, receipt: Pending | null = null) {
   try {
     if (!raw) return { value: null, invalid: false };
     const v = pendingSchema.safeParse(JSON.parse(raw));
-    return { value: v.success ? v.data : null, invalid: !v.success };
+    if (!v.success) return { value: null, invalid: true };
+    // A failed browser write must not turn a known order back into a create action.
+    const intent = v.data;
+    const received = !intent.orderId && receipt && receipt.key === intent.key &&
+      receipt.quoteId === intent.quoteId && receipt.offerId === intent.offerId;
+    return { value: received ? receipt : intent, invalid: false };
   } catch {
     return { value: null, invalid: true };
   }
@@ -77,8 +82,8 @@ const failures: Record<string, string> = {
   NOT_FOUND: "原报价或订单不存在，请联系支持核对。",
   IDEMPOTENCY_CONFLICT: "原订单身份冲突，请联系支持核对。",
   RECONCILIATION_REQUIRED: "正在核对原订单，请勿重新购买。",
-  DEADLINE_EXCEEDED: "请求超时，结果尚未确认。请恢复原订单，勿重新购买。",
-  DEPENDENCY_UNAVAILABLE: "服务暂不可用，结果尚未确认。请恢复原订单。",
+  DEADLINE_EXCEEDED: "请求超时，结果尚未确认。请核对原订单，勿重新购买。",
+  DEPENDENCY_UNAVAILABLE: "服务暂不可用，结果尚未确认。请核对原订单。",
 };
 const noEffectErrors = new Set([
   "QUOTE_EXPIRED",
@@ -132,7 +137,8 @@ function ScopedPurchase({
     },
     () => "__loading__",
   );
-  const pending = readPending(raw);
+  const [receipt, setReceipt] = useState<Pending | null>(null);
+  const pending = readPending(raw, receipt);
   const ready = raw !== "__loading__" && !pending.invalid;
   const [quote, setQuote] = useState<ResourceQuote | null>(null);
   const [selected, setSelected] = useState<ResourceOffer | null>(null);
@@ -140,6 +146,7 @@ function ScopedPurchase({
   const [balances, setBalances] = useState<CommercialResources | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const purchaseNotice = useId();
   const [confirmation, setConfirmation] = useState<"确认购买" | "确认领取" | null>(null);
   const active = useRef<AbortController | null>(null);
   const locked = useRef(false);
@@ -264,7 +271,12 @@ function ScopedPurchase({
       (intent.orderId && result.order_id !== intent.orderId)
     )
       throw { code: "INVALID_UPSTREAM_RESPONSE" };
-    if (!persist({ ...intent, orderId: result.order_id })) return;
+    const received = { ...intent, orderId: result.order_id };
+    if (!intent.orderId && !persist(received)) {
+      setReceipt(received);
+      setMessage("已取得订单号，浏览器未能保存。请查询原订单，勿重新购买。");
+      return;
+    }
     setOrder(result);
     setQuote(null);
     setSelected(null);
@@ -485,11 +497,13 @@ function ScopedPurchase({
               ? ` · 订单编号：${pending.value.orderId}`
               : ""}
           </p>
+          {!pending.value.orderId && <p id={purchaseNotice}>尚未取得订单号。继续购买可能按原报价创建订单。付费资源会从企业钱包扣款。</p>}
           <Button
+            aria-describedby={pending.value.orderId ? undefined : purchaseNotice}
             disabled={busy || (!pending.value.orderId && !canPurchase)}
             onClick={() => void resume()}
           >
-            {pending.value.orderId ? "查询原订单" : "恢复原订单"}
+            {pending.value.orderId ? "查询原订单" : "按原报价继续购买"}
           </Button>
         </Card>
       ) : null}

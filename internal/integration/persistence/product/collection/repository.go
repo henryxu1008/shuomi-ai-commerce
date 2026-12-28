@@ -421,28 +421,62 @@ func (r *Repository) ReadOwnCreate(ctx context.Context, scope collection.Scope, 
 	return receipt, nil
 }
 func (r *Repository) ReadBatch(ctx context.Context, scope collection.Scope, id string) (collection.Batch, error) {
-	var batch collection.Batch
-	row := r.db.WithContext(ctx).Table("product_collection_batches b").Select(batchReadColumns).Where("b.organization_id=? AND b.actor_id=? AND b.id=? AND b.archived_at IS NULL", scope.OrganizationID, scope.ActorID, id).Scan(&batch)
-	if row.Error != nil {
-		return batch, row.Error
+	var row batchProjection
+	result := withMembers(batchReads(r.db.WithContext(ctx), scope).Where("b.id=?", id)).Scan(&row)
+	if result.Error != nil {
+		return collection.Batch{}, result.Error
 	}
-	if row.RowsAffected != 1 {
-		return batch, collection.ErrNotFound
+	if result.RowsAffected != 1 {
+		return collection.Batch{}, collection.ErrNotFound
 	}
-	return batch, nil
+	return row.batch(), nil
 }
 func likeKeyword(keyword string) string {
 	return "%" + strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(keyword) + "%"
 }
 
-// Eligibility is a read projection of current active items, including sources
-// moved into another batch. No separate readiness fact or Supply write is owned here.
-const batchReadColumns = "b.id,b.name,b.kind,b.revision,b.created_at,b.archived_at,(SELECT count(*) FROM product_collection_items i WHERE i.organization_id=b.organization_id AND i.actor_id=b.actor_id AND i.batch_id=b.id AND i.archived_at IS NULL) AS count,NOT EXISTS(SELECT 1 FROM product_collection_items i WHERE i.organization_id=b.organization_id AND i.actor_id=b.actor_id AND i.batch_id=b.id AND i.archived_at IS NULL AND i.source_kind NOT IN ('acquisition','own','market','sds_finished','amazon_data')) AS listing_transfer_supported"
+// Count and classify the same active members in a single scoped read.
+// Source kinds are bounded by the collection schema, regardless of batch size.
+type batchProjection struct {
+	collection.Batch
+	Kinds []string `gorm:"serializer:json"`
+}
+
+func batchReads(db *gorm.DB, scope collection.Scope) *gorm.DB {
+	return db.Table("product_collection_batches b").
+		Where("b.organization_id=? AND b.actor_id=? AND b.archived_at IS NULL", scope.OrganizationID, scope.ActorID)
+}
+
+func withMembers(db *gorm.DB) *gorm.DB {
+	return db.Select("b.id,b.name,b.kind,b.revision,b.created_at,b.archived_at,m.count,m.kinds").
+		Joins(`CROSS JOIN LATERAL (
+			SELECT count(*) AS count, json_agg(DISTINCT i.source_kind ORDER BY i.source_kind) AS kinds
+			FROM product_collection_items i
+			WHERE i.organization_id=b.organization_id AND i.actor_id=b.actor_id
+			  AND i.batch_id=b.id AND i.archived_at IS NULL
+		) m`)
+}
+
+func (row batchProjection) batch() collection.Batch {
+	b := row.Batch
+	b.ListingTransferSupported = true
+	for _, kind := range row.Kinds {
+		if collection.ListingTransferKind(kind) {
+			b.SelectableSourceKinds = append(b.SelectableSourceKinds, kind)
+		} else {
+			b.ListingTransferSupported = false
+		}
+	}
+	if b.ListingTransferSupported {
+		b.SelectableSourceKinds = nil
+	}
+	return b
+}
 
 func (r *Repository) ListBatches(ctx context.Context, scope collection.Scope, query collection.Query) (collection.Page[collection.Batch], error) {
 	var page collection.Page[collection.Batch]
 	page.Items = []collection.Batch{}
-	base := r.db.WithContext(ctx).Table("product_collection_batches b").Where("b.organization_id=? AND b.actor_id=? AND b.archived_at IS NULL", scope.OrganizationID, scope.ActorID)
+	base := batchReads(r.db.WithContext(ctx), scope)
 	if query.Keyword != "" {
 		base = base.Where("b.name ILIKE ?", likeKeyword(query.Keyword))
 	}
@@ -452,8 +486,12 @@ func (r *Repository) ListBatches(ctx context.Context, scope collection.Scope, qu
 	if query.After != "" {
 		base = base.Where("b.id>?::uuid", query.After)
 	}
-	if err := base.Select(batchReadColumns).Order("b.id").Limit(query.Limit + 1).Find(&page.Items).Error; err != nil {
+	var rows []batchProjection
+	if err := withMembers(base).Order("b.id").Limit(query.Limit + 1).Find(&rows).Error; err != nil {
 		return page, err
+	}
+	for _, row := range rows {
+		page.Items = append(page.Items, row.batch())
 	}
 	if len(page.Items) > query.Limit {
 		page.Items = page.Items[:query.Limit]

@@ -19,17 +19,9 @@ import (
 	"gorm.io/gorm"
 )
 
-func buildProductCollectionService(ctx context.Context, db *gorm.DB, dependencies routeAuthDependencies, permissions *authz.ListingKitAuthorizer, supply ...bool) (*collection.Service, error) {
-	if dependencies.organizationResolver == nil || permissions == nil {
+func buildProductCollectionService(ctx context.Context, db *gorm.DB, dependencies routeAuthDependencies, permissions *authz.ListingKitAuthorizer, capability acquisitionstore.RuntimeCapabilities) (*collection.Service, error) {
+	if dependencies.organizationResolver == nil || permissions == nil || !capability.Collections {
 		return nil, collection.ErrUnavailable
-	}
-	// This adapter supplies the Collection position itself.
-	if len(supply) >= collectionAcquisitionCapabilityCount {
-		return nil, collection.ErrUnavailable
-	}
-	capability, _, err := collectionAcquisitionOptions(append([]bool{true}, supply...))
-	if err != nil {
-		return nil, err
 	}
 	if err := acquisitionstore.VerifyRuntimePermissions(ctx, db, capability); err != nil {
 		return nil, err
@@ -78,8 +70,8 @@ func newOwnProductHistoryReader(db *gorm.DB) (sourcing.OwnHistoryReadStore, erro
 	return productsourcing.NewOwnHistoryReader(db)
 }
 
-func buildProductCollectionModule(ctx context.Context, db *gorm.DB, dependencies routeAuthDependencies, permissions *authz.ListingKitAuthorizer, supply ...bool) (modulecontract.Module, error) {
-	service, err := buildProductCollectionService(ctx, db, dependencies, permissions, supply...)
+func buildProductCollectionModule(ctx context.Context, db *gorm.DB, dependencies routeAuthDependencies, permissions *authz.ListingKitAuthorizer, capability acquisitionstore.RuntimeCapabilities) (modulecontract.Module, error) {
+	service, err := buildProductCollectionService(ctx, db, dependencies, permissions, capability)
 	if err != nil {
 		return nil, err
 	}

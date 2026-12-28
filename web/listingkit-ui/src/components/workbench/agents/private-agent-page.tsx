@@ -39,7 +39,7 @@ export function PrivateAgentPage({id,offlineTrial=false}:{id:string;offlineTrial
   if(c.error||c.blockingError||!c.user||!c.effectiveOrganization)return <ConsoleState kind="unavailable" title="请先确认登录身份与当前企业"/>;
   if(!c.permissions.includes("workbench.agent.read"))return <ConsoleState kind="unavailable" title="当前身份没有智能体读取权限"/>;
   const scope={userId:c.user.id,organizationId:c.effectiveOrganization.id};
-  return <ScopedPrivate key={[scope.userId,scope.organizationId,id,c.permissions.join("|")].join(":")} scope={scope} id={id} offlineTrial={offlineTrial} organization={c.effectiveOrganization.name} canUse={c.permissions.includes("workbench.agent.use")}/>;
+  return <ScopedPrivate key={JSON.stringify([scope.userId,scope.organizationId,c.effectiveMemberId,id,c.permissions])} scope={scope} id={id} offlineTrial={offlineTrial} organization={c.effectiveOrganization.name} canUse={c.permissions.includes("workbench.agent.use")}/>;
 }
 function ScopedPrivate({scope,id,organization,canUse,offlineTrial}:{scope:CustomScope;id:string;organization:string;canUse:boolean;offlineTrial:boolean}){
   const [nonce,setNonce]=useState(0),[cursor,setCursor]=useState(""),[selectedID,setSelectedID]=useState(""),[localRun,setLocalRun]=useState<QualityRun>();

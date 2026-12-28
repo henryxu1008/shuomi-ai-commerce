@@ -23,13 +23,27 @@ type nativeFixture struct {
 	snapshot            c.Snapshot
 	platform            string
 	reads, observations int
-	view                *o.Result
+
+	storeStatus string
+	lateStatus  string
+	lookups     int
+	view        *o.Result
 }
 
-func (f *nativeFixture) Current(context.Context, c.Scope) (c.Access, error)  { return f.access, nil }
-func (f *nativeFixture) ReadStores(context.Context, c.Scope, []string) error { return nil }
-func (f *nativeFixture) ListStores(context.Context, c.Scope) ([]c.StoreReference, error) {
-	return []c.StoreReference{{ID: shopID, Name: "Saved shop", Platform: f.platform, Status: "active"}}, nil
+func (f *nativeFixture) Current(context.Context, c.Scope) (c.Access, error) { return f.access, nil }
+func (f *nativeFixture) GetStore(_ context.Context, _ c.Scope, id string) (c.StoreReference, error) {
+	f.lookups++
+	if id != shopID {
+		return c.StoreReference{}, c.ErrForbidden
+	}
+	status := "active"
+	if f.storeStatus != "" {
+		status = f.storeStatus
+	}
+	if f.lookups > 1 && f.lateStatus != "" {
+		status = f.lateStatus
+	}
+	return c.StoreReference{ID: shopID, Name: "Saved shop", Platform: f.platform, Status: status}, nil
 }
 func (f *nativeFixture) Snapshot(context.Context, c.Scope, c.Query) (c.Snapshot, error) {
 	f.reads++
@@ -117,6 +131,7 @@ func TestDiagnosisClockIndependentDigestAndTemuHasNoProviderPath(t *testing.T) {
 	f, i := fixture()
 	b, out, e := i.Prepare(context.Background(), contextID, shopID, testPeriod)
 	require.NoError(t, e)
+	require.Equal(t, 2, f.lookups, "the same shop is checked before and after projecting the facts")
 	require.Zero(t, f.observations, "never enter TEMU saved-read branch which queries the provider")
 	raw, _ := json.Marshal(out)
 	require.Contains(t, string(raw), "offline_unavailable")
@@ -151,4 +166,44 @@ func TestDiagnosisPreservesFullRevisionDigestWhenDisplayReferencesAreOmitted(t *
 	require.NoError(t, e)
 	require.NotEqual(t, b.StoreDiagnosis.EvidenceDigest, next.StoreDiagnosis.EvidenceDigest)
 	require.NotContains(t, string(raw), "CapturedAt")
+}
+
+func TestDiagnosisSingleShopBeyondDirectoryLimit(t *testing.T) {
+	for _, status := range []string{"active", "initially disabled", "deactivated during diagnosis"} {
+		t.Run(status, func(t *testing.T) {
+			f, i := fixture()
+
+			if status == "initially disabled" {
+				f.storeStatus = "disabled"
+			}
+			if status == "deactivated during diagnosis" {
+				f.lateStatus = "disabled"
+			}
+			_, out, e := i.Prepare(t.Context(), contextID, shopID, testPeriod)
+			if status == "active" {
+				require.NoError(t, e)
+				require.NotEmpty(t, out.Facts)
+			} else {
+				require.ErrorIs(t, e, c.ErrForbidden)
+				require.Empty(t, out.Facts)
+				if status == "initially disabled" {
+					require.Zero(t, f.reads)
+				}
+			}
+			require.Zero(t, f.observations)
+		})
+	}
+}
+
+func TestProtectedDiagnosisHistoryRequiresTheOriginalActiveStore(t *testing.T) {
+	f, i := fixture()
+	b, _, err := i.Prepare(context.Background(), contextID, shopID, testPeriod)
+	require.NoError(t, err)
+	_, err = i.AuthorizeHistory(context.Background(), b)
+	require.NoError(t, err)
+	f.storeStatus = "disabled"
+	_, err = i.AuthorizeHistory(context.Background(), b)
+	require.ErrorIs(t, err, c.ErrForbidden)
+	require.Equal(t, 1, f.reads)
+	require.Zero(t, f.observations)
 }

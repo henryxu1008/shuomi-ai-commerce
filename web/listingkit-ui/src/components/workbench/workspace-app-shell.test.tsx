@@ -85,8 +85,8 @@ async function openSwitchDialog(user: ReturnType<typeof userEvent.setup>) {
 
 describe("WorkspaceAppShell", () => {
   it.each([
-    ["model-route-pricing","workbench.agent.configure","企业模型配置分区","移动企业模型配置","按业务选模型"],
-    ["platform-models","listingkit.platform_admin","平台模型配置分区","移动平台模型配置","平台模型与服务"],
+    ["model-route-pricing","workbench.agent.configure","企业模型配置分区","移动企业模型配置","默认模型"],
+    ["platform-models","listingkit.platform_admin","平台模型配置分区","移动平台模型配置","模型管理"],
   ])("uses a single authorized sidebar inside the existing frame for %s", async (section,permission,desktop,mobile,entry) => {
     navigation.pathname="/workbench/account/organization/"+section;
     const context={...ACTIVE_CONTEXT,organizations:[{...ACTIVE_CONTEXT.organizations[0],permissions:[permission]},ACTIVE_CONTEXT.organizations[1]]};
@@ -101,7 +101,7 @@ describe("WorkspaceAppShell", () => {
     if (section === "platform-models") {
       expect(within(nav).getByText("平台设置")).toBeVisible();
       const areaLinks = within(nav).getAllByRole("link").slice(1);
-      expect(areaLinks.map(link => link.getAttribute("aria-label"))).toEqual(["平台模型与服务", "提供方模型"]);
+      expect(areaLinks.map(link => link.getAttribute("aria-label"))).toEqual(["模型管理", "用量与费用"]);
     }
     const user=userEvent.setup();
     const trigger=screen.getByRole("button",{name:"打开工作台导航"});

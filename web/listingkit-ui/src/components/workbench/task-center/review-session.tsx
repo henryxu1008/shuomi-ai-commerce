@@ -1,12 +1,13 @@
 "use client";
 
+import { titleReportHref } from "@/lib/contracts/report-center";
 import { sheinDraftPreparationHref } from "@/lib/workbench/listing-navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
-import { contentValueLabels, needsDescriptionRewrite, ValueDisplay } from "./content-review-presentation";
+import { canRepeatReviewAction, contentValueLabels, ValueDisplay } from "./content-review-presentation";
 import { readProductReviewReceipt, applyProductTitleProposal, decideProductTitleProposal, fetchProductTitleProposal, ProductTitleReviewError } from "@/lib/api/product-title-review-client";
 import { ConsoleState } from "../console/console-page";
 import { TitleReviewControls, TitleReviewDetail } from "./title-review-detail";
@@ -22,13 +23,8 @@ type Intent = { product: ProductTitleProposal["input"]; originalState: ProductTi
 function canRetry(intent: Intent, proposal: ProductTitleProposal, permissions: string[], userId: string) {
   if (intent.request.input.expected_revision !== proposal.revision || intent.originalState !== proposal.state ||
       intent.product.product_key !== proposal.input.product_key || intent.product.base_version !== proposal.input.base_version) return false;
-  const content = proposal.policy === "product-content-review-v1";
-  if (proposal.execution_mode?.mode === "read_only" ||
-      (!proposal.execution_mode && (content ? !proposal.restored_from : proposal.execution))) return false;
-  const admin = permissions.includes("listingkit.admin.write");
   const action = intent.kind === "apply" ? "apply" : intent.request.input.action;
-  if (action === "edit") return admin || (permissions.includes("local_agent.write") && proposal.owner === userId);
-  return admin && (action === "reject" || !content || !needsDescriptionRewrite(proposal));
+  return canRepeatReviewAction(proposal,action,permissions,userId);
 }
 
 function OriginalReviewAction({intent}: {intent: Intent}) {
@@ -49,9 +45,10 @@ export type AppliedOwnCopy = AppliedOwnTitle | AppliedOwnDescription;
 type AppliedContentAction = (proposal: ProductContentProposal) => ReactNode;
 type AppliedCopyAction = (adopted: AppliedOwnCopy) => ReactNode;
 
-export function ProposalSession({ proposalId, organizationId, scope, userId, roles, permissions, onLocked, onDenied, onChanged, interactionLocked = false, recoveryOnly = false, suspended=false, acceptsProposal, renderAppliedCopyAction, renderAppliedContentAction }: {
+export function ProposalSession({ proposalId, organizationId, scope, userId, roles, permissions, onLocked, onDenied, onChanged, titleReportAvailable = false, interactionLocked = false, recoveryOnly = false, suspended=false, acceptsProposal, renderAppliedCopyAction, renderAppliedContentAction }: {
   proposalId: string; organizationId: string; scope: string; userId: string; roles: string[]; permissions:string[];
   onLocked: (locked: boolean) => void; onDenied: (error: unknown) => void; onChanged: (proposal: ProductTitleProposal) => void;
+  titleReportAvailable?:boolean;
   interactionLocked?: boolean;
   recoveryOnly?: boolean;
   suspended?: boolean;
@@ -202,6 +199,10 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
           const fresh = await fetchProductTitleProposal({ userId, organizationId, proposalId, signal });
           return fresh.revision === data.revision && (!acceptsProposal || acceptsProposal(fresh)) ? fresh.knowledge : undefined;
         }} />
+        {titleReportAvailable && !pending && !uncertain && !interactionLocked && !writeError &&
+          data.policy==="title-review-v1" && data.owner===userId &&
+          permissions.includes("workbench.report.read") && permissions.includes("workbench.report.manage") &&
+          <Button asChild variant="outline"><Link prefetch={false} href={titleReportHref(data.proposal_id,data.revision,data.state)}>保存为报告</Link></Button>}
         {!uncertain && !pending && !writeError ? <OwnProductApplyReturn proposal={data} organizationId={organizationId} userId={userId}
           canReadOwnProducts={permissions.includes("workbench.collection.read")}
           renderAppliedCopyAction={interactionLocked ? undefined : renderAppliedCopyAction}

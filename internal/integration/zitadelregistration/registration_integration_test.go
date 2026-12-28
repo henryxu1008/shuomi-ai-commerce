@@ -21,6 +21,7 @@ import (
 	persistence "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/referral"
 	adapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/zitadelregistration"
 	domain "github.com/henryxu1008/shuomi-ai-commerce/internal/referral"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 
 	"github.com/google/uuid"
 	pg "github.com/testcontainers/testcontainers-go/modules/postgres"
@@ -65,7 +66,7 @@ func TestOwnedPostgresAndControlledHTTPRecoverLostReceipts(t *testing.T) {
 	var subject, email, proof string
 	creates := 0
 	visible, verified := false, false
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		if r.Header.Get("Authorization") != "Bearer controlled-service-token" {
@@ -185,7 +186,7 @@ func TestDatabaseClockPreventsExpiredProviderDispatch(t *testing.T) {
 			var mu sync.Mutex
 			var created map[string]any
 			deadline := admittedAt.Add(15 * time.Minute)
-			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewTLSServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("Authorization") != "Bearer controlled-service-token" {
 					w.WriteHeader(401)
 					return
@@ -274,7 +275,7 @@ func TestDatabaseClockPreventsExpiredProviderDispatch(t *testing.T) {
 					t.Fatal("fixture did not observe actual PostgreSQL lock wait")
 				}
 			} else if mode == "two-instances" {
-				other, err := persistence.New(runtime.Session(&gorm.Session{NewDB: true}))
+				other, err := persistence.New(t.Context(), runtime.Session(&gorm.Session{NewDB: true}))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -349,7 +350,7 @@ func ownedRegistrationDatabase(t *testing.T) (*gorm.DB, *gorm.DB, *persistence.R
 	}
 	parsed.User = url.UserPassword("referral_runtime", password)
 	runtime := open(parsed.String())
-	repository, err := persistence.New(runtime)
+	repository, err := persistence.New(t.Context(), runtime)
 	if err != nil {
 		t.Fatal(err)
 	}

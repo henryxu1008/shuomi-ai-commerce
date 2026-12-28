@@ -27,6 +27,35 @@ func (m modelRoutePricingModule) serveOpenAITextProbe(c *gin.Context, id authide
 		m.serveAccountAbilities(c, id, op, authorize, false)
 		return
 	}
+	if action == "recover-text-price" {
+		if len(c.Request.Header.Values("X-Expected-Member-ID")) != 1 || c.GetHeader("X-Expected-Member-ID") != id.EffectiveMemberID {
+			modelRouteFailure(c, errModelRouteForbidden)
+			return
+		}
+		if len(c.Request.Header.Values("Idempotency-Key")) != 1 || !aicapability.ValidOpenAIResponsesRequestKey(c.GetHeader("Idempotency-Key")) {
+			modelRouteFailure(c, d.ErrInvalid)
+			return
+		}
+		var req struct {
+			ExpectedMemberID string `json:"expectedMemberId"`
+			qualified.PendingTextPrice
+			CredentialRevision int64 `json:"credentialRevision,string"`
+		}
+		if !platformDecode(c, &req, func() string { return req.ExpectedMemberID }, id) {
+			return
+		}
+		v, err := admission.Service.RecoverTextPrice(c.Request.Context(), op, conn, req.PendingTextPrice, req.CredentialRevision, authorize)
+		if err != nil {
+			if errors.Is(err, qualified.ErrModelQueryForbidden) {
+				err = errModelRouteForbidden
+			}
+			modelRouteFailure(c, err)
+			return
+		}
+		out["result"] = v
+		c.JSON(http.StatusOK, out)
+		return
+	}
 	if action == "text-test-read" || action == "text-test-start" {
 		m.servePlatformTextTest(c, id, op, authorize, conn, out)
 		return
@@ -133,7 +162,7 @@ func (m modelRoutePricingModule) serveAccountTextTest(c *gin.Context, id authide
 		q, e := url.ParseQuery(c.Request.URL.RawQuery)
 		if q.Has("ability") {
 			ability = q.Get("ability")
-			if len(q["ability"]) != 1 || !qualified.ValidMediaAbility(ability) && !(owned && aicapability.IsCommerceActionAbility(ability)) {
+			if len(q["ability"]) != 1 || !qualified.ValidMediaAbility(ability) && ability != aicapability.CommerceActionTestAbilityV2 && !(owned && ability == aicapability.CommerceActionTestAbility) {
 				modelRouteFailure(c, d.ErrInvalid)
 				return
 			}

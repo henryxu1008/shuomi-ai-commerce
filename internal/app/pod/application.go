@@ -57,7 +57,7 @@ func NewApplication(ctx context.Context, d Dependencies) (*Application, error) {
 	if e != nil {
 		return nil, e
 	}
-	attempts, e := submissionstore.NewRepository(d.ProductDB)
+	attempts, e := submissionstore.NewRepository(ctx, d.ProductDB)
 	if e != nil {
 		return nil, e
 	}

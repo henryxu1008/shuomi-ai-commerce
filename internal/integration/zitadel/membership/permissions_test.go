@@ -5,13 +5,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"testing"
 
 	domain "github.com/henryxu1008/shuomi-ai-commerce/internal/organization/membership"
 )
 
 func authorizedServer(handler http.Handler) *httptest.Server {
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/auth/v1/permissions/zitadel/me/_search" {
 			fmt.Fprint(w, `{"result":["user.grant.read","user.read"]}`)
 			return
@@ -47,7 +49,7 @@ func TestFilteredEmptyDirectoryCannotMasqueradeAsAuthorizedEmpty(t *testing.T) {
 
 func TestDirectoryPermissionRevocationAfterReadDiscardsData(t *testing.T) {
 	probes := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/auth/v1/permissions/zitadel/me/_search" {
 			probes++
 			if probes == 1 {

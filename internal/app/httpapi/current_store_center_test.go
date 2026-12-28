@@ -5,12 +5,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"gorm.io/driver/sqlite"
 
 	fulfillmentmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/app/httpapi/fulfillment"
+	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
 	listinghttp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing/httpapi"
 	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
@@ -204,7 +206,7 @@ func TestShopifyShopRedactReceiptAdmissionIsolatedToMediaTrial(t *testing.T) {
 	}
 	routes = append(routes, registry.Routes()...)
 	routes = append(routes, storeTestFulfillmentStatus())
-	trialFeatures := currentApplicationOptionalRoutes{StoreCenter: true, Shopify: true, ShopifyLifecycle: true, ShopifyMediaTrial: true}
+	trialFeatures := currentApplicationOptionalRoutes{StoreCenter: true, Shopify: true, ShopifyLifecycle: true, Listing: listinghttp.ListingRouteOptions{ShopifyMediaTrial: true}}
 	require.NoError(t, validateCurrentApplicationRoutesInternal(routes, false, false, false, false, false, false, false, trialFeatures))
 	t.Run("media confirmation admission", func(t *testing.T) {
 		confirm := httproute.Descriptor{
@@ -216,8 +218,8 @@ func TestShopifyShopRedactReceiptAdmissionIsolatedToMediaTrial(t *testing.T) {
 		check := func(routes []httproute.Descriptor, enabled bool) error {
 			flags := trialFeatures
 			flags.SupplyChain = true
-			flags.ShopifyMediaTrial = enabled
-			bundle := append(append([]httproute.Descriptor(nil), routes...), listinghttp.ListingRoutes(nil, nil)...)
+			flags.Listing.ShopifyMediaTrial = enabled
+			bundle := append(append([]httproute.Descriptor(nil), routes...), listinghttp.ListingRoutes(&listingapp.Application{}, (productReviewCapabilityBinder{}).Bind)...)
 			return validateCurrentApplicationRoutesInternal(bundle, false, false, false, false, false, false, false, flags)
 		}
 		trialRoutes := append(append([]httproute.Descriptor(nil), routes...), confirm)
@@ -233,7 +235,7 @@ func TestShopifyShopRedactReceiptAdmissionIsolatedToMediaTrial(t *testing.T) {
 		require.ErrorContains(t, check(append(ordinaryRoutes, confirm), false), "supply route not admitted")
 	})
 	ordinaryFeatures := trialFeatures
-	ordinaryFeatures.ShopifyMediaTrial = false
+	ordinaryFeatures.Listing.ShopifyMediaTrial = false
 	require.Error(t, validateCurrentApplicationRoutesInternal(routes, false, false, false, false, false, false, false, ordinaryFeatures))
 	for i, route := range routes {
 		if route.Path != storehttp.ShopifyShopRedactPath {
@@ -280,7 +282,8 @@ func TestCurrentGoogleAndShopifyRouteAdmission(t *testing.T) {
 	}
 	routes = append(routes, registry.Routes()...)
 	routes = append(routes, storeTestFulfillmentStatus())
-	routes = append(routes, listinghttp.ListingRoutes(nil, nil)...)
+	base := append(append([]httproute.Descriptor(nil), routes...), listinghttp.GoogleRoutes(nil, nil)...)
+	routes = append(routes, listinghttp.ListingRoutes(&listingapp.Application{}, (productReviewCapabilityBinder{}).Bind)...)
 	withoutGoogleListing := len(routes)
 	routes = append(routes, listinghttp.GoogleRoutes(nil, nil)...)
 	validate := func(routes []httproute.Descriptor, google bool) error {
@@ -290,6 +293,43 @@ func TestCurrentGoogleAndShopifyRouteAdmission(t *testing.T) {
 	require.Error(t, validate(routes, false))
 	require.Error(t, validate(routes[:withoutGoogleListing], true))
 	require.NoError(t, validate(routes, true))
+
+	// Test the actual mounted application against the independently configured window.
+	check := func(mounted []httproute.Descriptor, options currentApplicationOptions) error {
+		return validateCurrentApplicationRoutesInternal(append(base, mounted...), false, false, false, false, false, false, false,
+			currentApplicationOptionalRoutes{StoreCenter: true, SupplyChain: true, Shopify: true, GoogleMerchant: true, Listing: options.listingRouteOptions()})
+	}
+	var off, on, preview currentApplicationOptions
+	WithListing(ListingDependencies{})(&off)
+	WithListing(ListingDependencies{ShopifyChannelWindow: func(context.Context) (storeapp.ShopifyChannelWindow, error) {
+		t.Fatal("mounting routes must not read a live window")
+		return storeapp.ShopifyChannelWindow{}, nil
+	}})(&on)
+	WithShopifyDraftPreview(nil, nil)(&preview)
+	bind := (productReviewCapabilityBinder{}).Bind
+	draft := listinghttp.ListingRoutes(&listingapp.Application{}, bind)
+	publish := listinghttp.ListingRoutes(&listingapp.Application{ShopifyChannel: &listingapp.ShopifyChannelPublicationService{}}, bind)
+	require.NoError(t, check(draft, off))
+	require.NoError(t, check(draft, preview))
+	require.NoError(t, check(publish, on))
+	require.Error(t, check(draft, on))
+	require.Error(t, check(publish, off))
+	require.Error(t, check(publish, preview))
+	var channels []string
+	for i, r := range publish {
+		if !strings.HasPrefix(r.Path, listinghttp.ListingBasePath+"/shopify-channel/") {
+			continue
+		}
+		channels = append(channels, strings.TrimPrefix(r.Path, listinghttp.ListingBasePath+"/shopify-channel/"))
+		modified := append([]httproute.Descriptor(nil), publish...)
+		modified[i].RequestTimeout++
+		require.Error(t, check(modified, on))
+		modified[i] = r
+		modified[i].Permission = ""
+		require.Error(t, check(modified, on))
+		require.Error(t, check(append(modified[:i], modified[i+1:]...), on))
+	}
+	require.ElementsMatch(t, []string{"delivery", "preview", "confirm", "result"}, channels)
 }
 
 func TestCurrentStoreAdmissionUsesRegisteredOfficialRefresh(t *testing.T) {

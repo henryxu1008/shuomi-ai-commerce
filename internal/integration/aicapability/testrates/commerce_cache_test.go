@@ -104,6 +104,10 @@ func TestCommerceCacheGuideMissingDoesNotDowngradeAndHandoffIsLocal(t *testing.T
 	_, ok = route()
 	require.False(t, ok)
 	require.Len(t, reads, 3)
+	b.cacheGuideAt = now.Add(-ai.CommerceModelCapacityLifetime + 6*time.Hour)
+	c.refreshCacheGuide(t.Context(), b, allow)
+	require.Len(t, reads, 4, "check again before the last background interval ends")
+	require.Empty(t, b.cacheGuideSHA, "a changed caching contract blocks the old terms")
 	for _, url := range []string{openAICacheGuideURL + "?model=" + slug, strings.Replace(openAICacheGuideURL, "prompt-caching", "other", 1)} {
 		require.False(t, documentRequestAllowed(docRequest(t, url)))
 	}

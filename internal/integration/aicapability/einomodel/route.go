@@ -100,6 +100,10 @@ func (r *OrganizationRouteResolver) WithChatStoreIntent(org string) *Organizatio
 	return &copy
 }
 
+func (r *OrganizationRouteResolver) followsChatStoreIntent(org string) bool {
+	return r != nil && org != "" && org == r.chatStoreOrganization
+}
+
 // PlainReplyProfile returns the same ordinary Chat profile as dispatch, but
 // cannot fetch an API key. The caller must first authorize the current owner.
 func (r *OrganizationRouteResolver) PlainReplyProfile(ctx context.Context, input aicapability.TextInputIdentity) (aicapability.ModelProfile, error) {
@@ -114,7 +118,7 @@ func (r *OrganizationRouteResolver) PlainReplyProfile(ctx context.Context, input
 // limits. The executor resolves the credential again under the original gates.
 func (r *OrganizationRouteResolver) StoreIntentAdmission(ctx context.Context, org string) (QualifiedRoute, error) {
 	in := aicapability.TextInputIdentity{OrganizationID: org, Operation: aicapability.OperationAIWorkbenchStoreRoute}
-	route, _, err := r.resolve(ctx, in, r != nil && r.chatStoreOrganization != "")
+	route, _, err := r.resolve(ctx, in, r.followsChatStoreIntent(org))
 	return route, err
 }
 
@@ -122,6 +126,18 @@ func (r *OrganizationRouteResolver) StoreIntentAdmission(ctx context.Context, or
 // without taking a provider secret. The executor resolves it again at send.
 func (r *OrganizationRouteResolver) ProductTitleProfile(ctx context.Context, org string) (aicapability.ModelProfile, error) {
 	route, _, err := r.resolve(ctx, aicapability.TextInputIdentity{OrganizationID: org, Operation: aicapability.OperationProductAgentDecision}, true)
+	return route.Profile, err
+}
+
+// ProductContentProfile checks the actual field's policy with metadata only.
+// A configuration key or a missing selection cannot choose a model.
+func (r *OrganizationRouteResolver) ProductContentProfile(ctx context.Context, org, purpose string) (aicapability.ModelProfile, error) {
+	if aicapability.PurposeOperation(purpose) != aicapability.OperationProductContentDecision {
+		return aicapability.ModelProfile{}, ErrNotDispatched
+	}
+	route, _, err := r.resolve(ctx, aicapability.TextInputIdentity{
+		OrganizationID: org, Operation: aicapability.OperationProductContentDecision, ModelPurpose: purpose,
+	}, true)
 	return route.Profile, err
 }
 
@@ -157,7 +173,7 @@ func (r *OrganizationRouteResolver) Resolve(ctx context.Context, input aicapabil
 
 // Readiness reads the same scoped policy and credential as Resolve. It is a
 // current configuration hint, never execution authorization or provider health.
-// ResolveCommerceMetadata verifies the same current enterprise route without
+// ResolveCommerceMetadata verifies the current tenant's selected route without
 // opening its credential. Only the unique durable execution claimant may
 // subsequently call Resolve for this counted commerce operation.
 func (r *OrganizationRouteResolver) ResolveCommerceMetadata(ctx context.Context, input aicapability.TextInputIdentity) (QualifiedRoute, error) {
@@ -165,14 +181,14 @@ func (r *OrganizationRouteResolver) ResolveCommerceMetadata(ctx context.Context,
 		return QualifiedRoute{}, ErrNotDispatched
 	}
 	route, status, err := r.resolve(ctx, input, true)
-	if err != nil || status != RouteAvailable || !route.Profile.CountedCommerceAction() || route.APIKey != "" || route.CredentialOwner != "" {
+	if err != nil || status != RouteAvailable || !route.countedCommerceOwner() || route.APIKey != "" {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
 	return route, nil
 }
 
 func (r *OrganizationRouteResolver) Readiness(ctx context.Context, input aicapability.TextInputIdentity) RouteReadiness {
-	metadataOnly := r != nil && input.Operation == aicapability.OperationAIWorkbenchStoreRoute && r.chatStoreOrganization != ""
+	metadataOnly := r != nil && input.Operation == aicapability.OperationAIWorkbenchStoreRoute && r.followsChatStoreIntent(input.OrganizationID)
 	route, status, err := r.resolve(ctx, input, metadataOnly)
 	if err == nil && input.Operation == aicapability.OperationAIWorkbenchChatIntent && route.Profile.RequiresWorkbenchSkillBudget() &&
 		!route.WorkbenchSkillEstimateReady(input.Operation, time.Now()) {
@@ -188,8 +204,8 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 	if input.ModelPurpose != "" && aicapability.PurposeOperation(input.ModelPurpose) != input.Operation {
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
-	follow := input.Operation == aicapability.OperationAIWorkbenchStoreRoute && r.chatStoreOrganization != ""
-	if follow && (r.current == nil || input.OrganizationID != r.chatStoreOrganization || input.ModelPurpose != "" || input.ChatPlainReply) {
+	follow := input.Operation == aicapability.OperationAIWorkbenchStoreRoute && r.followsChatStoreIntent(input.OrganizationID)
+	if follow && (r.current == nil || input.ModelPurpose != "" || input.ChatPlainReply) {
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
 	policy, ok := r.policies[RouteKey{OrganizationID: input.OrganizationID, Operation: input.Operation}]
@@ -213,7 +229,7 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		}
 		ok = true
 	}
-	if input.Operation == aicapability.OperationAIWorkbenchStoreRoute && r.chatStoreOrganization == "" &&
+	if input.Operation == aicapability.OperationAIWorkbenchStoreRoute && !follow &&
 		(policy.Profile.PlatformTextPolicy() || platformMiniUSD(policy.Profile)) {
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
@@ -238,7 +254,7 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 	if policy.Profile.PlatformTextPolicy() && (r.current == nil ||
 		ownedText && (policy.CredentialOwner != "" || policy.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{})) ||
 		!ownedText && policy.CredentialOwner != credential.PlatformOwner ||
-		(platformOpenAI || platformPreset) && policy.TextPurposeSpendLimits != policy.Profile.PlatformTextLimits ||
+		(platformOpenAI || platformPreset || policy.Profile.BoundedCommerceAction()) && policy.TextPurposeSpendLimits != policy.Profile.PlatformTextLimits ||
 		!credential.ValidID(input.OrganizationID) || input.OrganizationID == credential.PlatformOwner || policy.PlatformTextOrganization != input.OrganizationID ||
 		policy.AdmittedCredentialVersion != policy.Profile.CredentialVersion || policy.AdmittedEndpointIdentityDigest != policy.Profile.EndpointIdentityDigest ||
 		!ValidRouteProfile(policy.Profile, input.Operation) || policy.Profile.OutputSchemaVersion == aicapability.PlainReplyOutput ||
@@ -546,7 +562,8 @@ func SupportsProductPlanning(p aicapability.ModelProfile) bool {
 
 func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operation) bool {
 	if operation == aicapability.OperationCommerceGoalDecision || p.CommerceDecisionEvidence != "" {
-		return operation == aicapability.OperationCommerceGoalDecision && p.CommerceDecisionShape() && p.ValidateShape() == nil && credential.IsRegisteredConnection(p.ConnectionID)
+		return operation == aicapability.OperationCommerceGoalDecision && p.CommerceDecisionShape() && p.ValidateShape() == nil && credential.IsRegisteredConnection(p.ConnectionID) &&
+			(p.AdapterPolicyVersion != aicapability.PlatformPresetTextPolicy || validPresetAdapter(AdapterKind(p.AdapterKind), p.ProviderID, p.ModelID))
 	}
 	if p.AdapterPolicyVersion == aicapability.SharedChatVisionPolicy {
 		return operation == aicapability.OperationAIWorkbenchChatImages && p.SharedChatVision()
@@ -805,7 +822,7 @@ func ValidRouteProfile(p aicapability.ModelProfile, operation aicapability.Opera
 // OwnedDecisionTemplates checks the two bounded deployment anchors. Current
 // selection and connection ownership still come from the managed reader.
 func OwnedDecisionTemplates(orgs []string, research, selection map[string]RoutePolicy, tokens int64) bool {
-	if len(orgs) != 1 || len(research) != 1 || len(selection) != 1 {
+	if len(orgs) != len(research) || len(orgs) != len(selection) || agentconfig.OrganizationSet(orgs) == nil {
 		return false
 	}
 	valid := func(p RoutePolicy, op aicapability.Operation) bool {
@@ -813,5 +830,10 @@ func OwnedDecisionTemplates(orgs []string, research, selection map[string]RouteP
 		return p.CredentialOwner == "" && profile.AdapterPolicyVersion == OwnedDecisionPolicy &&
 			ValidRouteShape(profile, op) && profile.MaximumCompletionTokens <= tokens/2 && profile.MaximumPromptTokens <= tokens/2-profile.MaximumCompletionTokens
 	}
-	return valid(research[orgs[0]], aicapability.OperationProductResearchDecision) && valid(selection[orgs[0]], aicapability.OperationProductSelectionDecision)
+	for _, org := range orgs {
+		if !valid(research[org], aicapability.OperationProductResearchDecision) || !valid(selection[org], aicapability.OperationProductSelectionDecision) {
+			return false
+		}
+	}
+	return true
 }

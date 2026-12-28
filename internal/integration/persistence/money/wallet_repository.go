@@ -2,6 +2,7 @@ package money
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -498,6 +499,10 @@ func (r *Repository) finishReservation(ctx context.Context, operationID, organiz
 	}
 	var out ledgermoney.WalletReservation
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Commit and release share the same unique finish operation ID.
+		if err := lockMoneyOperation(tx, "money:wallet-finish:"+operationID); err != nil {
+			return ledgermoney.ErrUnavailable
+		}
 		var operationOwner walletReservationRow
 		if err := tx.Where("finish_operation_id = ?", operationID).Take(&operationOwner).Error; err == nil {
 			if operationOwner.ReservationID != reservationID || operationOwner.OrganizationID != organizationID || operationOwner.CommercialOrderID != orderID || operationOwner.State != string(terminal) {
@@ -557,7 +562,10 @@ func (r *Repository) finishReservation(ctx context.Context, operationID, organiz
 		if err := saveWalletRow(tx, wallet); err != nil {
 			return ledgermoney.ErrUnavailable
 		}
-		if err := tx.Save(&reservation).Error; err != nil {
+		// Keep the same processing instant as the wallet and journal. Save
+		// would replace UpdatedAt with a second, higher-precision timestamp.
+		updated := tx.Model(&reservation).Select("state", "finish_operation_id", "updated_at").UpdateColumns(&reservation)
+		if updated.Error != nil || updated.RowsAffected != 1 {
 			return ledgermoney.ErrUnavailable
 		}
 		if err := createWalletEntry(tx, wallet, kind, availableDelta, -reservation.AmountMinor, debtDelta, orderID, "", orderID, wallet.UpdatedAt); err != nil {
@@ -565,7 +573,7 @@ func (r *Repository) finishReservation(ctx context.Context, operationID, organiz
 		}
 		out = reservationFromRow(reservation)
 		return nil
-	})
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	return out, err
 }
 

@@ -65,7 +65,7 @@ async function confirmedCarousel(
  return [];
 }
 
-export function ShopifyDraftEditor({scope, source, storeId, storeName, existing, appliedProposal, command, disabled:blocked, reviewed, takeApproval, onConfirmedTarget, chat=false, onEdit, saved=false, previewOnly = false, imagesAvailable = false, inventoryRevision = 0, rulesRevision = 0, requiredMainImageId, priorTargetRevision}: {
+type ShopifyDraftEditorProps = {
  scope: SupplyScope;
  source: SupplySourceDetail;
  storeId: string;
@@ -86,7 +86,16 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
 } & (
  {previewOnly:true;existing:ShopifySupplyTarget;command?:never} |
  {previewOnly?:false;existing?:ShopifySupplyTarget;command:Pick<ListingCommandState,"execute"|"busy">}
-)) {
+);
+
+export function ShopifyDraftEditor(props: ShopifyDraftEditorProps) {
+ if (!props.previewOnly && props.source.contentChanged) {
+  return <p role="status">商品资料已有变化。请从已保存商品重新选择当前版本，再准备刊登。</p>;
+ }
+ return <CurrentShopifyDraftEditor {...props}/>;
+}
+
+function CurrentShopifyDraftEditor({scope, source, storeId, storeName, existing, appliedProposal, command, disabled:blocked, reviewed, takeApproval, onConfirmedTarget, chat=false, onEdit, saved=false, previewOnly = false, imagesAvailable = false, inventoryRevision = 0, rulesRevision = 0, requiredMainImageId, priorTargetRevision}: ShopifyDraftEditorProps) {
  const preparing=useRef<AbortController|null>(null);
  const [continuing,setContinuing]=useState(false);
  const disabled=blocked||continuing;

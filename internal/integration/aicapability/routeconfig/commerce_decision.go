@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
@@ -97,6 +98,34 @@ func (c *SharedCatalog) QualifyCommerceDecision(ctx context.Context, org string,
 		return d.ModelQualification{}, d.ErrInvalid
 	}
 	deny := func(reason string) (d.ModelQualification, error) { q.Ready = false; q.Reason = reason; return q, nil }
+	if q.Source == "platform" && c.Platform != nil && c.Platform.OwnedCommerceActionEnabled(org) &&
+		c.PurposeEnabled != nil && c.PurposeEnabled(org, ai.OperationCommerceGoalDecision) && !c.commerceDecisionEnabled(org) {
+		plan := q.TextProfiles[string(ai.OperationAIWorkbenchChatPlan)]
+		if q.CredentialOwner != credential.PlatformOwner || !(plan.PlatformOpenAIText() || plan.PlatformBailianText() || plan.PlatformPresetText()) ||
+			plan.ClientName != q.Reference.ID || plan.ModelID != q.Model || plan.OfficialTariff != q.Price {
+			return deny("OPEN_CONSUMER_MISSING")
+		}
+		proof, err := c.Platform.platformCommerceConfiguration(ctx, plan.ConnectionID, q.Model)
+		if errors.Is(err, d.ErrNotFound) || errors.Is(err, d.ErrNeedsConfiguration) || errors.Is(err, credential.ErrNotFound) {
+			return deny("MODEL_EVIDENCE_MISSING")
+		}
+		if err != nil {
+			return d.ModelQualification{}, err
+		}
+		if proof.OrganizationID != credential.PlatformOwner || proof.CredentialOwner != credential.PlatformOwner || proof.Source != "platform" ||
+			proof.Reference.ID != q.Reference.ID || proof.Reference.Version != q.CommerceRegistrationVersion() || proof.Model != q.Model || proof.Channel != q.Channel {
+			return deny("MODEL_EVIDENCE_MISSING")
+		}
+		if !proof.Ready || proof.CommerceConfiguration == nil {
+			if proof.Reason == "MODEL_CAPACITY_MISSING" {
+				q.BoundEvidenceVersion = proof.BoundEvidenceVersion
+				return deny(proof.Reason)
+			}
+			return deny("MODEL_EVIDENCE_MISSING")
+		}
+		q.CommerceConfiguration = proof.CommerceConfiguration
+		return q, nil
+	}
 	if !c.commerceDecisionEnabled(org) {
 		return deny("OPEN_CONSUMER_MISSING")
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	productimage "github.com/henryxu1008/shuomi-ai-commerce/internal/product/image"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/stretchr/testify/require"
 	"net/http"
 	"net/http/httptest"
@@ -13,7 +14,7 @@ import (
 
 func TestNewSourceImageAdapterInjectsExactRoutePinnedGRSAIClient(t *testing.T) {
 	calls, observed := 0, 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		var wire submitRequest
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&wire))

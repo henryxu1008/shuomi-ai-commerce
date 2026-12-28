@@ -7,13 +7,14 @@ const revision=integer.positive();
 const version=z.string().regex(/^[1-9][0-9]*$/);
 const hash=z.string().regex(/^[a-f0-9]{64}$/);
 const selection=z.array(collectionID).min(1).max(1000).refine(v=>new Set(v).size===v.length).optional();
+export const listingProductSchema=z.object({title:z.string().max(2000),sku:z.string().max(200).optional()});
 export const uploadPlanInputSchema=z.object({
  preparationId:collectionID,expectedRevision:revision,storeId:collectionID,sourceIds:selection,
  rule:z.literal("standard"),publicationMode:z.enum(["platform","platform_draft"]),
  titleTemplateId:collectionID.optional(),titleTemplateRevision:version.optional(),titleQuoteHash:hash.optional(),titleModeRevision:z.string().regex(/^(0|[1-9][0-9]*)$/).optional(),
 }).strict().refine(v=>!!v.titleTemplateId===!!v.titleTemplateRevision&&!!v.titleTemplateId===!!v.titleQuoteHash&&!!v.titleTemplateId===(v.titleModeRevision!==undefined));
 export const uploadPlanSchema=z.object({cancelled:z.boolean().default(false),id:collectionID,input:uploadPlanInputSchema,storeBindingHash:hash,count:revision,revision,createdAt:z.iso.datetime({offset:true})});
-export const uploadPlanPageSchema=z.object({items:z.array(uploadPlanSchema).max(100),nextCursor:collectionID.optional()});
+export const uploadPlanPageSchema=z.object({items:z.array(uploadPlanSchema.extend({product:listingProductSchema.optional()})).max(100),nextCursor:collectionID.optional()});
 export const uploadPlanReceiptSchema=z.object({plan:uploadPlanSchema,replayed:z.boolean()});
 export const uploadPlanSelectionSchema=z.object({expectedRevision:revision,sourceIds:selection}).strict();
 export const uploadPlanContinueSchema=z.object({expectedRevision:revision,previewHash:hash,initialInventoryHash:hash.optional(),sourceIds:selection}).strict();

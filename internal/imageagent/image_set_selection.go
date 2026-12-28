@@ -13,15 +13,11 @@ const ImageSetApprovalPublicationStarted = "approval.publish_started"
 const ColorImageReworkApprovalNotSaved = "approval.not_saved"
 
 func (s *Service) ApproveImageSet(ctx context.Context, runID string, revision int64, resultDigest, actionID string, selection productasset.ImageSetCommand) error {
-	identity, err := s.commandIdentity(ctx, runID, revision, actionID)
+	identity, current, err := s.commandProjection(ctx, runID, revision, actionID)
 	if err != nil {
 		return err
 	}
-	current, err := s.repository.GetProjection(ctx, RunScope{TenantID: identity.TenantID, OwnerUserID: identity.UserID, RunID: runID})
-	if err != nil {
-		return err
-	}
-	if !s.organizationScope || current.Plan.Set == nil || current.Plan.Revision != revision {
+	if !s.organizationScope || current.Run.Status == RunStatusCompleted || current.Plan.Set == nil || current.Plan.Revision != revision {
 		return ErrCommandBlocked
 	}
 	if err = ValidateImageSetSelectionIntent(current.Run.ID, current.Plan, current.ResultDigest, actionID, &selection); err != nil {

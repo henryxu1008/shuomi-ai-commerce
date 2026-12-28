@@ -117,6 +117,10 @@ type SavedTikTokShopIdentity struct {
 
 // ReadSavedTikTokShopIdentity authorizes an internal read from the saved binding.
 func (a *OfficialProductAccess) ReadSavedTikTokShopIdentity(ctx context.Context, subject storecenter.ProductExecutionSubject, id string) (SavedTikTokShopIdentity, error) {
+	return a.savedTikTokShopIdentity(ctx, subject, id, nil)
+}
+
+func (a *OfficialProductAccess) savedTikTokShopIdentity(ctx context.Context, subject storecenter.ProductExecutionSubject, id string, expected *MerchantBinding) (SavedTikTokShopIdentity, error) {
 	if a == nil || ctx == nil || subject.Purpose != storecenter.ProductPurposeRules || !a.applications.TikTokConfigured() {
 		return SavedTikTokShopIdentity{}, ErrProductAccessChanged
 	}
@@ -138,6 +142,15 @@ func (a *OfficialProductAccess) ReadSavedTikTokShopIdentity(ctx context.Context,
 	shop, err := authorization.SelectUSCrossBorderShop([]authorization.Shop{saved.Binding.Shop}, saved.Binding.Shop.Code)
 	if err != nil {
 		return SavedTikTokShopIdentity{}, ErrProductAccessChanged
+	}
+	if expected != nil {
+		ref := storecenter.TikTokMerchantBinding{GrantID: saved.Grant.ID, ShopID: shop.ID, GrantGeneration: saved.Grant.Generation, GrantRevision: saved.Grant.Revision, BindingRevision: saved.Binding.Version}
+		if expected.TikTok != ref || expected.ApplicationID != app.AppKey || expected.ApplicationRevision != app.Revision ||
+			expected.SupplierIdentityHash != saved.Grant.SellerIdentityHash || expected.StoreVersion != material.StoreVersion ||
+			expected.ConnectionRevision != material.Connection.Version || !expected.ServiceExpiresAt.Equal(material.ServiceExpiresAt) ||
+			!expected.CredentialExpiresAt.Equal(saved.Grant.AccessExpiresAt) {
+			return SavedTikTokShopIdentity{}, ErrProductAccessChanged
+		}
 	}
 	return SavedTikTokShopIdentity{ApplicationID: app.AppKey, MerchantIdentityHash: saved.Grant.SellerIdentityHash, ShopID: shop.ID}, nil
 }

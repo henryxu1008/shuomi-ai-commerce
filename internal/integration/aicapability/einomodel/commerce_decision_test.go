@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -109,7 +111,7 @@ func TestCommerceDecisionResponsesRound(t *testing.T) {
 			}
 			const valid = `{"action":{"kind":"interrupt","reason":"need more evidence"}}`
 			var sends atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				sends.Add(1)
 				if r.Method != "POST" || r.URL.Path != "/v1/responses" {
 					t.Error("unexpected route")

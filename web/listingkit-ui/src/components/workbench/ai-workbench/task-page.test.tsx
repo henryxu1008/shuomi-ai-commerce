@@ -144,6 +144,7 @@ it("does not present unread task counts as zero when the read fails", async () =
  render(<QueryClientProvider client={client}><BusinessTaskPage mode="running"/></QueryClientProvider>);
  await screen.findByText("任务读取失败");
  expect(screen.queryAllByText("0")).toHaveLength(0);
+  fireEvent.click(screen.getByText("任务统计和说明"));
   await waitFor(()=>expect(screen.getAllByText("暂不可用")).toHaveLength(5));
  client.clear();
 });
@@ -217,7 +218,8 @@ it("clears loaded tasks when permissions change without changing the native role
     fixture.context.permissions = [];
     view.rerender(tree());
     await waitFor(() => expect(screen.queryByText("已授权任务")).not.toBeInTheDocument());
-    expect(reads).toBe(2);
+    expect(reads).toBe(1);
+    expect(screen.getByText("无权查看业务任务")).toBeVisible();
   } finally { fixture.context.permissions = original; fixture.context.roles = ["listingkit_operator"]; client.clear(); }
 });
 

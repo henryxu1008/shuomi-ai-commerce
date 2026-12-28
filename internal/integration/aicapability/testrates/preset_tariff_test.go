@@ -36,12 +36,21 @@ func TestDeepSeekCannotCarryRateAcrossBoundary(t *testing.T) {
 	require.Equal(t, int64(1_000_000), p.Input)
 	require.Equal(t, int64(2_000_000), p.Output)
 	require.Equal(t, monday.UTC(), p.ValidBefore)
+	// The action route reuses a resolved, provider-scoped rate after the
+	// one-minute offer expires, never beyond the applicable tariff window.
+	r, ok := c.ProviderCommerceObservation("deepseek", "example-x", now.Add(time.Hour))
+	require.True(t, ok)
+	require.Equal(t, p, r)
+	_, ok = c.ProviderCommerceObservation("bailian", "example-x", now)
+	require.False(t, ok)
 	now = monday.Add(-37 * time.Second)
 	p, why = quote()
 	require.Empty(t, why)
 	require.Equal(t, p.ValidBefore, p.Until)
 	now = monday
-	_, ok := c.Current("deepseek", "example-x", now)
+	_, ok = c.Current("deepseek", "example-x", now)
+	require.False(t, ok)
+	_, ok = c.ProviderCommerceObservation("deepseek", "example-x", now)
 	require.False(t, ok)
 	_, why = quote()
 	require.Equal(t, "price-missing", why)

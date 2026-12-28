@@ -19,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authruntime/zitadel"
 	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
@@ -133,7 +134,7 @@ type ImageAgentConfig struct {
 // The restricted profile never inherits permission from a billing limit.
 func (i *ImageAgentConfig) artworkApproved(p *ProductAgentConfig) bool {
 	org := i.ArtworkOrganization
-	return org != "" && p != nil && p.ContentImageConfigurationOnly && len(p.AllowedOrganizationIDs) == 1 && p.AllowedOrganizationIDs[0] == org &&
+	return org != "" && p != nil && p.ContentImageConfigurationOnly && agentconfig.OrganizationSet(p.AllowedOrganizationIDs)[org] &&
 		len(i.AllowedOrganizationIDs) == 1 && i.AllowedOrganizationIDs[0] == org && i.Generation.OwnedOpenAIOrganization == org &&
 		i.Generation.Enabled && i.Generation.Configured() && i.WorkerConfigFile != "" && !i.DeliveryTaskStartEnabled
 }

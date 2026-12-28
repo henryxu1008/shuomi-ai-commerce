@@ -95,11 +95,16 @@ func (a *productAgentApplication) ownStartBinding(ctx context.Context, i authide
 		}
 		return b, true, a.authorizeOwnBinding(ctx, i, b)
 	}
+	binding, err := a.currentOwnBinding(ctx, i, itemID, *body.OwnSource)
+	return binding, false, err
+}
+
+func (a *productAgentApplication) currentOwnBinding(ctx context.Context, i authidentity.AuthenticatedIdentity, itemID string, expected ownSourceSelection) (agent.Binding, error) {
 	source, err := a.ownSource(ctx, i, itemID, nil)
-	if err == nil && (source.Binding.CatalogVersion != body.OwnSource.CatalogVersion || source.Binding.PublicationID != body.OwnSource.PublicationID) {
+	if err == nil && (source.Binding.CatalogVersion != expected.CatalogVersion || source.Binding.PublicationID != expected.PublicationID) {
 		err = agent.ErrConflict
 	}
-	return source.Binding, false, err
+	return source.Binding, err
 }
 
 func ownContentAgentRoutes(a *productAgentApplication) []httproute.Descriptor {

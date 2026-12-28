@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"net/http/httptrace"
 	"testing"
 
@@ -82,7 +84,7 @@ func TestSelfServiceClientMapsOfficialOperations(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.operation), func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				require.Equal(t, tt.method, r.Method)
 				require.Equal(t, tt.path, r.URL.Path)
 				w.WriteHeader(http.StatusOK)
@@ -115,7 +117,7 @@ func TestSelfServiceClientFailsClosed(t *testing.T) {
 }
 
 func TestSelfServiceClientReturnsUpstreamStatusWithoutBody(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write([]byte(`{"message":"do not expose this"}`))
 	}))
@@ -144,7 +146,7 @@ func TestSelfServiceClientPreservesUnknownMutationOutcomeAfterDispatch(t *testin
 }
 
 func TestSelfServiceClientPreservesUnknownMutationOutcomeForUpstream5xx(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer server.Close()

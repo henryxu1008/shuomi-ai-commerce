@@ -44,7 +44,7 @@ func platformCategoryModels(v PlatformChannelView) []categoryModel {
 			return
 		}
 		positions[id] = len(models)
-		t := textTestTarget{meta: m, registration: c.Registration.Revision, source: source, model: id, version: version}
+		t := textTestTarget{meta: m, registration: c.Registration.Revision, source: source, model: id, version: version, registeredScope: source == "registered-text"}
 		models = append(models, categoryModel{target: t, text: text || verifiedText(id)})
 	}
 	if drafts := v.BailianChatDrafts; drafts != nil {
@@ -181,7 +181,7 @@ func (s *PlatformChannels) modelCategories(ctx context.Context, models []categor
 			if s.TextTests == nil || s.TextTests.ledger == nil || !m.Enabled || !m.KeyPresent {
 				return false
 			}
-			p, e := s.TextTests.abilityProof(ctx, s.withAbility(t, kind), nil)
+			p, e := s.abilityProof(ctx, s.withAbility(t, kind), nil)
 			return e == nil && p != ""
 		}
 		if m.Provider == "openai" || m.Provider == "bailian" {

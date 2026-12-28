@@ -14,11 +14,11 @@ import (
 
 func TestPostgresIPLimitAcrossRepositoryInstances(t *testing.T) {
 	_, db := ownedDatabase(t)
-	a, err := New(db)
+	a, err := New(t.Context(), db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := New(db)
+	b, err := New(t.Context(), db)
 	if err != nil {
 		t.Fatal(err)
 	}

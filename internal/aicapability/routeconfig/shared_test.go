@@ -207,3 +207,31 @@ func TestCommerceDecisionSelectionNeverInfersGenericRoute(t *testing.T) {
 	_, err = s.CommerceDecisionSelection(ctx, "org-a")
 	require.ErrorIs(t, err, ErrUnavailable)
 }
+
+func TestTextReplyRevisionRequiresCurrentExactRoute(t *testing.T) {
+	ctx := t.Context()
+	repo := &sharedRepositoryFixture{}
+	s := SharedModelService{Repository: repo, Catalog: &sharedCatalogFixture{}}
+	_, err := s.Publish(ctx, "org-a", "actor", "route", SharedModelInput{ExpectedRevision: NoRevision, Selection: sharedChoiceFixture()})
+	require.NoError(t, err)
+	q, rev, err := s.ReadCategory(ctx, "org-a", ModelCategoryText)
+	require.NoError(t, err)
+	actual, err := q.TextReplyRevision(ctx, repo)
+	require.NoError(t, err)
+	require.Equal(t, rev, actual)
+	for _, change := range []func(*ModelQualification){
+		func(v *ModelQualification) { v.Reference.Version = "replacement" },
+		func(v *ModelQualification) { v.Price.PriceVersion = "revised" },
+		func(v *ModelQualification) { v.BoundEvidenceVersion = "other" },
+		func(v *ModelQualification) { v.ProfileVersion = "updated" },
+	} {
+		other := q
+		change(&other)
+		updated, e := other.TextReplyRevision(ctx, repo)
+		require.NoError(t, e)
+		require.NotEqual(t, rev, updated)
+	}
+	q.Ready = false
+	_, err = q.TextReplyRevision(ctx, repo)
+	require.ErrorIs(t, err, ErrNeedsConfiguration)
+}

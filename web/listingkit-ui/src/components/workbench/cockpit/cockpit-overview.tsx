@@ -75,10 +75,21 @@ export function CockpitOverview({ scope, permissions, enabled, observationHistor
   return <ReadOverview scope={scope} permissions={permissions} observationHistoryReadOnly={observationHistoryReadOnly} />;
 }
 
+// A scope can be unmounted and replaced in the same render cycle. Let that
+// cancellation reach the query before dispatching a directory or a group of reads.
+async function checkOverviewRead(signal: AbortSignal) {
+  await Promise.resolve();
+  signal.throwIfAborted();
+}
+
+function overviewKey(scope: CockpitScope, permissions?: readonly string[]) {
+  return ["operations-cockpit", scope.userId, scope.organizationId, scope.memberId, permissions];
+}
+
 function ReadOverview({ scope, permissions, observationHistoryReadOnly }: { scope: CockpitScope; permissions?: readonly string[]; observationHistoryReadOnly?: boolean }) {
   const query = useQuery({
-    queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "home-capabilities", permissions],
-    queryFn: ({ signal }) => cockpitRequest(scope, "capabilities", cockpitCapabilities, { signal }),
+    queryKey: [...overviewKey(scope, permissions), "home-capabilities"],
+    queryFn: async ({ signal }) => { await checkOverviewRead(signal); return cockpitRequest(scope, "capabilities", cockpitCapabilities, { signal }); },
     retry: false, gcTime: 0,
   });
   if (query.isPending) return <OverviewPanels message="正在读取店铺与当前权限…" />;
@@ -107,10 +118,9 @@ function ConnectedOverview({ scope, capabilities, refreshing, permissions, obser
   const query = params.toString();
   const tooLarge = query.length >= 16000;
   const valid = !tooLarge && (!narrowed || selected.length > 0);
-  const statsParams = new URLSearchParams(period);
-  for (const id of selected.map(item => item.id).sort()) statsParams.append("storeId", id);
-  const statsQuery = statsParams.toString();
-  const statsScopeMessage = statsQuery.length >= 15999 || selected.length > 500 ? "范围较大，请按店铺筛选"
+  const statsFilter = { ...period, storeIds: selected.map(item => item.id).sort() };
+  const orderQuery = selected.length === 1 ? new URLSearchParams({...period, storeId:selected[0].id}).toString() : "";
+  const statsScopeMessage = selected.length > 500 ? "范围较大，请按店铺筛选"
     : selected.length === 0 ? "所选范围暂无店铺" : undefined;
   const listingAllowed = permissions?.includes("workbench.supply.read") ?? false;
   const tasksAllowed = permissions?.includes("workbench.task.read") ?? false;
@@ -125,24 +135,25 @@ function ConnectedOverview({ scope, capabilities, refreshing, permissions, obser
   const supplyStore = store && selected.length === 1 && selected[0].platform === "shein" ? store : undefined;
   const showOrderAmount = !observationHistoryReadOnly && store !== supplyApplicableStore && (selectedPlatform === "temu" || selectedPlatform === "shein" || selectedPlatform === "walmart" || selectedPlatform === "tiktokshop");
   const access = capabilities.access;
-  const key = ["operations-cockpit", scope.userId, scope.organizationId];
-  const matrix = useQuery({ queryKey: [...key, "home-matrix", query, access.storesRead], queryFn: ({ signal }) => cockpitRequest(scope, "stores?" + query, cockpitMatrix, { signal }), enabled: access.storesRead && valid, retry: false, gcTime: 0 });
-  const alerts = useQuery({ queryKey: [...key, "home-alerts", query, access.alertsRead], queryFn: ({ signal }) => cockpitRequest(scope, "alerts?" + query, cockpitRules, { signal }), enabled: access.alertsRead && valid, retry: false, gcTime: 0 });
-  const advice = useQuery({ queryKey: [...key, "home-advice", query, access.adviceRead], queryFn: ({ signal }) => cockpitRequest(scope, "advice?" + query, cockpitRules, { signal }), enabled: access.adviceRead && valid, retry: false, gcTime: 0 });
+  const key = overviewKey(scope, permissions);
+  const matrix = useQuery({ queryKey: [...key, "home-matrix", query, access.storesRead], queryFn: async ({ signal }) => { await checkOverviewRead(signal); return cockpitRequest(scope, "stores?" + query, cockpitMatrix, { signal }); }, enabled: access.storesRead && valid, retry: false, gcTime: 0 });
+  const alerts = useQuery({ queryKey: [...key, "home-alerts", query, access.alertsRead], queryFn: async ({ signal }) => { await checkOverviewRead(signal); return cockpitRequest(scope, "alerts?" + query, cockpitRules, { signal }); }, enabled: access.alertsRead && valid, retry: false, gcTime: 0 });
+  const advice = useQuery({ queryKey: [...key, "home-advice", query, access.adviceRead], queryFn: async ({ signal }) => { await checkOverviewRead(signal); return cockpitRequest(scope, "advice?" + query, cockpitRules, { signal }); }, enabled: access.adviceRead && valid, retry: false, gcTime: 0 });
 
   const stats = useQuery({
-    queryKey: [...key, "home-metrics", statsQuery, listingAllowed, tasksAllowed, submissionOwner, submissionAllowed, countOwner, publicationAllowed, ordersAllowed, showOrderAmount],
+    queryKey: [...key, "home-metrics", statsFilter, listingAllowed, tasksAllowed, submissionOwner, submissionAllowed, countOwner, publicationAllowed, ordersAllowed, showOrderAmount],
     enabled: !refreshing && !statsScopeMessage && (listingAllowed || tasksAllowed || (ordersAllowed && showOrderAmount)),
     retry: false,
     gcTime: 0,
     queryFn: async ({ signal }) => {
+      await checkOverviewRead(signal);
       const [listing, tasks, submission, publication, overview, orderAmount] = await Promise.allSettled([
-        listingAllowed ? readCockpitMetrics(scope, "supply-preparations", statsQuery, listingMetrics, signal) : undefined,
-        tasksAllowed ? readCockpitMetrics(scope, "tasks", statsQuery, taskMetrics, signal) : undefined,
-        listingAllowed && submissionOwner ? readCockpitMetrics(scope, submissionOwner, statsQuery, storeSubmissionMetrics, signal) : undefined,
-        listingAllowed && countOwner ? readCockpitMetrics(scope, countOwner, statsQuery, publicationMetrics, signal) : undefined,
-        listingAllowed ? readCockpitMetrics(scope, "submission-overview", statsQuery, submissionOverviewMetrics, signal) : undefined,
-        showOrderAmount && ordersAllowed ? (selectedPlatform === "temu" ? readTemuOrderAmount(scope,statsQuery,signal) : selectedPlatform === "tiktokshop" ? readTikTokOrderAmount(scope,statsQuery,signal) : selectedPlatform === "walmart" ? readWalmartOrderAmount(scope,statsQuery,signal) : readSavedOrderAmount(scope, statsQuery, signal)) : undefined,
+        listingAllowed ? readCockpitMetrics(scope, "supply-preparations", statsFilter, listingMetrics, signal) : undefined,
+        tasksAllowed ? readCockpitMetrics(scope, "tasks", statsFilter, taskMetrics, signal) : undefined,
+        listingAllowed && submissionOwner ? readCockpitMetrics(scope, submissionOwner, statsFilter, storeSubmissionMetrics, signal) : undefined,
+        listingAllowed && countOwner ? readCockpitMetrics(scope, countOwner, statsFilter, publicationMetrics, signal) : undefined,
+        listingAllowed ? readCockpitMetrics(scope, "submission-overview", statsFilter, submissionOverviewMetrics, signal) : undefined,
+        showOrderAmount && ordersAllowed ? (selectedPlatform === "temu" ? readTemuOrderAmount(scope,orderQuery,signal) : selectedPlatform === "tiktokshop" ? readTikTokOrderAmount(scope,orderQuery,signal) : selectedPlatform === "walmart" ? readWalmartOrderAmount(scope,orderQuery,signal) : readSavedOrderAmount(scope, orderQuery, signal)) : undefined,
       ] as const);
       return { listing, tasks, submission, publication, overview, orderAmount };
     },

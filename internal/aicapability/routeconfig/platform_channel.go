@@ -51,7 +51,7 @@ func validPlatformOrganizations(organizations []string) bool {
 }
 func PlatformConnection(binding string) string {
 	if strings.HasPrefix(binding, "pmt-") {
-		return platformTextConnection(binding)
+		return aicapability.PlatformTextConnection(binding)
 	}
 	if !strings.HasPrefix(binding, "pm-") {
 		return ""

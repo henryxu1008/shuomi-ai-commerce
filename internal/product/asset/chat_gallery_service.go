@@ -475,38 +475,42 @@ func (d GalleryDelivery) Confirm(ctx context.Context, scope GalleryScope, in Gal
 	return d.confirmReview(ctx, scope, in, nil)
 }
 
-func (d GalleryDelivery) confirmReview(ctx context.Context, scope GalleryScope, in GalleryConfirmRequest, approval *GalleryStoryboardApproval) (GalleryRecord, error) {
-	hash := galleryReviewHash(in, approval)
-	existing, err := d.Get(ctx, scope, in.ActionID)
-	if err == nil {
-		if existing.RequestHash != hash {
-			return GalleryRecord{}, ErrGalleryChanged
-		}
-		if existing.State != GalleryPending {
-			return existing, nil
-		}
-		if existing.Claimed {
-			return d.finishClaim(ctx, existing)
-		}
-	} else if !errors.Is(err, ErrGalleryNotFound) {
-		return GalleryRecord{}, err
+// reviewedAction uses the original action and frozen request, even if a newer
+// revision is now the head. A claimed save may only reconcile its own bytes.
+func (d GalleryDelivery) reviewedAction(ctx context.Context, scope GalleryScope, action, hash string) (GalleryRecord, error) {
+	g, err := d.Get(ctx, scope, action)
+	if errors.Is(err, ErrGalleryNotFound) {
+		return GalleryRecord{}, nil
 	}
-	b, err := d.reviewBasis(ctx, scope, in.BasisDigest)
 	if err != nil {
 		return GalleryRecord{}, err
+	}
+	if g.RequestHash != hash {
+		return GalleryRecord{}, ErrGalleryChanged
+	}
+	if g.State == GalleryPending && g.Claimed {
+		return d.finishClaim(ctx, g)
+	}
+	return g, nil
+}
+
+func (d GalleryDelivery) beginReviewedGallery(ctx context.Context, scope GalleryScope, in GalleryConfirmRequest, approval *GalleryStoryboardApproval, hash string, existing GalleryRecord) (GalleryRecord, []byte, error) {
+	b, err := d.reviewBasis(ctx, scope, in.BasisDigest)
+	if err != nil {
+		return GalleryRecord{}, nil, err
 	}
 	roles := galleryReviewRoles(in.Slots)
 	// A storyboard never enters the legacy write path, even if all roles are
 	// available. Its current evidence and explicit approval are inseparable.
 	if (approval == nil) != (b.StoryboardIdentity == "") {
-		return GalleryRecord{}, ErrGalleryChanged
+		return GalleryRecord{}, nil, ErrGalleryChanged
 	}
 	if approval != nil && (approval.Identity != b.StoryboardIdentity || !slices.Equal(roles, b.availableGalleryRoles())) {
-		return GalleryRecord{}, ErrGalleryChanged
+		return GalleryRecord{}, nil, ErrGalleryChanged
 	}
 	head, found := d.Get(ctx, scope, "")
 	if found != nil && !errors.Is(found, ErrGalleryNotFound) {
-		return GalleryRecord{}, found
+		return GalleryRecord{}, nil, found
 	}
 	predecessor := head.ActionID
 	// A rejected quota reservation did not advance the current ready version.
@@ -517,23 +521,23 @@ func (d GalleryDelivery) confirmReview(ctx context.Context, scope GalleryScope, 
 	expected := head.Revision
 	if existing.ActionID != "" {
 		if head.ActionID != existing.ActionID || existing.Source != b.Source {
-			return GalleryRecord{}, ErrGalleryChanged
+			return GalleryRecord{}, nil, ErrGalleryChanged
 		}
 		revision = existing.Revision
 	} else if head.State == GalleryPending || predecessor != in.ParentActionID {
-		return GalleryRecord{}, ErrGalleryChanged
+		return GalleryRecord{}, nil, ErrGalleryChanged
 	}
 	reuse, err := d.loadParent(ctx, b, in.ParentActionID)
 	if err != nil {
-		return GalleryRecord{}, err
+		return GalleryRecord{}, nil, err
 	}
 	if reuse.record.ActionID != "" {
 		if (reuse.record.StoryboardApproval == nil) != (approval == nil) {
-			return GalleryRecord{}, ErrGalleryChanged
+			return GalleryRecord{}, nil, ErrGalleryChanged
 		}
 		for _, old := range reuse.record.Slots {
 			if !slices.Contains(roles, old.Role) {
-				return GalleryRecord{}, ErrGalleryChanged
+				return GalleryRecord{}, nil, ErrGalleryChanged
 			}
 		}
 	}
@@ -541,36 +545,59 @@ func (d GalleryDelivery) confirmReview(ctx context.Context, scope GalleryScope, 
 	for i, s := range in.Slots {
 		slot, err := b.slot(s.Role)
 		if err != nil {
-			return GalleryRecord{}, err
+			return GalleryRecord{}, nil, err
 		}
 		if err = validateGalleryCopy(s.Role, s.Copy, slot.Facts); err != nil {
-			return GalleryRecord{}, err
+			return GalleryRecord{}, nil, err
 		}
 		preview, err := d.render(ctx, b, slot, s.Copy, reuse)
 		if err != nil {
-			return GalleryRecord{}, err
+			return GalleryRecord{}, nil, err
 		}
 		if preview.Digest != s.Digest {
-			return GalleryRecord{}, ErrGalleryChanged
+			return GalleryRecord{}, nil, ErrGalleryChanged
 		}
 		images[i] = preview.PNG
 	}
 	raw, manifest, err := buildGalleryArchive(roles, images)
 	if err != nil {
-		return GalleryRecord{}, err
+		return GalleryRecord{}, nil, err
 	}
 	if _, err := d.reviewBasis(ctx, scope, in.BasisDigest); err != nil {
-		return GalleryRecord{}, err
+		return GalleryRecord{}, nil, err
 	}
 	next := GalleryRecord{Source: b.Source, Basis: b, RequestHash: hash, GalleryReceipt: GalleryReceipt{ActionID: in.ActionID, ParentActionID: in.ParentActionID,
 		Revision: revision, State: GalleryPending, BasisDigest: b.Digest(), Renderer: GalleryRendererVersion, FontDigest: GalleryFontDigest(), Slots: in.Slots, Manifest: manifest, StoryboardApproval: approval}}
 	next.Fingerprint = next.fingerprint()
 	g, err := d.Records.BeginGallery(ctx, next, expected)
 	if err != nil {
-		return GalleryRecord{}, err
+		return GalleryRecord{}, nil, err
 	}
 	if !g.Valid() || g.Fingerprint != next.Fingerprint || g.ActionID != next.ActionID {
-		return GalleryRecord{}, ErrGalleryChanged
+		return GalleryRecord{}, nil, ErrGalleryChanged
+	}
+	return g, raw, nil
+}
+
+func (d GalleryDelivery) confirmReview(ctx context.Context, scope GalleryScope, in GalleryConfirmRequest, approval *GalleryStoryboardApproval) (GalleryRecord, error) {
+	hash := galleryReviewHash(in, approval)
+	existing, err := d.reviewedAction(ctx, scope, in.ActionID, hash)
+	if err != nil || existing.ActionID != "" && existing.State != GalleryPending {
+		return existing, err
+	}
+	g, raw, err := d.beginReviewedGallery(ctx, scope, in, approval, hash, existing)
+	if err != nil {
+		// The basis or predecessor may have changed because another caller
+		// committed this action after our lookup. Recheck before rejecting,
+		// without claiming, reserving, or uploading on this path.
+		current, lookupErr := d.reviewedAction(ctx, scope, in.ActionID, hash)
+		if lookupErr != nil || current.ActionID != "" && current.State != GalleryPending {
+			return current, lookupErr
+		}
+		if current.State == GalleryPending && existing.ActionID == "" {
+			return GalleryRecord{}, ErrGalleryPending
+		}
+		return GalleryRecord{}, err
 	}
 	if g.State != GalleryPending {
 		return g, nil

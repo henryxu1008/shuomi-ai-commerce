@@ -8,7 +8,7 @@ const intent={userId:"actor",organizationId:"org",key:id,route:"transfer" as con
 afterEach(()=>{sessionStorage.clear();vi.restoreAllMocks()});
 it("retains the same complete command and identity across a page reload",()=>{
  expect(saveSupplyIntent(intent)).toBe(true);expect(loadSupplyIntent()).toEqual(intent);
- expect(saveSupplyIntent(null)).toBe(true);expect(loadSupplyIntent()).toBeNull();
+ expect(saveSupplyIntent(null,intent)).toBe(true);expect(loadSupplyIntent()).toBeNull();
 });
 it("binds color-split intents to their validated nested request source",()=>{
  const command=colorSplitPlanSchema.parse(colorSplitPlanFixture());
@@ -25,7 +25,7 @@ it("preserves an unresolved original local save without assigning purpose or rep
  expect(sessionStorage.getItem("listingkit.supply.intent")).toBe(raw);
  expect(saveSupplyIntent({...prior,key:id})).toBe(false);
  expect(sessionStorage.getItem("listingkit.supply.intent")).toBe(raw);
- expect(saveSupplyIntent(prior)).toBe(true);
+ expect(saveSupplyIntent(prior,prior)).toBe(true);
  expect(loadSupplyIntent()).toEqual(prior);
 });
 it("retains the pinned product and target for a saved human review action",()=>{

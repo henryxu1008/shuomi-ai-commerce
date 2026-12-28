@@ -120,7 +120,7 @@ export function MemberStores({
         (error instanceof MemberResourceError && error.outcome === "unknown")
       ) {
         setOperation({ command, unknown: true });
-        setMessage("操作结果未确认，请核验原操作。");
+        setMessage("操作结果未确认，请核对原店铺和授权。");
       } else {
         try {
           pending.clear(command);
@@ -314,10 +314,10 @@ export function MemberStores({
           <div id={verificationId} className="wrap-anywhere">
             <h3>{operation.command.input.active ? "授予" : "撤销"} {name(member)} 的店铺授权</h3>
             <p>{originalStore?.name ? `${originalStore.name} · ` : null}店铺编号 {operation.command.storeId}</p>
-            <p>核验会沿用原请求。若此前未完成，可能继续提交这次授权变更。</p>
+            <p>将沿用原请求。若此前未完成，可能继续提交这次授权变更。</p>
           </div>
           <Button aria-describedby={verificationId} onClick={() => void write(operation.command)}>
-            核验原操作
+            {operation.command.input.active ? "按原请求授予店铺授权" : "按原请求撤销店铺授权"}
           </Button>
         </section>
       ) : null}

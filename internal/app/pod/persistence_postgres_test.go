@@ -93,7 +93,7 @@ func TestPostgresMerchantFenceSurvivesCredentialRotationAndScopedReplay(t *testi
 	_, e = r.Begin(ctx, uuid.NewString(), hash, other, guard)
 	require.ErrorIs(t, e, pod.ErrConflict)
 	t.Run("step and finished references share kernel transaction", func(t *testing.T) {
-		store, e := submissionstore.NewRepository(db)
+		store, e := submissionstore.NewRepository(t.Context(), db)
 		require.NoError(t, e)
 		kernel, e := submission.NewExecutionKernel(store)
 		require.NoError(t, e)
