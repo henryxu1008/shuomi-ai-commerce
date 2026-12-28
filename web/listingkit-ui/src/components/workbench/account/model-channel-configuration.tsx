@@ -748,9 +748,8 @@ export function EnterpriseTextChoice({scope,member,focusId,providerEntry,onSaved
  const retry=retryRead??(temporaryReadFailure(query.error)?()=>void query.refetch():undefined);
  const rejected=query.isError&&!temporaryReadFailure(query.error);
  const view=rejected?undefined:query.data?.view;
- useLayoutEffect(()=>{
-  if(rejected){setChoosing(false);setSelected(undefined);setSearch("")}
- },[rejected]);
+ // Do not revive an unauthorized draft if a later read succeeds.
+ if(rejected&&choosing){setChoosing(false);setSelected(undefined);setSearch("")}
  const command=useConfigurationCommand(scope,member,async()=>{
   setChoosing(false);setSelected(undefined);
   const refreshed=await query.refetch();
