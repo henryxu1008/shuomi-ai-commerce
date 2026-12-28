@@ -16,7 +16,7 @@ import (
 
 func (a *aiWorkbenchApplication) taskCockpitMetrics(c *gin.Context, ctx context.Context, owner aiworkbench.Scope) {
 	now := time.Now()
-	filter, err := workbenchmetrics.Parse(c.Request.URL.RawQuery, now)
+	filter, err := workbenchmetrics.ParseRead(c.Request, now)
 	if err != nil {
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return

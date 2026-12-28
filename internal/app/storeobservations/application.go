@@ -60,20 +60,45 @@ type Directory struct {
 	AmazonOrders  bool
 }
 
-func (d Directory) ListStores(ctx context.Context, s o.Scope, kind o.Kind, selectedPlatform string) ([]string, error) {
+func (d Directory) ListStores(ctx context.Context, s o.Scope, kind o.Kind, filter o.DirectoryFilter) ([]string, error) {
 	if d.Stores == nil || !s.Valid() || !kind.Valid() {
 		return nil, o.ErrUnavailable
 	}
-	platform := storecenter.Platform(selectedPlatform)
+	platform := storecenter.Platform(filter.Platform)
 	supportsIsolatedOrders := func(p storecenter.Platform) bool {
 		return kind == o.Orders && (d.ShopifyOrders && p == storecenter.PlatformShopify || d.AmazonOrders && p == storecenter.PlatformAmazon)
 	}
-	if selectedPlatform != "" && platform != storecenter.PlatformShein && platform != storecenter.PlatformTemu && platform != storecenter.PlatformWalmart && !(kind == o.Orders && platform == storecenter.PlatformTikTokShop) &&
+	if filter.Platform != "" && platform != storecenter.PlatformShein && platform != storecenter.PlatformTemu && platform != storecenter.PlatformWalmart && !(kind == o.Orders && platform == storecenter.PlatformTikTokShop) &&
 		!supportsIsolatedOrders(platform) {
 		return nil, o.ErrInvalid
 	}
 	if kind == o.SupplyOrders {
 		platform = storecenter.PlatformShein
+	}
+	eligible := func(store *storecenter.Store) bool {
+		if store.OrganizationID() != s.OrganizationID || store.RecordStatus() != storecenter.RecordStatusActive || (platform != "" && store.Platform() != platform) {
+			return false
+		}
+		if kind == o.Orders {
+			return store.Platform() == storecenter.PlatformShein || store.Platform() == storecenter.PlatformWalmart || store.Platform() == storecenter.PlatformTikTokShop || store.Platform() == storecenter.PlatformTemu || supportsIsolatedOrders(store.Platform())
+		}
+		return kind != o.Products || store.Platform() != storecenter.PlatformTikTokShop
+	}
+	if filter.StoreID != "" {
+		if !o.ValidID(filter.StoreID) {
+			return nil, o.ErrInvalid
+		}
+		store, err := d.Stores.Get(ctx, s.OrganizationID, filter.StoreID)
+		if errors.Is(err, storecenter.ErrNotFound) {
+			return nil, o.ErrNotFound
+		}
+		if err != nil || store == nil {
+			return nil, o.ErrUnavailable
+		}
+		if store.ID() != filter.StoreID || !eligible(store) {
+			return nil, o.ErrNotFound
+		}
+		return []string{store.ID()}, nil
 	}
 	out := []string{}
 	seen := map[string]bool{}
@@ -86,11 +111,7 @@ func (d Directory) ListStores(ctx context.Context, s o.Scope, kind o.Kind, selec
 			return nil, o.ErrUnavailable
 		}
 		for _, store := range result.Stores {
-			if kind == o.Orders && store.Platform() != storecenter.PlatformShein && store.Platform() != storecenter.PlatformWalmart && store.Platform() != storecenter.PlatformTikTokShop && store.Platform() != storecenter.PlatformTemu &&
-				!supportsIsolatedOrders(store.Platform()) {
-				continue
-			}
-			if kind == o.Products && store.Platform() == storecenter.PlatformTikTokShop {
+			if !eligible(&store) {
 				continue
 			}
 			if !o.ValidID(store.ID()) || seen[store.ID()] {

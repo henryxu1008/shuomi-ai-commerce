@@ -12,8 +12,7 @@ import (
 
 type Boundary interface {
 	Current(context.Context, c.Scope) (c.Access, error)
-	ReadStores(context.Context, c.Scope, []string) error
-	ListStores(context.Context, c.Scope) ([]c.StoreReference, error)
+	GetStore(context.Context, c.Scope, string) (c.StoreReference, error)
 }
 type SnapshotReader interface {
 	Snapshot(context.Context, c.Scope, c.Query) (c.Snapshot, error)
@@ -43,44 +42,45 @@ type SavedObservation struct {
 type SavedCounts struct{ Total, Active, OffShelf, Pending, Transit, Exceptional, Unknown int }
 
 func (r NativeReader) Authorize(ctx context.Context, id agent.ExecutionIdentity, storeID string) error {
+	_, err := r.currentStore(ctx, id, storeID)
+	return err
+}
+
+func (r NativeReader) currentStore(ctx context.Context, id agent.ExecutionIdentity, storeID string) (c.StoreReference, error) {
 	if ctx == nil || ctx.Err() != nil || r.Boundary == nil || !c.UUID(storeID) {
-		return agent.ErrInvalid
+		return c.StoreReference{}, agent.ErrInvalid
 	}
 	scope := c.Scope{OrganizationID: id.OrganizationID, ActorID: id.ActorID}
 	if !scope.Valid() || !id.Valid() {
-		return c.ErrForbidden
+		return c.StoreReference{}, c.ErrForbidden
 	}
 	access, e := r.Boundary.Current(ctx, scope)
 	if e != nil {
-		return e
+		return c.StoreReference{}, e
 	}
 	if !access.StoresRead || !access.AdviceRead {
-		return c.ErrForbidden
+		return c.StoreReference{}, c.ErrForbidden
 	}
-	return r.Boundary.ReadStores(ctx, scope, []string{storeID})
+	store, err := r.Boundary.GetStore(ctx, scope, storeID)
+	if err != nil {
+		return c.StoreReference{}, err
+	}
+	if store.ID != storeID || store.Status != "active" {
+		return c.StoreReference{}, c.ErrForbidden
+	}
+	return store, nil
 }
 func (r NativeReader) Read(ctx context.Context, id agent.ExecutionIdentity, storeID string, period c.Period) (NativeFacts, error) {
 	var out NativeFacts
 	if !period.Valid() || r.Repository == nil {
 		return out, agent.ErrInvalid
 	}
-	if e := r.Authorize(ctx, id, storeID); e != nil {
-		return out, e
-	}
-	scope := c.Scope{OrganizationID: id.OrganizationID, ActorID: id.ActorID}
-	shops, e := r.Boundary.ListStores(ctx, scope)
+	store, e := r.currentStore(ctx, id, storeID)
 	if e != nil {
 		return out, e
 	}
-	for _, s := range shops {
-		if s.ID == storeID {
-			out.Store = s
-			break
-		}
-	}
-	if out.Store.ID == "" || out.Store.Status != "active" {
-		return NativeFacts{}, c.ErrForbidden
-	}
+	out.Store = store
+	scope := c.Scope{OrganizationID: id.OrganizationID, ActorID: id.ActorID}
 	snapshot, e := r.Repository.Snapshot(ctx, scope, c.Query{Module: "advice", Period: period, StoreIDs: []string{storeID}})
 	if e != nil {
 		return NativeFacts{}, e
@@ -148,8 +148,12 @@ func (r NativeReader) Read(ctx context.Context, id agent.ExecutionIdentity, stor
 		out.Observations[n] = saved
 	}
 	// Do not disclose a snapshot after grants were revoked during the read.
-	if e = r.Authorize(ctx, id, storeID); e != nil {
+	current, e := r.currentStore(ctx, id, storeID)
+	if e != nil {
 		return NativeFacts{}, e
+	}
+	if current != store {
+		return NativeFacts{}, c.ErrForbidden
 	}
 	return out, nil
 }

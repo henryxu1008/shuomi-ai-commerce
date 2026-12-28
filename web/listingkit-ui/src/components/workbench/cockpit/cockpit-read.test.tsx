@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CockpitPage } from "./cockpit-page";
 const id = "123e4567-e89b-42d3-a456-426614174000";
-const context = vi.hoisted(() => ({ user:{id:"actor-a"},effectiveOrganization:{id:"org-a"},operationsCockpitAvailable:true,permissions:["workbench.cockpit.alerts.read"],isLoading:false,isSwitching:false,selectionRequired:false,error:null,blockingError:null,retry:vi.fn(),registerOrganizationSwitchGuard:()=>()=>{} }));
+const context = vi.hoisted(() => ({ effectiveMemberId:"member-a", user:{id:"actor-a"},effectiveOrganization:{id:"org-a"},operationsCockpitAvailable:true,permissions:["workbench.cockpit.alerts.read"],isLoading:false,isSwitching:false,selectionRequired:false,error:null,blockingError:null,retry:vi.fn(),registerOrganizationSwitchGuard:()=>()=>{} }));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>context}));
 vi.mock("next/link",()=>({default:({href,children,...props}:React.AnchorHTMLAttributes<HTMLAnchorElement>)=><a href={href} {...props}>{children}</a>}));
 const route = vi.hoisted(() => ({ search: "" }));
@@ -27,7 +27,7 @@ const totals={revenue:0,refunds:0,procurement:0,logistics:0,platform:0,advertisi
 const matrix={rows:[{store:caps.stores[0],complete:false,state:"data_incomplete",totals,growth:null,gapCount:1,excludedCount:0,recordCount:0}],total:60,page:1,summary:totals,summaryComplete:false,states:{loss:10,break_even:10,recorded_complete:10,data_incomplete:30},capturedAt:rules.capturedAt};
 const client=()=>new QueryClient({defaultOptions:{queries:{retry:false}}});
 beforeEach(()=>{
- window.history.replaceState(null,"","/");route.search="";context.effectiveOrganization={id:"org-a"};
+ window.history.replaceState(null,"","/");route.search="";context.effectiveMemberId="member-a";context.effectiveOrganization={id:"org-a"};
  HTMLDialogElement.prototype.showModal = function () { this.open = true; this.querySelector("button")?.focus(); };
  HTMLDialogElement.prototype.close = function () { this.open = false; };
 });
@@ -102,7 +102,7 @@ it("summarizes covered order exceptions separately and links to the same store's
  const observations = { ...rules.observations, state: "latest_incomplete", exceptional: 3, sources: [source] };
  context.permissions = ["workbench.cockpit.alerts.read", "workbench.cockpit.advice.read"];
  route.search = new URLSearchParams({ storeId: id }).toString();
- vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.endsWith("capabilities") ? caps : { ...visibleRules, observations })));
+ vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.endsWith("capabilities?storeId="+id) ? caps : { ...visibleRules, observations })));
  const queryClient = client();
  const view = render(<QueryClientProvider client={queryClient}><CockpitPage mode="alerts" /></QueryClientProvider>);
  const summary = await screen.findByRole("region", { name: "订单履约异常" });
@@ -137,7 +137,7 @@ it.each([goalRule, storeRule])("opens the original $kind alert with its query pe
  context.permissions = ["workbench.cockpit.alerts.read", "workbench.cockpit.advice.read"];
  route.search = new URLSearchParams(period).toString();
  window.history.replaceState(null, "", "/workbench/overview/advice?" + route.search);
- const fetch = vi.fn(async (url: string) => Response.json(url.endsWith("capabilities") ? caps : visibleRules));
+ const fetch = vi.fn(async (url: string) => Response.json(url.includes("/capabilities") ? caps : visibleRules));
  vi.stubGlobal("fetch", fetch);
  const queryClient = client();
  const renderMode = (mode: "advice" | "alerts") =>
@@ -175,7 +175,7 @@ it("shows no return link when the current member lacks alert read access", async
 it("reports that a linked alert is unavailable without opening another rule", async () => {
  context.permissions = ["workbench.cockpit.alerts.read"];
  route.search = "ruleId=obsolete";
- vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.endsWith("capabilities") ? caps : visibleRules)));
+ vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.includes("/capabilities") ? caps : visibleRules)));
  render(<QueryClientProvider client={client()}><CockpitPage mode="alerts"/></QueryClientProvider>);
  expect(await screen.findByText("当前结果中没有这条原预警。")).toBeVisible();
  expect(screen.queryByRole("heading", { name: goalRule.title })).not.toBeInTheDocument();
@@ -250,4 +250,123 @@ it("unreadable existing goal is never presented as an unconfigured goal",async()
  expect(screen.queryByText("尚未选择经营范围")).not.toBeInTheDocument();
  expect(screen.getByText("版本记录不可读取，原目标仍保留。")).toBeVisible();
  expect(screen.getByRole("link",{name:"维护经营目标"})).toHaveAttribute("href","/workbench/overview/goals/settings");
+});
+
+it("opens the requested store even when the whole directory exceeds 500, and keeps its scope while searching", async () => {
+ context.permissions = ["workbench.cockpit.stores.read"];
+ route.search = `storeId=${id}`;
+ const paths: string[] = [];
+ vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+  paths.push(url);
+  if (url.endsWith("capabilities")) return Response.json({code:"INVALID_REQUEST"}, {status:400});
+  if (url.endsWith("capabilities?storeId=" + id)) return Response.json(caps);
+  if (url.includes("/facts?")) return Response.json([]);
+  if (url.includes(`/stores/${id}?`)) return Response.json({
+   store: caps.stores[0], growth: null, capturedAt: rules.capturedAt,
+   aggregate: { storeId:id, period:{startDate:"2026-10-03",endDate:"2026-10-09"}, complete:false, totals, gaps:[], records:[], excluded:[] },
+  });
+  return Response.json(matrix);
+ }));
+ render(<QueryClientProvider client={client()}><CockpitPage mode="stores" /></QueryClientProvider>);
+ const dialog = await screen.findByRole("dialog", { name: "真实店铺 · 经营分析" });
+ fireEvent(dialog, new Event("cancel", { cancelable: true }));
+ fireEvent.change(screen.getByLabelText("搜索店铺"), {target:{value:"US"}});
+ await waitFor(()=>expect(paths.some(path=>path.includes("search=US"))).toBe(true));
+ expect(paths.filter(path=>path.includes("capabilities"))).toEqual(["/api/operations-cockpit/capabilities?storeId="+id]);
+ expect(paths.filter(path=>path.includes("/stores?")).every(path=>new URL(path,"https://app.test").searchParams.get("storeId")===id)).toBe(true);
+ expect(screen.getByRole("link",{name:"查看全部店铺"})).toHaveAttribute("href",expect.stringContaining("/workbench/overview/stores?startDate="));
+});
+
+it.each(["storeId=", "storeId=bad", `storeId=${id}&storeId=${id}`])("does not open all stores for a malformed link %s", async search => {
+ context.permissions = ["workbench.cockpit.stores.read"];
+ route.search = search;
+ vi.stubGlobal("fetch",vi.fn(async()=>Response.json(caps)));
+ render(<QueryClientProvider client={client()}><CockpitPage mode="stores" /></QueryClientProvider>);
+ expect(await screen.findByText(/店铺范围无效/)).toBeVisible();
+ expect(fetch).not.toHaveBeenCalled();
+});
+
+it("drops old matrix counts and requests fresh store detail and facts on a member switch",async()=>{
+ context.permissions=["workbench.cockpit.stores.read"];
+ route.search="storeId="+id;
+ const reads:string[]=[];
+ vi.stubGlobal("fetch",vi.fn(async (url:string)=>{
+   if(url.includes("capabilities?"))return Response.json(caps);
+   reads.push(url);
+   if(context.effectiveMemberId==="member-b")return Response.json({code:"FORBIDDEN"},{status:403});
+   if(url.includes("/facts?"))return Response.json([]);
+   if(url.includes("/stores/"+id+"?"))return Response.json({
+    store:caps.stores[0],growth:null,capturedAt:rules.capturedAt,
+    aggregate:{storeId:id,period:{startDate:"2026-10-03",endDate:"2026-10-09"},complete:false,totals,gaps:[],records:[],excluded:[]},
+   });
+   return Response.json(matrix);
+ }));
+ const cache=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:30000}}});
+ const renderStores=()=> <QueryClientProvider client={cache}><CockpitPage mode="stores"/></QueryClientProvider>;
+ const view=render(renderStores());
+ await screen.findByText("经营趋势");
+ await screen.findByText("当前授权店铺");
+ reads.length=0;
+ context.effectiveMemberId="member-b";
+ view.rerender(renderStores());
+ await waitFor(()=>expect(reads.some(url=>url.includes("/stores?"))).toBe(true));
+ await waitFor(()=>expect(reads.some(url=>url.includes("/stores/"+id+"?"))).toBe(true));
+ expect(reads.some(url=>url.includes("/facts?"))).toBe(true);
+ expect(screen.queryByText("经营趋势")).not.toBeInTheDocument();
+ expect(screen.queryByText("当前授权店铺")).not.toBeInTheDocument();
+});
+
+it.each(["alerts","advice"] as const)("opens a single-store %s link without requiring financial detail access or all stores",async mode=>{
+ context.permissions=["workbench.cockpit."+mode+".read"];
+ route.search="storeId="+id;
+ const reads:string[]=[];
+ vi.stubGlobal("fetch",vi.fn(async (path:string)=>{
+   reads.push(path);
+   if(path.endsWith("capabilities"))return Response.json({code:"INVALID_REQUEST"},{status:400});
+   if(path.includes("capabilities?"))return Response.json({...caps,access:{...caps.access,storesRead:false,alertsRead:mode==="alerts",adviceRead:mode==="advice"}});
+   return Response.json(visibleRules);
+ }));
+ render(<QueryClientProvider client={client()}><CockpitPage mode={mode}/></QueryClientProvider>);
+ await waitFor(()=>expect(reads.some(path=>path.includes("/"+mode+"?"))).toBe(true));
+ expect(reads.every(path=>path.includes("storeId="+id))).toBe(true);
+ expect(screen.getByRole("link",{name:"查看全部店铺"})).toHaveAttribute("href",expect.stringContaining("/overview/"+mode+"?startDate="));
+});
+
+it("does not resurrect the previous store and totals when clearing a denied search within the cache lifetime",async()=>{
+ context.permissions=["workbench.cockpit.stores.read"];
+ route.search="storeId="+id;
+ const paths:string[]=[];
+ let denied=false;
+ let release!:()=>void;
+ const hold=new Promise<void>(resolve=>{release=resolve;});
+ vi.stubGlobal("fetch",vi.fn(async (url:string)=>{
+   if(url.includes("capabilities?"))return Response.json(caps);
+   if(url.includes("/facts?"))return Response.json([]);
+   if(url.includes("/stores/"+id+"?"))return Response.json({
+    store:caps.stores[0],growth:null,capturedAt:rules.capturedAt,
+    aggregate:{storeId:id,period:{startDate:"2026-10-03",endDate:"2026-10-09"},complete:false,totals,gaps:[],records:[],excluded:[]},
+   });
+   if(url.includes("/stores?"))paths.push(url);
+   if(!denied)return Response.json(matrix);
+   if(!url.includes("search=x"))await hold;
+   return Response.json({code:"FORBIDDEN"},{status:403});
+ }));
+ const cache=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:30000}}});
+ render(<QueryClientProvider client={cache}><CockpitPage mode="stores"/></QueryClientProvider>);
+ const dialog=await screen.findByRole("dialog");
+ fireEvent(dialog,new Event("cancel",{cancelable:true}));
+ await screen.findByText("当前授权店铺");
+ denied=true;
+ const search=screen.getByLabelText("搜索店铺");
+ fireEvent.change(search,{target:{value:"x"}});
+ await screen.findByText(/当前成员、模块或店铺权限已不可用/);
+ expect(screen.queryByText("当前授权店铺")).not.toBeInTheDocument();
+ fireEvent.change(search,{target:{value:""}});
+ try{
+   expect(screen.queryByText("当前授权店铺")).not.toBeInTheDocument();
+   expect(screen.queryByRole("button",{name:"查看分析"})).not.toBeInTheDocument();
+   await waitFor(()=>expect(paths.filter(p=>p===paths[0])).toHaveLength(2));
+ }finally{release();}
+ await screen.findByText(/当前成员、模块或店铺权限已不可用/);
+ expect(screen.queryByText("当前授权店铺")).not.toBeInTheDocument();
 });

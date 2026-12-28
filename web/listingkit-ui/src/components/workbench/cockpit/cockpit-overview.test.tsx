@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
@@ -9,7 +10,7 @@ import { readTemuOrderAmount } from "@/lib/api/temu-order-amount";
 import { readTikTokOrderAmount } from "@/lib/api/tiktok-order-amount";
 import { readWalmartOrderAmount } from "@/lib/api/walmart-order-amount";
 import { readCockpitMetrics } from "@/lib/api/cockpit-metrics";
-const state = vi.hoisted(() => ({ context: { user: { id: "user-a" }, effectiveOrganization: { id: "org-a" }, permissions: ["workbench.cockpit.stores.read"], operationsCockpitAvailable: true, isLoading: false, isSwitching: false, selectionRequired: false, error: null, blockingError: null } }));
+const state = vi.hoisted(() => ({ context: { effectiveMemberId:"member-a", user: { id: "user-a" }, effectiveOrganization: { id: "org-a" }, permissions: ["workbench.cockpit.stores.read"], operationsCockpitAvailable: true, isLoading: false, isSwitching: false, selectionRequired: false, error: null, blockingError: null } }));
 vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => state.context }));
 vi.mock("@/lib/api/operations-cockpit", async original => ({ ...await original<typeof import("@/lib/api/operations-cockpit")>(), cockpitRequest: vi.fn() }));
 vi.mock("@/lib/api/cockpit-metrics", () => ({ readCockpitMetrics: vi.fn() }));
@@ -24,7 +25,7 @@ const totals = { revenue: 120000, refunds: 0, procurement: 100000, logistics: 0,
 const capabilities = { access, today: "2026-10-11", stores: [] };
 const matrix = { rows: [], total: 0, page: 1, summary: totals, summaryComplete: false, states: { loss: 0, break_even: 0, recorded_complete: 0, data_incomplete: 0 }, capturedAt: "2026-10-11T00:00:00Z" };
 function mount() { const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }); clients.push(client); const tree = () => <QueryClientProvider client={client}><CockpitEntry /></QueryClientProvider>; const view = render(tree()); return { ...view, update: () => view.rerender(tree()) }; }
-afterEach(() => { cleanup(); clients.splice(0).forEach(c => c.clear()); vi.mocked(cockpitRequest).mockReset(); vi.mocked(readCockpitMetrics).mockReset(); vi.mocked(readSavedOrderAmount).mockReset(); vi.mocked(readWalmartOrderAmount).mockReset(); state.context.permissions = ["workbench.cockpit.stores.read"]; state.context.isSwitching = false; state.context.effectiveOrganization = { id: "org-a" }; });
+afterEach(() => { cleanup(); clients.splice(0).forEach(c => c.clear()); vi.mocked(cockpitRequest).mockReset(); vi.mocked(readCockpitMetrics).mockReset(); vi.mocked(readSavedOrderAmount).mockReset(); vi.mocked(readWalmartOrderAmount).mockReset(); state.context.permissions = ["workbench.cockpit.stores.read"]; state.context.effectiveMemberId="member-a"; state.context.isSwitching = false; state.context.effectiveOrganization = { id: "org-a" }; });
 it("updates listing and task metrics together when changing both date and store", async () => {
   const first = "123e4567-e89b-42d3-a456-426614174000";
   const second = "123e4567-e89b-42d3-a456-426614174001";
@@ -38,9 +39,8 @@ it("updates listing and task metrics together when changing both date and store"
   });
   let resolveFilteredTask!: (result: ReturnType<typeof taskResult>) => void;
   vi.mocked(readCockpitMetrics).mockImplementation(async (_scope, owner, query) => {
-    const params = new URLSearchParams(query);
-    const isYesterday = params.get("startDate") === "2026-10-10";
-    const oneStore = params.getAll("storeId").length === 1;
+    const isYesterday = query.startDate === "2026-10-10";
+    const oneStore = query.storeIds.length === 1;
     if (owner === "tasks" && isYesterday && oneStore) return new Promise(resolve => { resolveFilteredTask = resolve; });
     if (owner === "tasks") return taskResult(isYesterday ? 2 : 5);
     if (String(owner) === "shein-publish") return { result: { status: "complete", capturedAt, counts: { confirmed: 0, unknown: 0 } } };
@@ -73,10 +73,10 @@ it("updates listing and task metrics together when changing both date and store"
   expect(within(ringLegend).getByText("异常").parentElement).toHaveTextContent("异常0");
   const calls = vi.mocked(readCockpitMetrics).mock.calls;
   expect(calls.slice(-4).map(([,owner,query]) => [owner,query])).toEqual([
-    ["supply-preparations", `startDate=2026-10-10&endDate=2026-10-10&storeId=${second}`],
-    ["tasks", `startDate=2026-10-10&endDate=2026-10-10&storeId=${second}`],
-    ["shein-publish", `startDate=2026-10-10&endDate=2026-10-10&storeId=${second}`],
-    ["submission-overview", `startDate=2026-10-10&endDate=2026-10-10&storeId=${second}`],
+    ["supply-preparations", {startDate:"2026-10-10",endDate:"2026-10-10",storeIds:[second]}],
+    ["tasks", {startDate:"2026-10-10",endDate:"2026-10-10",storeIds:[second]}],
+    ["shein-publish", {startDate:"2026-10-10",endDate:"2026-10-10",storeIds:[second]}],
+    ["submission-overview", {startDate:"2026-10-10",endDate:"2026-10-10",storeIds:[second]}],
   ]);
   expect(screen.getByText("GMV 数据待接入")).toBeVisible();
   expect(screen.getByRole("heading", {name:"待核实操作次数"})).toBeVisible();
@@ -156,7 +156,7 @@ it("shows a separate Feed rate only for an explicitly selected Walmart store and
   vi.mocked(cockpitRequest).mockImplementation(async (_scope, path) => path === "capabilities"
     ? { ...capabilities, stores: [walmart, shein] } : matrix);
   vi.mocked(readCockpitMetrics).mockImplementation(async (_scope, owner, query) => {
-    const yesterday = new URLSearchParams(query).get("startDate") === "2026-10-10";
+    const yesterday = query.startDate === "2026-10-10";
     const counts = String(owner) === "walmart-feed"
       ? { accepted: yesterday ? 0 : 1, rejected: yesterday ? 0 : 1, unknown: 1 }
       : { pending: 2, review: 1 };
@@ -173,7 +173,7 @@ it("shows a separate Feed rate only for an explicitly selected Walmart store and
   expect(await screen.findByText("暂无已确认结果")).toBeVisible();
   expect(screen.queryByText("50.0%")).not.toBeInTheDocument();
   expect(vi.mocked(readCockpitMetrics).mock.calls.some(([, owner, query]) => String(owner) === "walmart-feed"
-    && query === "startDate=2026-10-10&endDate=2026-10-10&storeId=" + walmart.id)).toBe(true);
+    && query.startDate==="2026-10-10" && query.endDate==="2026-10-10" && query.storeIds.length===1 && query.storeIds[0]===walmart.id)).toBe(true);
   await user.selectOptions(shop, shein.id);
   expect(screen.queryByRole("heading", { name: title })).not.toBeInTheDocument();
   expect(screen.getByRole("heading", {name:"待核实操作次数"})).toBeVisible();
@@ -188,7 +188,7 @@ it("shows the TikTok US submission rate only for the selected TikTok shop", asyn
   vi.mocked(cockpitRequest).mockImplementation(async (_scope, path) => path === "capabilities"
     ? { ...capabilities, stores: [tikTok, shein] } : matrix);
   vi.mocked(readCockpitMetrics).mockImplementation(async (_scope, owner, query) => {
-    const yesterday = new URLSearchParams(query).get("startDate") === "2026-10-10";
+    const yesterday = query.startDate === "2026-10-10";
     const counts = String(owner) === "tiktok-publish"
       ? { accepted: yesterday ? 0 : 1, rejected: yesterday ? 0 : 2, unknown: 1 }
       : { pending: 2, review: 1 };
@@ -217,10 +217,9 @@ it("shows SHEIN US publication counts for the selected shop and dates", async ()
   vi.mocked(cockpitRequest).mockImplementation(async (_scope, path) => path === "capabilities"
     ? { ...capabilities, stores: [storeA, storeB] } : matrix);
   vi.mocked(readCockpitMetrics).mockImplementation(async (_scope, owner, query) => {
-    const params = new URLSearchParams(query);
-    const yesterday = params.get("startDate") === "2026-10-10";
+    const yesterday = query.startDate === "2026-10-10";
     const counts = String(owner) === "shein-publish"
-      ? { confirmed: params.get("storeId") === storeB.id ? 0 : yesterday ? 1 : 2, unknown: 1 }
+      ? { confirmed: query.storeIds[0] === storeB.id ? 0 : yesterday ? 1 : 2, unknown: 1 }
       : { pending: 2, review: 1 };
     return { result: { status: "complete", capturedAt: "2026-10-11T00:00:00Z", counts } };
   });
@@ -248,10 +247,9 @@ it("shows Temu creation counts for the selected shop and dates", async () => {
   vi.mocked(cockpitRequest).mockImplementation(async (_scope, path) => path === "capabilities"
     ? { ...capabilities, stores: [storeA, storeB] } : matrix);
   vi.mocked(readCockpitMetrics).mockImplementation(async (_scope, owner, query) => {
-    const params = new URLSearchParams(query);
-    const yesterday = params.get("startDate") === "2026-10-10";
+    const yesterday = query.startDate === "2026-10-10";
     const counts = String(owner) === "temu-create"
-      ? { confirmed: params.get("storeId") === storeB.id ? 0 : yesterday ? 1 : 2, unknown: 1 }
+      ? { confirmed: query.storeIds[0] === storeB.id ? 0 : yesterday ? 1 : 2, unknown: 1 }
       : { pending: 2, review: 1 };
     return { result: { status: "complete", capturedAt: "2026-10-11T00:00:00Z", counts } };
   });
@@ -277,7 +275,7 @@ it("shows native platform quantities and only a complete unknown-operation total
  state.context.permissions.push("workbench.supply.read");
  vi.mocked(cockpitRequest).mockImplementation(async (_scope,path)=>path==="capabilities"?{...capabilities,stores:[store]}:matrix);
  vi.mocked(readCockpitMetrics).mockImplementation(async (_scope,owner,query)=>{
-  const yesterday=new URLSearchParams(query).get("startDate")==="2026-10-10";
+  const yesterday=query.startDate==="2026-10-10";
   if (String(owner)==="submission-overview") return {result:{status:yesterday?"incomplete":"complete",capturedAt:"2026-10-11T00:00:00Z",excludedStores:0,
    ...(!yesterday?{unknownTotal:3}:{}),rows:[
     {platform:"walmart",status:yesterday?"limited":"complete",stores:1,...(!yesterday?{counts:{confirmed:2,rejected:1,unknown:3}}:{})},
@@ -393,4 +391,48 @@ it("reads saved Temu amounts by the same date and store and hides the previous v
  await userEvent.selectOptions(shop,b.id);await screen.findByText("原同步范围未覆盖所选完整日期，暂不显示金额。");
  expect(new URLSearchParams(vi.mocked(readTemuOrderAmount).mock.calls.at(-1)![1]).get("storeId")).toBe(b.id);
  expect(screen.getByText("GMV 数据待接入")).toBeVisible();expect(vi.mocked(readSavedOrderAmount)).not.toHaveBeenCalled();
+});
+
+it.each([1,354,355,500])("requests all %i stores once per aggregate, with the exact same scope",async count=>{
+ const stores=Array.from({length:count},(_,i)=>({id:"550e8400-e29b-41d4-a716-"+String(i+1).padStart(12,"0"),name:"店铺"+i,platform:"shein",region:"US",status:"active"}));
+ state.context.permissions=["workbench.cockpit.stores.read","workbench.supply.read","workbench.task.read"];
+ vi.mocked(cockpitRequest).mockImplementation(async (_scope,path)=>path==="capabilities"?{...capabilities,stores}:matrix);
+ vi.mocked(readCockpitMetrics).mockResolvedValue({message:"暂不可用"});
+ mount();
+ await waitFor(()=>expect(readCockpitMetrics).toHaveBeenCalledTimes(3));
+ const requests = vi.mocked(readCockpitMetrics).mock.calls;
+ expect(requests.map(([,owner])=>owner)).toEqual(["supply-preparations","tasks","submission-overview"]);
+ for(const [, ,filter] of requests) expect(filter).toEqual({startDate:"2026-10-04",endDate:"2026-10-10",storeIds:stores.map(s=>s.id)});
+ expect(vi.mocked(cockpitRequest).mock.calls.filter(([,path])=>path.startsWith("stores?")).every(([,path])=>!path.includes("storeId"))).toBe(true);
+});
+
+it("discards the previous store directory when membership changes under the same account",async()=>{
+ const store={id:"550e8400-e29b-41d4-a716-446655440000",name:"原成员的店铺",platform:"shein",region:"US",status:"active"};
+ state.context.permissions=["workbench.cockpit.stores.read","workbench.task.read"];
+ vi.mocked(cockpitRequest).mockImplementation(async (_scope,path)=>path!=="capabilities"?matrix:
+   state.context.effectiveMemberId==="member-a"?{...capabilities,stores:[store]}:capabilities);
+ vi.mocked(readCockpitMetrics).mockResolvedValue({message:"暂不可用"});
+ const view=mount();
+ expect(await screen.findByRole("option",{name:store.name})).toBeInTheDocument();
+ await waitFor(()=>expect(readCockpitMetrics).toHaveBeenCalledOnce());
+ state.context.effectiveMemberId="member-b";
+ view.update();
+ expect(screen.queryByRole("option",{name:store.name})).not.toBeInTheDocument();
+ await waitFor(()=>expect(vi.mocked(cockpitRequest).mock.calls.filter(([,path])=>path==="capabilities")).toHaveLength(2));
+ expect(readCockpitMetrics).toHaveBeenCalledOnce();
+});
+
+it("does not dispatch a cancelled 500-store fanout when the page is remounted",async()=>{
+ const stores=Array.from({length:500},(_,i)=>({id:"550e8400-e29b-41d4-a716-"+String(i+1).padStart(12,"0"),name:"授权店 "+i,platform:"shein",region:"US",status:"active"}));
+ state.context.permissions=["workbench.cockpit.stores.read","workbench.supply.read","workbench.task.read"];
+ vi.mocked(cockpitRequest).mockImplementation(async (_scope,path)=>path==="capabilities"?{...capabilities,stores}:matrix);
+ vi.mocked(readCockpitMetrics).mockResolvedValue({message:"暂不可用"});
+ const client = new QueryClient({defaultOptions:{queries:{retry:false}}});
+ clients.push(client);
+ render(<StrictMode><QueryClientProvider client={client}><CockpitEntry/></QueryClientProvider></StrictMode>);
+ await waitFor(()=>expect(readCockpitMetrics).toHaveBeenCalled());
+ const reads=vi.mocked(readCockpitMetrics).mock.calls;
+ expect(reads.map(([,owner,,,signal])=>[owner,signal.aborted])).toEqual([
+   ["supply-preparations",false],["tasks",false],["submission-overview",false],
+ ]);
 });

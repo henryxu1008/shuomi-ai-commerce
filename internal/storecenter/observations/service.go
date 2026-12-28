@@ -80,7 +80,14 @@ func (s *Service) allowedStores(ctx context.Context, scope Scope, kind Kind, syn
 	if e := s.Access.Authorize(ctx, scope, kind, sync); e != nil {
 		return nil, e
 	}
-	all, e := s.Directory.ListStores(ctx, scope, kind, platform)
+	filter := DirectoryFilter{Platform: platform}
+	if len(selected) == 1 {
+		if !ValidID(selected[0]) {
+			return nil, ErrInvalid
+		}
+		filter.StoreID = selected[0]
+	}
+	all, e := s.Directory.ListStores(ctx, scope, kind, filter)
 	if e != nil {
 		return nil, e
 	}
@@ -255,7 +262,13 @@ func (s *Service) command(ctx context.Context, scope Scope, cmd Command) (Comman
 	if e := s.Access.Authorize(ctx, scope, cmd.Input.Kind, false); e != nil {
 		return Command{}, e
 	}
-	allowed, e := s.allowedStores(ctx, scope, cmd.Input.Kind, false, nil, "")
+	// Use the original frozen store, never a currently visible subset of a
+	// multi-store command. The latter must still redact inaccessible children.
+	var selected []string
+	if len(cmd.Input.Stores) == 1 {
+		selected = cmd.Input.Stores
+	}
+	allowed, e := s.allowedStores(ctx, scope, cmd.Input.Kind, false, selected, "")
 	if e != nil {
 		return Command{}, e
 	}

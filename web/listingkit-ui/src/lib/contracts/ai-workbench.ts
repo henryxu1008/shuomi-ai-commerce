@@ -602,7 +602,7 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
     if (path.length === 6 && path[3] === "proposals" && isAcquisitionUUID(path[4] ?? "") && path[5] === "confirm" && method === "POST") return "confirm";
   }
   if (path[0] === "tasks") {
-    if (path.length === 2 && path[1] === "cockpit-metrics" && method === "GET") return "task-cockpit-metrics";
+    if (path.length === 2 && path[1] === "cockpit-metrics" && method === "POST") return "task-cockpit-metrics";
     if (path.length === 2 && path[1] === "scopes" && method === "GET") return "task-scope-options";
     if (path.length === 1 && method === "GET") return "task-list";
     if (!isAcquisitionUUID(path[1] ?? "")) return null;
