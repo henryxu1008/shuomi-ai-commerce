@@ -1180,8 +1180,8 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
    </>:query.isError?<div role="alert">暂时无法读取业务用途。<Button onClick={()=>void query.refetch()}>重新读取</Button></div>:
    !view?<p role="status">正在读取业务用途…</p>:!rows.length?<p>当前企业尚未启用可设置的业务用途。</p>:<div>{rows.map(renderPurpose)}</div>}
   </Card>}
-  {editing&&<AccountDialog title={dedicated?purposeLabel(editing.purpose)+" · 选择模型":"设置"+purposeLabel(editing.purpose)} returnFocusRef={trigger} onClose={()=>setEditing(undefined)}>
-   <div className={styles.form}>
+  {editing&&<AccountDialog framed={configuringChat} title={dedicated?purposeLabel(editing.purpose)+" · 选择模型":"设置"+purposeLabel(editing.purpose)} returnFocusRef={trigger} onClose={()=>setEditing(undefined)}>
+   <div className={configuringChat?styles.chatForm:styles.form}>
     {editing.purpose==="product.content.default"&&<p>多类文案一起生成时使用这个模型。只生成一类时，单独指定的模型优先。智能体未指定时跟随企业文本模型。</p>}
     {editing.purpose==="product.title"&&<p>标题优化和单独生成标题共用此设置。标题和其他文案一起生成时，跟随商品内容智能体。智能体未指定时使用企业文本模型。</p>}
      {plainChat&&editing.purpose===chatPlan&&<p>{sharedChat?"普通聊天和任务规划共用所选型号。选择仅支持任务规划的型号后，普通聊天将不可用。":

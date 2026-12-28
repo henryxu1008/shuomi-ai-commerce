@@ -5,7 +5,7 @@ import {expect,test} from "@playwright/test";
 const secret="codex-chat-compose-synthetic-ui-only";
 test.skip(process.env.ENTERPRISE_BUSINESS_MODELS_FIXTURE!=="1"||process.env.AUTH_SECRET!==secret,"loopback synthetic enterprise settings only");
 
-for(const mode of ["desktop","mobile"])test("separates enterprise model sources and keeps each use scoped: "+mode,async({page,context,baseURL},info)=>{
+for(const mode of ["desktop","mobile","shared-chat"])test("separates enterprise model sources and keeps each use scoped: "+mode,async({page,context,baseURL},info)=>{
  const origin=baseURL!,path="/workbench/account/organization/model-route-pricing",api="/api/model-route-pricing";
  const salt="shuomi."+createHash("sha256").update(JSON.stringify([origin,"https://chat-compose.invalid","chat-compose-fixture"])).digest("hex").slice(0,32)+".session-token";
  const token=await encode({secret,salt,maxAge:600,token:{accessToken:"synthetic",expiresAt:Math.floor(Date.now()/1000)+600,identityVersion:3,identity:{tenantId:"org",userId:"user",userType:"zitadel",roles:[]}}});
@@ -34,7 +34,12 @@ for(const mode of ["desktop","mobile"])test("separates enterprise model sources 
  let current: typeof platform|typeof own=platform;
  let textRevision="r1",purposeRevision="p1",failDefault=false,limited=false,wrongSearch=false,searchChoice="platform",searchRevision=2;
  let purposeChoice:typeof platform|undefined;
+ const shared={...own,model:"gpt-6-luna",configurationOnly:true};
+ const chatPurpose={purpose:"commerce.goal.decision",category:"text",specified:true,current:shared,default:shared};
+ const chatOptions=[...Array.from({length:4},(_,i)=>({...own,reference:{id:"other-"+i,version:"v1"},
+  model:i===0?shared.model:"other-model-"+i,ready:false,quote:undefined,billingMode:undefined,reason:"OPEN_CONSUMER_MISSING"})),shared];
  const purposes=()=>[
+  ...(mode==="shared-chat"?[chatPurpose]:[]),
   {purpose:"aiworkbench_chat_plan",category:"text",specified:false,current,default:current},
   {purpose:"product.title",category:"text",specified:!!purposeChoice,current:purposeChoice??current,default:current},
   {purpose:"product.content.default",category:"text",specified:true,current:own,default:current},
@@ -47,7 +52,7 @@ for(const mode of ["desktop","mobile"])test("separates enterprise model sources 
   const json=(data:unknown,status=200)=>route.fulfill({status,contentType:"application/json",body:JSON.stringify(data)});
   const key=req.headers()["idempotency-key"];
   if(scope==="/api/workbench/context")return json({user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,
-   aiWorkbenchAvailable:true,aiWorkbenchPlanningReadiness:"AVAILABLE",organizations:[{id:"org",name:"企业模型验收样例",roles:["listingkit_admin"],permissions:limited?["workbench.ai.channels.manage","workbench.ai.credentials.manage"]:["workbench.agent.configure","workbench.ai.credentials.manage","workbench.ai.channels.manage","workbench.ai.connection.test","listingkit.platform_admin","listingkit.admin.write"]}]});
+   aiWorkbenchAvailable:true,aiWorkbenchCommerceRouteState:mode==="shared-chat"?"SELECTED":undefined,aiWorkbenchPlanningReadiness:"AVAILABLE",organizations:[{id:"org",name:"企业模型验收样例",roles:["listingkit_admin"],permissions:limited?["workbench.ai.channels.manage","workbench.ai.credentials.manage"]:["workbench.agent.configure","workbench.ai.credentials.manage","workbench.ai.channels.manage","workbench.ai.connection.test","listingkit.platform_admin","listingkit.admin.write"]}]});
   if(req.method()==="POST"){
    const body=req.postDataJSON();
    if(scope.endsWith("/enterprise/validate")){
@@ -84,6 +89,7 @@ for(const mode of ["desktop","mobile"])test("separates enterprise model sources 
   if(scope.endsWith("/enterprise/text-choice"))return json({organizationId:"org",view:{revision:textRevision,current,options:[platform,own],purposes:purposeChoice?["aiworkbench_chat_plan"]:["product.title","aiworkbench_chat_plan"]}});
   if(scope.endsWith("/enterprise/registered-chat"))return json({organizationId:"org",view:{revision:"registered-1",current:chatProfile,models:[chatProfile],channels:[channelInfo]}});
   if(scope.endsWith("/enterprise/model-purposes"))return json({organizationId:"org",view:{revision:purposeRevision,rows:purposes(),options:[]}});
+  if(scope.endsWith("/enterprise/model-purposes/options/commerce.goal.decision"))return json({organizationId:"org",view:{revision:purposeRevision,rows:[chatPurpose],options:chatOptions}});
   if(scope.endsWith("/enterprise/model-purposes/options/product.title"))return json({organizationId:"org",view:{revision:purposeRevision,rows:[purposes()[1]],options:[platform,own]}});
   if(scope.endsWith("/enterprise/options"))return json({organizationId:"org",channels:[channel],models:[platform,own,gaze,draft,secondImage]});
   if(scope.endsWith("/search/enterprise"))return json({...readContext,organizationId:wrongSearch?"other":"org",result:{selection:{source:searchChoice,revision:searchRevision},options:[
@@ -98,6 +104,30 @@ for(const mode of ["desktop","mobile"])test("separates enterprise model sources 
  });
  const row=(title:string)=>page.getByRole("row").filter({has:page.getByRole("rowheader",{name:new RegExp("^"+title)})});
  const fits=()=>expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ if(mode==="shared-chat"){
+  await page.goto(path+"?view=purposes");
+  const open=page.getByRole("button",{name:/设置Chat/});
+  await expect(open).toBeVisible({timeout:45000});
+  await open.click();
+  const modal=page.getByRole("dialog"),current=modal.getByRole("radio",{name:/当前指定/});
+  await expect(current).toBeChecked();
+  await expect(modal.getByRole("radio",{disabled:true})).toHaveCount(4);
+  const checkActions=async()=>{
+   for(const button of await modal.getByRole("button",{name:/^(取消|取消共用模型|确认选择)$/}).all()){
+    await expect(button).toBeInViewport({ratio:1});
+   }
+  };
+  await modal.getByRole("radio",{name:/取消共用模型/}).check();
+  await expect(modal.getByRole("button",{name:"取消共用模型"})).toBeEnabled();
+  await checkActions();
+  await current.check();
+  await expect(modal.getByRole("button",{name:"确认选择"})).toBeDisabled();
+  await checkActions();
+  await modal.getByRole("button",{name:"取消",exact:true}).click();
+  await expect(open).toBeFocused();
+  expect(writes).toEqual([]);
+  return;
+ }
  await page.goto(path);
  await expect(page.getByRole("heading",{name:"模型配置",exact:true})).toBeVisible({timeout:45000});
  const chat=row("普通聊天"),text=row("任务与文案"),vision=row("看图分析"),image=row("生图与图片编辑"),search=row("联网搜索");
