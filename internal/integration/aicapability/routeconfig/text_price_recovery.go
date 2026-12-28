@@ -117,14 +117,14 @@ func snapshotChanged(previous string, rate testrates.Observation) bool {
 	return previous != "" && rate.ConfirmedSnapshot != "" && previous != rate.ConfirmedSnapshot
 }
 
-// Without both explicit snapshots, require the exact old offer identifier for
+// For old receipts without a snapshot, require the original offer identifier for
 // comparison, never use an expired observation to write or authorize a price.
 func (p *TextTests) matchesPriceSnapshot(t textTestTarget, e *ai.TextTestEvidence, rate testrates.Observation) bool {
 	if !t.enterpriseOpenAI {
 		return true
 	}
-	if e.TextSnapshot != "" && rate.ConfirmedSnapshot != "" {
-		return textSnapshot(rate) == e.TextSnapshot
+	if e.TextSnapshot != "" {
+		return rate.ConfirmedSnapshot == e.TextSnapshot && textSnapshot(rate) == e.TextSnapshot
 	}
 	rate.Until = e.Expires
 	original, reason := p.quote(t, e.RequestKey, rate)

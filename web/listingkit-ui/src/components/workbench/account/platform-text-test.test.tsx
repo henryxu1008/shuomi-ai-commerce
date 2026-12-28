@@ -1337,13 +1337,25 @@ it("reconciles a concurrent first link even when another tab wins the publicatio
 it("permits manual verification after an explicitly changed snapshot",async()=>{
  const t=enterpriseOpenAI("overview");
  Object.assign(t.row,{pendingTextPrices:[{model:t.model,modelVersion:t.target.modelVersion}]});
- const recover=vi.fn((init:RequestInit)=>Response.json({organizationId:scope.organizationId,actorId:scope.userId,
-   requestKey:new Headers(init.headers).get("Idempotency-Key"),result:{...t.target,status:"changed"}}));
+ t.post.mockImplementationOnce(async key=>t.reply({...t.result,enterprisePrice:"pending"},key));
+ const recover=vi.fn((init:RequestInit)=>{
+  const changed=t.post.mock.calls.length===0;
+  if(!changed){
+   t.link();
+   Object.assign(t.row,{pendingTextPrices:undefined});
+  }
+  return Response.json({organizationId:scope.organizationId,actorId:scope.userId,
+   requestKey:new Headers(init.headers).get("Idempotency-Key"),result:{...t.target,status:changed?"changed":"linked"}});
+ });
  vi.stubGlobal("fetch",(url:string,init:RequestInit)=>url.endsWith("/recover-text-price")?recover(init):t.fetch(url,init));
  t.mount();await t.select();
  await waitFor(()=>expect(recover).toHaveBeenCalledTimes(1));
  await waitFor(()=>expect(screen.getByRole("button",{name:"测试模型"})).toBeEnabled());
  expect(t.calls).toHaveLength(0);
+ await t.user.click(screen.getByRole("button",{name:"测试模型"}));
+ expect(await screen.findByRole("button",{name:"设置开放企业"})).toBeEnabled();
+ expect(t.post).toHaveBeenCalledTimes(1);
+ expect(recover).toHaveBeenCalledTimes(2);
 });
 
 it("preserves verification when recovery cannot confirm the original snapshot",async()=>{

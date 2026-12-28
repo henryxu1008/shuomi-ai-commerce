@@ -98,5 +98,18 @@ export function useTextPriceRecovery(scope:ModelRouteScope,member:string,channel
   const message=messages[attempts[id]?.status]??"联网后将自动关联参考价。";
   return "文字回复已通过，无需重复测试。"+(running===id?"正在关联参考价。":message);
  }
- return {busy:!!running,notice};
+ // A manual test of a changed snapshot has a new receipt even when the
+ // registration has not advanced. Ordinary list refreshes keep the retry cap.
+ function afterTest(row:Channel,model:string){
+  const item=row.pendingTextPrices?.find(item=>item.model===model);
+  if(!item)return;
+  const id=key(row,model,item.modelVersion);
+  setAttempts(old=>{
+   if(old[id]?.status!=="changed")return old;
+   const next={...old};
+   delete next[id];
+   return next;
+  });
+ }
+ return {busy:!!running,notice,afterTest};
 }

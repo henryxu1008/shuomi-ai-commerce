@@ -2050,6 +2050,7 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
    const [channels,prices]=await Promise.all([list.refetch(),price.refetch()]);
    if(channels.error||prices.error)return false;
    const current=channels.data?.channels.find(c=>c.connection.connectionId===id);
+   if(current)recovery.afterTest(current,name);
    return current&&selectedModelOrigin(current,name)?.testVersion!==origin?.testVersion?"advanced" as const:true;
   };
   if(row.textProvider&&member&&connection.enabled&&connection.keyPresent&&list.data?.canWrite&&origin){
