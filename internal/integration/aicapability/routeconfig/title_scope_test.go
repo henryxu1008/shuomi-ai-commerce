@@ -16,7 +16,7 @@ func TestTitleUsesOriginalTextBillingAndLimits(t *testing.T) {
 	const content = string(ai.OperationProductContentDecision)
 	const title = string(ai.OperationProductAgentDecision)
 	conn := ai.ScopedCommandID("uc-", "fixture", "org", "actor", "connection")
-	catalog := SharedCatalog{ExplicitTitleOrganization: "org", TitleMaximumTokens: 40960, TitleMaximumCostMicros: 61440, TitleCurrency: "USD"}
+	catalog := SharedCatalog{ExplicitTitleOrganizations: []string{"org"}, TitleMaximumTokens: 40960, TitleMaximumCostMicros: 61440, TitleCurrency: "USD"}
 	profile := ai.ModelProfile{
 		ClientName: ai.ScopedCommandID("um-", "fixture", "org", "actor", "owned"), ConnectionID: conn, ProviderID: "openai", ModelID: ai.SingleImageMiniModel,
 		AdapterKind: "openai-compatible", AdapterPolicyVersion: ai.OpenAIMiniTextPolicy, UsageMappingVersion: "openai-text-v1", BillingMode: ai.ModelUsageOnly,

@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/yuin/goldmark/ast"
@@ -83,7 +84,8 @@ func (md openAIDoc) explicitCacheGeneration(publicSlug string) bool {
 	return ok && unsupported == 0
 }
 
-// Fetch only during the existing authorized, anonymous preparation operation.
+// Check again one background interval before expiry. A failed network
+// read never changes the timestamp or extends the original deadline.
 // No new origin, redirects, credentials, model API or mutable generation here.
 func (c *Catalog) refreshCacheGuide(ctx context.Context, b *book, allow func(context.Context) bool) {
 	if !b.guideFetching.TryLock() {
@@ -92,7 +94,7 @@ func (c *Catalog) refreshCacheGuide(ctx context.Context, b *book, allow func(con
 	defer b.guideFetching.Unlock()
 	b.mu.RLock()
 	now := c.now()
-	fresh := b.cacheGuideSHA != "" && !now.Before(b.cacheGuideAt) && now.Before(b.cacheGuideAt.Add(ai.CommerceModelCapacityLifetime))
+	fresh := b.cacheGuideSHA != "" && !now.Before(b.cacheGuideAt) && now.Before(b.cacheGuideAt.Add(ai.CommerceModelCapacityLifetime-6*time.Hour))
 	b.mu.RUnlock()
 	if fresh {
 		return

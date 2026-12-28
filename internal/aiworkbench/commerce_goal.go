@@ -107,6 +107,35 @@ func (p CommerceGoalProfile) MatchesMessageRoute(w WorkScope, id agent.Execution
 	return w.CommerceGoalApproval == p.OfferRevision(id, chat)
 }
 
+// ConfiguredText is the existing enterprise-owned shared Chat composition.
+func (p CommerceGoalProfile) ConfiguredText() bool {
+	return p.Qualified() && p.TextOnly && p.Model.CountedCommerceAction() && p.Model.BillingMode == aicapability.ModelUsageOnly
+}
+
+// A one-message approval and the configured route have distinct disclosure scopes.
+func (p CommerceGoalProfile) AllowsOrdinaryHistory(w WorkScope, id agent.ExecutionIdentity, chat string) bool {
+	w.HistoryStartSequence = 0
+	return p.ConfiguredText() && p.ProjectID == "" && p.CredentialOwner == id.OrganizationID &&
+		w.OnlyPlainReply() && w.CommerceGoalRouteRevision != "" && p.MatchesMessageRoute(w, id, chat)
+}
+
+// DirectReplyBinding associates an eligible inline terminal with the precise
+// original command. It is included only in the existing terminal digest.
+func (c PlanningCommand) DirectReplyBinding() string {
+	if !c.PlainReplyCommand() || c.WorkScope.CommerceGoalRouteRevision == "" || !ValidCommerceDigest(c.InputHash) {
+		return ""
+	}
+	p, ok := DecodeCommerceGoalProfile(c.ModelProfile)
+	id := agent.ExecutionIdentity{OrganizationID: c.Scope.OrganizationID, ActorID: c.Scope.ActorID, MemberID: c.MemberID}
+	if !ok || p.DisclosureRevision != c.ScopeDigest || !p.AllowsOrdinaryHistory(c.WorkScope, id, c.ConversationID) {
+		return ""
+	}
+	return scopeDigest(struct {
+		Key, Invocation, User, Input, Route string
+		First, Sequence                     uint64
+	}{c.IdempotencyKey, c.PlannerInvocationID, c.UserMessageID, c.InputHash, c.WorkScope.CommerceGoalRouteRevision, c.WorkScope.HistoryStartSequence, c.SourceSequence})
+}
+
 type goalEnvelope struct {
 	Kind    string              `json:"kind"`
 	Profile CommerceGoalProfile `json:"profile"`

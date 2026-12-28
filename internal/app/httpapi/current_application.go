@@ -23,6 +23,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/shopdiagnosis"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -258,6 +259,13 @@ type currentApplicationOptions struct {
 	amazonFirstPageConfigs       int
 	projectCenterDB              *gorm.DB
 	projectCenters               int
+}
+
+func (o currentApplicationOptions) listingRouteOptions() listinghttp.ListingRouteOptions {
+	return listinghttp.ListingRouteOptions{
+		ShopifyChannel:    o.listing != nil && o.listing.ShopifyChannelWindow != nil,
+		ShopifyMediaTrial: o.shopifyMediaTrial,
+	}
 }
 
 func (o currentApplicationOptions) listingRouteFeatures() (full, trial bool) {
@@ -606,10 +614,9 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 	if p := supplied.productAgent; p != nil && (p.ContentConfigurationOnly || p.ContentImageConfigurationOnly) {
 		chat := supplied.aiWorkbench
 		if p.OwnedResearchSelection && (supplied.marketResearchDB == nil || supplied.productCollections != 1) || !p.ContentOnly || chat == nil || !chat.ContentTasks || chat.ConversationOnly ||
-			len(p.AllowedOrganizationIDs) != 1 || len(chat.AllowedOrganizationIDs) != 1 ||
-			p.AllowedOrganizationIDs[0] != chat.AllowedOrganizationIDs[0] ||
+			!agentconfig.SharedContentScope(p.AllowedOrganizationIDs, chat.AllowedOrganizationIDs, p.ContentTextPolicies, chat.PlanningTextPolicies) ||
 			p.ContentConfigurationOnly && (supplied.imageAgents != 0 || p.ContentImageConfigurationOnly) || supplied.agentCustomizations != 0 {
-			return nil, errors.New("content configuration scope requires one shared content organization without additional consumers")
+			return nil, errors.New("content configuration scope requires matching admitted organizations without additional consumers")
 		}
 		if p.OwnedTitleOptimization && (supplied.listing == nil || p.AssetDB == nil || supplied.listing.AssetDB != p.AssetDB) {
 			return nil, errors.New("title optimization requires the shared approved asset reader")
@@ -617,7 +624,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		if p.ContentImageConfigurationOnly {
 			i := cfg.ImageAgent
 			if supplied.imageAgents != 1 || supplied.fullImages == nil || !i.Admission.Enabled || len(i.Admission.AllowedTenantIDs) != 1 ||
-				i.Admission.AllowedTenantIDs[0] != p.AllowedOrganizationIDs[0] || i.RestrictedOrganization != p.AllowedOrganizationIDs[0] ||
+				i.Admission.AllowedTenantIDs[0] != i.RestrictedOrganization || !slices.Contains(p.AllowedOrganizationIDs, i.RestrictedOrganization) ||
 				i.DeliveryStorage != nil || i.DeliveryTaskStartEnabled || i.DeliveryBatchEnabled {
 				return nil, errors.New("content and image configuration requires a shared manual image consumer")
 			}
@@ -673,6 +680,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			return nil, errors.New("resource consumer service unavailable")
 		}
 	}
+	productCapabilities := supplied.acquisitionCapabilities()
 	if supplied.productAcquisitionDB != nil {
 		if supplied.commercialOwnerDB == nil {
 			return nil, errors.New("product acquisition requires its resource owner pool")
@@ -688,7 +696,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			if err != nil {
 				return nil, err
 			}
-			return buildProductAcquisitionModule(ctx, productDB, dependencies, authorizer, provider, browserService, consumerCharges, supplied.productCollections > 0, supplied.listings > 0 || supplied.privateDraftTrials > 0 || supplied.controlledLocalDrafts > 0, supplied.supplyMarkets > 0, supplied.pods > 0, supplied.fullImages != nil, supplied.acquisitionPlans > 0, supplied.listingCompletionDrafts > 0, supplied.offlineRecords > 0, supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil, supplied.adoptedSheinDrafts, supplied.walmartReuseDrafts, supplied.supplyMarket != nil && supplied.supplyMarket.CatalogProtection != nil)
+			return buildProductAcquisitionModule(ctx, productDB, dependencies, authorizer, provider, browserService, consumerCharges, productCapabilities)
 		}
 	}
 	if supplied.browserCaptures > 1 {
@@ -703,7 +711,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		}
 		browserDB := supplied.productAcquisitionDB
 		factories.buildBrowserCapture = func(authorizer *authz.ListingKitAuthorizer, dependencies routeAuthDependencies) (modulecontract.Module, error) {
-			return buildBrowserCaptureModule(ctx, browserDB, dependencies, authorizer, supplied.productCollections > 0, supplied.listings > 0 || supplied.privateDraftTrials > 0 || supplied.controlledLocalDrafts > 0, supplied.supplyMarkets > 0, supplied.pods > 0, supplied.fullImages != nil, supplied.acquisitionPlans > 0, supplied.listingCompletionDrafts > 0, supplied.offlineRecords > 0, supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil, supplied.adoptedSheinDrafts, supplied.walmartReuseDrafts, supplied.supplyMarket != nil && supplied.supplyMarket.CatalogProtection != nil)
+			return buildBrowserCaptureModule(ctx, browserDB, dependencies, authorizer, productCapabilities)
 		}
 	}
 	if supplied.imageAgents > 0 && supplied.fullImages == nil {
@@ -1064,7 +1072,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		if supplied.productAgent != nil {
 			reviewDB = supplied.productAgent.ReviewDB
 		}
-		collections, err := buildProductCollectionModuleWithSourceMedia(ctx, supplied.productAcquisitionDB, *workbench.authDependencies, authorizer, cfg, supplied.listings > 0 || supplied.privateDraftTrials > 0 || supplied.controlledLocalDrafts > 0, supplied.collectionSourceMedia, reviewDB, supplied.supplyMarkets > 0, supplied.pods > 0, supplied.fullImages != nil, supplied.acquisitionPlans > 0, supplied.listingCompletionDrafts > 0, supplied.offlineRecords > 0, supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil, supplied.adoptedSheinDrafts, supplied.walmartReuseDrafts, supplied.supplyMarket != nil && supplied.supplyMarket.CatalogProtection != nil)
+		collections, err := buildProductCollectionModuleWithSourceMedia(ctx, supplied.productAcquisitionDB, *workbench.authDependencies, authorizer, cfg, supplied.collectionSourceMedia, reviewDB, productCapabilities)
 		if err != nil {
 			return nil, fmt.Errorf("build current product collections: %w", err)
 		}
@@ -1122,7 +1130,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 	if supplied.supplyMarket != nil {
 		marketDependencies := *supplied.supplyMarket
 		marketDependencies.Merchants = merchantNames
-		module, e := buildSupplyMarketModule(ctx, supplied.productAcquisitionDB, marketDependencies, supplied.pod, *workbench.authDependencies, authorizer, cfg, supplied.listings > 0 || supplied.privateDraftTrials > 0 || supplied.controlledLocalDrafts > 0, supplied.fullImages != nil, supplied.acquisitionPlans > 0, supplied.listingCompletionDrafts > 0, supplied.offlineRecords > 0, supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil, supplied.adoptedSheinDrafts, supplied.walmartReuseDrafts, supplied.supplyMarket != nil && supplied.supplyMarket.CatalogProtection != nil)
+		module, e := buildSupplyMarketModule(ctx, supplied.productAcquisitionDB, marketDependencies, supplied.pod, *workbench.authDependencies, authorizer, cfg, productCapabilities)
 		if e != nil {
 			return nil, fmt.Errorf("build current supply market: %w", e)
 		}
@@ -1223,7 +1231,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		if supplied.controlledLocalDraft != nil {
 			listingDependencies.localDraftPolicy = &supplied.controlledLocalDraft.Policy
 		}
-		module, e := buildListingModule(ctx, supplied.productAcquisitionDB, supplied.storeCenterDB, listingDependencies, *workbench.authDependencies, authorizer, supplied.officialStoreApplications, cfg, productRuntime, storeCapabilities, supplied.supplyMarkets > 0, supplied.pods > 0, supplied.fullImages != nil, supplied.acquisitionPlans > 0, supplied.listingCompletionDrafts > 0, supplied.offlineRecords > 0, supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil, supplied.adoptedSheinDrafts, supplied.walmartReuseDrafts, supplied.supplyMarket != nil && supplied.supplyMarket.CatalogProtection != nil)
+		module, e := buildListingModule(ctx, supplied.productAcquisitionDB, supplied.storeCenterDB, listingDependencies, *workbench.authDependencies, authorizer, supplied.officialStoreApplications, cfg, productRuntime, storeCapabilities, productCapabilities)
 		if e != nil {
 			return nil, fmt.Errorf("build current supply chain: %w", e)
 		}
@@ -1258,7 +1266,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		if supplied.controlledLocalDrafts != 1 || supplied.privateDraftTrials > 0 || supplied.offlineRecords > 0 || supplied.localTrials > 0 || supplied.listingCompletionDrafts != 1 || supplied.productCollections != 1 {
 			return nil, errors.New("invalid controlled local draft composition")
 		}
-		module, e := buildControlledLocalDraftModule(ctx, supplied.productAcquisitionDB, supplied.storeCenterDB, *supplied.controlledLocalDraft, *workbench.authDependencies, authorizer, supplied.supplyMarkets > 0, supplied.pods > 0, supplied.fullImages != nil, supplied.acquisitionPlans > 0, supplied.listingCompletionDrafts > 0, supplied.offlineRecords > 0, supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil, supplied.adoptedSheinDrafts, supplied.walmartReuseDrafts, supplied.supplyMarket != nil && supplied.supplyMarket.CatalogProtection != nil)
+		module, e := buildControlledLocalDraftModule(ctx, supplied.productAcquisitionDB, supplied.storeCenterDB, *supplied.controlledLocalDraft, *workbench.authDependencies, authorizer, productCapabilities)
 		if e != nil {
 			return nil, fmt.Errorf("build controlled local draft: %w", e)
 		}
@@ -1464,7 +1472,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		chatConfig := *supplied.aiWorkbench
 		chatConfig.resolver, chatConfig.authorizer = workbench.authDependencies.organizationResolver, authorizer
 		chatConfig.ScheduleSourceDB = supplied.productAcquisitionDB
-		chatConfig.listingReferences = supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil
+		chatConfig.listingReferences = supplied.listingRouteOptions().ShopifyChannel
 		if chatConfig.StoreRouteChoiceRuntime != nil {
 			chatConfig.storeRouteChoiceAccountingDB = supplied.commercialOwnerDB
 		}
@@ -1739,11 +1747,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		return nil, errors.New("amazon capture requires Product pool and Collection capability")
 	}
 	if supplied.amazonBrowserCaptures == 1 {
-		capabilities, _, err := collectionAcquisitionOptions([]bool{true, supplied.listings > 0 || supplied.privateDraftTrials > 0 || supplied.controlledLocalDrafts > 0, supplied.supplyMarkets > 0, supplied.pods > 0, supplied.fullImages != nil, supplied.acquisitionPlans > 0, supplied.listingCompletionDrafts > 0, supplied.offlineRecords > 0, supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil, supplied.adoptedSheinDrafts, supplied.walmartReuseDrafts, supplied.supplyMarket != nil && supplied.supplyMarket.CatalogProtection != nil})
-		if err != nil {
-			return nil, err
-		}
-		amazon, err := buildAmazonCaptureModule(ctx, supplied.productAcquisitionDB, *workbench.authDependencies, authorizer, capabilities)
+		amazon, err := buildAmazonCaptureModule(ctx, supplied.productAcquisitionDB, *workbench.authDependencies, authorizer, productCapabilities)
 		if err != nil {
 			return nil, err
 		}
@@ -1880,6 +1884,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		DataServices:         supplied.dataServices != nil,
 		Ecoservices:          supplied.ecoservices != nil,
 		SupplyChain:          fullListing,
+		Listing:              supplied.listingRouteOptions(),
 		SourceMaterials:      supplied.sourceMaterials > 0,
 		AcquisitionPlans:     supplied.acquisitionPlans > 0,
 		CompletionDrafts:     supplied.listingCompletionDrafts > 0,
@@ -1933,7 +1938,6 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		AmazonStoreAuthorization:  supplied.amazonStoreAuthorization != nil,
 		ResearchPaginationFixture: supplied.researchFixture != nil && supplied.researchFixture.PaginationEnabled,
 	}
-	routeFeatures.ShopifyMediaTrial = supplied.shopifyMediaTrial
 	if err := validateCurrentApplicationRoutesInternal(bundle.routes, factories.buildAccountAudit != nil, factories.buildAcquisition != nil, cfg.Referrals.Enabled, factories.buildMembership != nil, includeAccountProfile, includeAccountAllocation, factories.buildBrowserCapture != nil, routeFeatures); err != nil {
 		return nil, err
 	}
@@ -1950,6 +1954,10 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 	}
 	if supplied.shopifyPairingTrial {
 		return buildCurrentApplicationHTTPServer(shopifyPairingTrialRoutes(bundle.routes), *workbench.authDependencies), nil
+	}
+	// The restricted trial route sets above do not mount single-image analysis.
+	if workbench.handler != nil {
+		workbench.handler.SetImageAnalysisAvailable(routeFeatures.ImageAnalysis)
 	}
 	server := buildCurrentApplicationHTTPServer(bundle.routes, *workbench.authDependencies)
 	if storeCapabilities.ShopifyStartedInstallation {
@@ -2089,7 +2097,7 @@ type currentApplicationOptionalRoutes struct {
 	Shopify              bool
 	ShopifyInstall       bool
 	ShopifyLifecycle     bool
-	ShopifyMediaTrial    bool
+	Listing              listinghttp.ListingRouteOptions
 	GoogleMerchant       bool
 	StoreObservations    bool
 	ObservationHistory   bool
@@ -2214,8 +2222,11 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 			admitted = append(admitted, currentApplicationRoute{Method: r.Method, Path: r.Path})
 		}
 	}
+	if optional.Listing.ShopifyChannel && (!optional.SupplyChain || !optional.Shopify || optional.Listing.ShopifyMediaTrial) {
+		return errors.New("Shopify channel publication requires ordinary supply and Shopify")
+	}
 	if optional.SupplyChain {
-		for _, r := range listinghttp.ListingRouteContracts(optional.ShopifyMediaTrial) {
+		for _, r := range listinghttp.ListingRouteContracts(optional.Listing) {
 			admitted = append(admitted, currentApplicationRoute{Method: r.Method, Path: r.Path})
 		}
 		if optional.GoogleMerchant {
@@ -2385,7 +2396,7 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 			currentApplicationRoute{Method: http.MethodPost, Path: storehttp.ShopifyUninstalledPath},
 			currentApplicationRoute{Method: http.MethodPost, Path: storehttp.ShopifyScopesUpdatedPath})
 	}
-	if optional.ShopifyMediaTrial {
+	if optional.Listing.ShopifyMediaTrial {
 		if !optional.ShopifyLifecycle || !optional.Shopify || !optional.StoreCenter {
 			return errors.New("isolated Shopify media trial requires current Shopify lifecycle and Store owners")
 		}
@@ -2729,7 +2740,7 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 			if !optional.SupplyChain && !(optional.SourceMaterials && listinghttp.IsSourceMaterialRoute(descriptor.Method, descriptor.Path)) && (!(optional.AcquisitionPlans || optional.CompletionDrafts) || !listinghttp.IsPreparationRoute(descriptor.Method, descriptor.Path)) && (!optional.PrivateDraftTrial || !listinghttp.IsPrivateDraftReadRoute(descriptor.Method, descriptor.Path)) && (!optional.ControlledLocalDraft || !listinghttp.IsControlledLocalDraftRoute(descriptor.Method, descriptor.Path, optional.ControlledLocalWrites)) {
 				return errors.New("supply chain feature not admitted")
 			}
-			if e := validateListingDescriptor(descriptor, optional.ShopifyMediaTrial); e != nil {
+			if e := validateListingDescriptor(descriptor, optional.Listing); e != nil {
 				return e
 			}
 		}
@@ -2941,7 +2952,7 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 			}
 		}
 		if descriptor.Path == storehttp.ShopifyShopRedactPath {
-			if !optional.ShopifyMediaTrial || descriptor.Method != http.MethodPost || descriptor.Module != storehttp.ModuleName ||
+			if !optional.Listing.ShopifyMediaTrial || descriptor.Method != http.MethodPost || descriptor.Module != storehttp.ModuleName ||
 				descriptor.AuthPolicy != httproute.AuthPolicyPublic || descriptor.OrganizationAccessPolicy != httproute.OrganizationAccessPolicyNone ||
 				descriptor.Permission != "" || descriptor.OrganizationTargetResolver != nil || descriptor.RequestTimeout != storehttp.ShopifyLifecycleTimeout ||
 				descriptor.RejectUnreadRequestBody || descriptor.Handler == nil {
@@ -2967,7 +2978,7 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 		if (descriptor.Path == commercialResourcesPath || descriptor.Path == commercialResourceEventsPath || descriptor.Path == commercialResourceObjectPath || descriptor.Path == commercialOwnedModelUsagePath) && (descriptor.Module != commercialResourcesModuleName || descriptor.Method != http.MethodGet || descriptor.AuthPolicy != httproute.AuthPolicyCurrentIdentity || descriptor.OrganizationAccessPolicy != httproute.OrganizationAccessPolicyLiveWrite || descriptor.OrganizationTargetResolver != nil || descriptor.Permission != authz.PermissionWorkbenchCommercialRead || descriptor.RequestTimeout != 15*time.Second || !descriptor.RejectUnreadRequestBody || descriptor.Handler == nil) {
 			return errors.New("commercial resources route loses live read boundary")
 		}
-		if (strings.HasPrefix(descriptor.Path, productAgentBase) || strings.HasPrefix(descriptor.Path, productContentAgentBase) || strings.HasPrefix(descriptor.Path, ownContentAgentBase)) && (descriptor.Module != "product-agent" || descriptor.AuthPolicy != httproute.AuthPolicyVerifiedIdentity || descriptor.OrganizationAccessPolicy != httproute.OrganizationAccessPolicyLiveWrite || descriptor.Permission != authz.PermissionLocalAgentWrite || descriptor.RequestTimeout != 2*time.Minute) {
+		if (strings.HasPrefix(descriptor.Path, productAgentBase) || strings.HasPrefix(descriptor.Path, productContentAgentBase) || strings.HasPrefix(descriptor.Path, ownContentAgentBase)) && (descriptor.Module != "product-agent" || descriptor.AuthPolicy != httproute.AuthPolicyVerifiedIdentity || descriptor.OrganizationAccessPolicy != httproute.OrganizationAccessPolicyLiveWrite || descriptor.Permission != authz.PermissionLocalAgentWrite || descriptor.RequestTimeout != productAgentRequestTimeout(descriptor.Path)) {
 			return errors.New("product agent loses fresh permission boundary")
 		}
 		if strings.HasPrefix(descriptor.Path, rh.Base) {

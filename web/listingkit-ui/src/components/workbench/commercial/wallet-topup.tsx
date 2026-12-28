@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { QRCodeSVG } from "qrcode.react";
 import { z } from "zod";
@@ -92,6 +92,7 @@ export function WalletTopUpEntry({
 }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
+  const resumeNotice = useId();
   const active = useRef<AbortController | null>(null);
   const inFlight = useRef(false);
   const raw = useSyncExternalStore(
@@ -106,6 +107,12 @@ export function WalletTopUpEntry({
     () => "__loading__",
   );
   const pending = readPending(raw);
+  const [receipt, setReceipt] = useState<{scope: string; intent: Pending} | null>(null);
+  const orderId = pending?.orderId ?? (
+    pending && receipt?.scope === storageKey(userId, organizationId) &&
+    receipt.intent.key === pending.key && receipt.intent.amount === pending.amount &&
+    receipt.intent.provider === pending.provider ? receipt.intent.orderId : undefined
+  );
   const storageReady = raw !== "__loading__" && (!raw || !!pending);
   const options = useQuery({
     queryKey: ["workbench", organizationId, "wallet-topup-options", userId],
@@ -134,13 +141,13 @@ export function WalletTopUpEntry({
     ? { provider: selectedChannel.provider, amount: minor }
     : null;
   async function submit(original?: Pending) {
-    if (inFlight.current || !allowed || !storageReady) return;
+    if (inFlight.current || !allowed || !storageReady || orderId || (pending && !original)) return;
     const intent = original ?? (draft && { ...draft, key: crypto.randomUUID() });
     if (!intent) return;
     try {
       persist(userId, organizationId, intent);
     } catch {
-      setMessage("无法保存本次充值信息，请重试。尚未创建订单。");
+      setMessage(original ? "无法保存原充值信息，已暂停再次提交。请到账单与订单核对原结果。" : "无法保存本次充值信息，请重试。尚未创建订单。");
       return;
     }
     inFlight.current = true;
@@ -158,7 +165,15 @@ export function WalletTopUpEntry({
         controller.signal,
       );
       if (controller.signal.aborted) return;
-      persist(userId, organizationId, { ...intent, orderId: order.order_id });
+      const received = { ...intent, orderId: order.order_id };
+      try {
+        persist(userId, organizationId, received);
+      } catch {
+        setReceipt({ scope: storageKey(userId, organizationId), intent: received });
+        dialog.current?.close();
+        setMessage("已取得充值订单号，浏览器未能保存。请查询原订单，勿重新创建。");
+        return;
+      }
       dialog.current?.close();
       router.push(
         `/workbench/plans/orders/${encodeURIComponent(order.order_id)}`,
@@ -174,7 +189,10 @@ export function WalletTopUpEntry({
           ].includes(e.code)
         )
           persist(userId, organizationId, null);
-        setMessage(errorMessage(e));
+        else dialog.current?.close();
+        setMessage(e instanceof WalletTopUpError && e.code === "DEADLINE_EXCEEDED"
+          ? "请求超时，尚未确认是否已创建充值订单。请核对原金额和支付方式。"
+          : errorMessage(e));
       }
     } finally {
       if (!controller.signal.aborted) {
@@ -221,21 +239,25 @@ export function WalletTopUpEntry({
             有一笔充值待确认：¥{topUpMoney(pending.amount)} ·{" "}
             {pending.provider === "ALIPAY" ? "支付宝" : "微信支付"}
           </p>
-          {pending.orderId ? (
+          {orderId ? (
             <Link
-              href={`/workbench/plans/orders/${encodeURIComponent(pending.orderId)}`}
+              href={`/workbench/plans/orders/${encodeURIComponent(orderId)}`}
               prefetch={false}
             >
               查询原订单
             </Link>
           ) : (
-            <Button
-              variant="outline"
-              disabled={busy || !allowed}
-              onClick={() => void submit(pending)}
-            >
-              恢复原订单
-            </Button>
+            <>
+              <p id={resumeNotice}>尚未取得订单号。继续可能创建上述金额的充值订单，仍需另行付款。</p>
+              <Button
+                variant="outline"
+                aria-describedby={resumeNotice}
+                disabled={busy || !allowed}
+                onClick={() => void submit(pending)}
+              >
+                按原请求创建充值订单
+              </Button>
+            </>
           )}
         </div>
       ) : null}

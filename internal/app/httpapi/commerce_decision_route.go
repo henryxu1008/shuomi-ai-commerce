@@ -105,6 +105,15 @@ func NewGovernedCommerceGoalModels(settings aiworkbench.CommerceGoalSettings, ro
 		limits := settings.Limits
 		switch m.BillingMode {
 		case aicapability.ModelPlatformPoints:
+			if m.CountedCommerceAction() {
+				if _, ok := risk.(retainedCommerceRisk); !ok {
+					return empty, true, agent.ErrUnavailable
+				}
+				limits, points = commercePlatformLimits(limits, m)
+				if settings.MaxMicropoints > 0 {
+					points = min(points, settings.MaxMicropoints)
+				}
+			}
 			// A missing native direct-settlement gate must not fall back to
 			// reserving customer funds. Metadata discovery never calls the gate.
 			gate, prepared := executor.Ledger.(interface {
@@ -152,20 +161,24 @@ func NewGovernedCommerceGoalModels(settings aiworkbench.CommerceGoalSettings, ro
 			return nil, agent.ErrUnavailable
 		}
 		id := agent.ExecutionIdentity{OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID}
-		if p.Model.BillingMode == aicapability.ModelPlatformPoints {
-			if risk == nil || !p.Valid() || risk.AllowCommerceGoalRoute(ctx, id, p) != nil {
-				return nil, agent.ErrUnavailable
-			}
-			return agentmodel.NewCommerceDecisionModel(executor, id, p, prior, func(ctx context.Context, in aicapability.TextInputIdentity) (func(), error) {
-				if in.Operation != aicapability.OperationCommerceGoalDecision || in.OrganizationID != id.OrganizationID || in.ActorID != id.ActorID || in.MemberID != id.MemberID || in.Profile != p.Model || !agent.ValidID(in.AgentRunID) || !agent.ValidID(in.InvocationID) || in.CommerceTaskBudget == nil || in.CommerceTaskBudget.Qualification != p.Qualification || in.CommerceTaskBudget.MaxMicropoints != p.MaxMicropoints {
-					return nil, agent.ErrUnavailable
-				}
-				return risk.AdmitCommerceGoalSend(ctx, id, p, in.AgentRunID, in.InvocationID)
-			})
-		}
-		return agentmodel.NewCommerceDecisionModel(executor, id, p, prior)
+		return bindCommerceDecision(ctx, executor, risk, id, p, prior)
 	}
 	return out, nil
+}
+
+func bindCommerceDecision(ctx context.Context, executor *governed.Executor, risk CommerceGoalPlatformRisk, id agent.ExecutionIdentity, p CommerceGoalProfile, prior []aicapability.PlainReplyTurn) (agent.GovernedModel, error) {
+	if p.Model.BillingMode == aicapability.ModelPlatformPoints {
+		if risk == nil || !p.Valid() || risk.AllowCommerceGoalRoute(ctx, id, p) != nil {
+			return nil, agent.ErrUnavailable
+		}
+		return agentmodel.NewCommerceDecisionModel(executor, id, p, prior, func(ctx context.Context, in aicapability.TextInputIdentity) (func(), error) {
+			if in.Operation != aicapability.OperationCommerceGoalDecision || in.OrganizationID != id.OrganizationID || in.ActorID != id.ActorID || in.MemberID != id.MemberID || in.Profile != p.Model || !agent.ValidID(in.AgentRunID) || !agent.ValidID(in.InvocationID) || in.CommerceTaskBudget == nil || in.CommerceTaskBudget.Qualification != p.Qualification || in.CommerceTaskBudget.MaxMicropoints != p.MaxMicropoints || p.Model.CountedCommerceAction() && in.CommerceTaskBudget.MaxCostMicros != p.Limits.CostMicros {
+				return nil, agent.ErrUnavailable
+			}
+			return risk.AdmitCommerceGoalSend(ctx, id, p, in.AgentRunID, in.InvocationID)
+		})
+	}
+	return agentmodel.NewCommerceDecisionModel(executor, id, p, prior)
 }
 
 // Source-owner opt-in applies only to the existing research view of one

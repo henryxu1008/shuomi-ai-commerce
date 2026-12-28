@@ -104,6 +104,19 @@ func TestManagedAcquisitionTitleThroughChat(t *testing.T) {
 				managedChatProduct: func(t *testing.T, f *acquisitionHTTPFixture, app *aiWorkbenchApplication, server *httptest.Server, binding agent.Binding, calls, plans *atomic.Int32) {
 					profile, err := app.agent.currentManagedAcquisitionTitle(t.Context(), "B")
 					require.NoError(t, err)
+					app.allowedOrganizationIDs = []string{"B", "A"}
+					app.agent.config.AllowedOrganizationIDs = []string{"A", "B"}
+					dedicated := formalAcquisitionTitleFixtureBinding()
+					require.True(t, dedicated.Valid())
+					app.agent.config.BailianAcquisitionTitle = dedicated
+					_, _, err = app.agent.currentFormalTitle(t.Context(), "B")
+					require.ErrorIs(t, err, aiworkbench.ErrUnavailable, "two senders for the same organization")
+					dedicated.OrganizationID = "A"
+					require.True(t, dedicated.Valid())
+					require.False(t, app.agent.managedAcquisitionTitle("A"))
+					current, _, err := app.agent.currentFormalTitle(t.Context(), "B")
+					require.NoError(t, err, "another organization's dedicated title must not disable this selection")
+					require.Equal(t, profile, current)
 					if scenario == "managed-mini" {
 						require.Equal(t, ai.ModelUsageOnly, profile.BillingMode)
 					} else {
@@ -136,6 +149,7 @@ func TestManagedAcquisitionTitleThroughChat(t *testing.T) {
 					require.NoError(t, json.Unmarshal(call("POST", chat+"/messages", uuid.NewString(), string(body)), &prepared))
 					require.True(t, prepared.Proposal.ExecutionAuthorized, prepared.Proposal.ModeUnavailableReason)
 					require.Equal(t, profile.ModelID, prepared.Proposal.ModelID)
+					require.Equal(t, scenario == "managed-mini", prepared.Proposal.UsageOnly, "show the payer of the frozen native title before dispatch")
 					require.Zero(t, calls.Load())
 					require.Equal(t, before, snapshotOwnedChannelPointLedger(t, f.owner))
 					confirm, key := chat+"/proposals/"+prepared.ProposalID+"/confirm", uuid.NewString()

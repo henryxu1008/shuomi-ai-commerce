@@ -25,14 +25,16 @@ test("single-image analysis keeps the pending confirmation across two tabs and a
     maximumMicropoints:"1000001",actualMicropoints:"",width:1,height:1});
   const requests:string[]=[], confirms:string[]=[], reads:string[]=[];
   const sent=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
-  let settled=false;
+  let settled=false,available=true;
+  const unexpectedReads:string[]=[];
   await context.route("**/*",async route=>{
     const req=route.request(),url=new URL(req.url()),p=url.pathname;
     if(req.url()===photo||p==="/api/image-proxy")return route.fulfill({contentType:"image/png",body:png});
     if(url.origin!==origin)return route.abort();
     if(!p.startsWith("/api/"))return route.continue();
     const json=(body:unknown,status=200)=>route.fulfill({json:body,status});
-    if(p==="/api/workbench/context")return json({user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,
+    if(!available&&p.startsWith(base))unexpectedReads.push(p);
+    if(p==="/api/workbench/context")return json({imageAnalysisAvailable:available,user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,
       aiWorkbenchAvailable:true,aiWorkbenchPlanningReadiness:"AVAILABLE",organizations:[{id:"org",name:"合成企业",roles:["listingkit_admin"],
         permissions:["workbench.agent.use","local_agent.write","workbench.collection.read","workbench.supply.read","workbench.supply.manage","listingkit.image_agent.read","listingkit.image_agent.write"],
         capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":false}}]});
@@ -63,10 +65,13 @@ test("single-image analysis keeps the pending confirmation across two tabs and a
     return json({code:"NOT_FOUND"},404);
   });
   const button=(p:Page,name:string)=>p.getByRole("button",{name,exact:true});
-  const open=async (p:Page)=>{
+  const openPanel=async (p:Page)=>{
     await p.goto("/workbench/data/mine/own/"+item);
     await button(p,"整理商品图片").click();
     await p.getByText("手动生图和返工",{exact:true}).click();
+  };
+  const open=async (p:Page)=>{
+    await openPanel(p);
     await p.getByLabel("待检查图片").selectOption("source:img");
     await button(p,"核对所选图片").click();
     await expect(button(p,"发送所选图片并检查")).toBeEnabled();
@@ -101,5 +106,14 @@ test("single-image analysis keeps the pending confirmation across two tabs and a
   await button(other,"核对所选图片").click();
   await expect(button(other,"发送所选图片并检查")).toBeEnabled();
   expect(new Set(requests).size).toBe(3);
+  available=false;
+  for(const tab of [page,other]){
+    await openPanel(tab);
+    await expect(tab.getByText(/暂不提供单图检查/)).toBeVisible();
+    await expect(tab.getByText("原请求编号："+requests[2])).toBeVisible();
+    await expect(button(tab,"核实原请求")).toHaveCount(0);
+    await expect(button(tab,"发送所选图片并检查")).toHaveCount(0);
+  }
+  expect(unexpectedReads).toEqual([]);
   expect(confirms).toEqual([requests[1]]);
 });

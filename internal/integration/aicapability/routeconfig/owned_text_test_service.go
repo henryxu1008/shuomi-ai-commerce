@@ -27,6 +27,7 @@ func (s *PlatformChannels) ownedTestActor(ctx context.Context, op PlatformOpenAI
 }
 
 type ownedTextProof struct {
+	reused            bool
 	Version, Snapshot string
 	MaxInput          int64
 }
@@ -36,28 +37,39 @@ func ownedInferenceSHA(m credential.Metadata) string {
 	return hex.EncodeToString(hash[:])
 }
 
-func ownedTestEvidence(t textTestTarget, r testrates.Observation) *ai.OwnedTextTestEvidence {
+func ownedSourceDigest(r testrates.Observation) string {
 	raw, _ := json.Marshal([]any{testrates.SourceVersion, r.Source, r.PublicModel, r.Document, r.Detail, r.EnterpriseSharedMode, r.ValidBefore})
 	digest := sha256.Sum256(raw)
-	v := &ai.OwnedTextTestEvidence{Template: t.source, InferenceSHA: ownedInferenceSHA(t.meta), SourceSHA: hex.EncodeToString(digest[:]), MaxInput: r.EnterpriseMaxInput}
+	return hex.EncodeToString(digest[:])
+}
+
+// The clock always comes from an actual official observation. Re-reading a
+// receipt or selecting a model cannot advance the execution window.
+func commerceCapacity(r testrates.Observation, snapshot string) ai.CommerceModelCapacity {
+	if r.ConfirmedSnapshot == snapshot && r.CommerceLimits != (testrates.OpenAIModelLimits{}) {
+		observed := r.Until.Add(-time.Minute)
+		until := observed.Add(ai.CommerceModelCapacityLifetime)
+		if !r.ValidBefore.IsZero() && r.ValidBefore.Before(until) {
+			until = r.ValidBefore
+		}
+		fact := ai.CommerceModelCapacity{Version: ai.CommerceModelCapacityVersion, PublicModel: r.PublicModel, Snapshot: snapshot, ContextTokens: r.CommerceLimits.Context, InputTokens: r.CommerceLimits.Input, OutputTokens: r.CommerceLimits.Output, PriceDocumentSHA: hex.EncodeToString(r.Document[:]), ModelCardSHA: hex.EncodeToString(r.Detail[:]), SourceSHA: ownedSourceDigest(r), ObservedAt: observed.Unix(), ValidUntil: until.Unix()}
+		if fact.Valid() {
+			return fact
+		}
+	}
+	return ai.CommerceModelCapacity{}
+}
+
+func ownedTestEvidence(t textTestTarget, r testrates.Observation) *ai.OwnedTextTestEvidence {
+	v := &ai.OwnedTextTestEvidence{Template: t.source, InferenceSHA: ownedInferenceSHA(t.meta), SourceSHA: ownedSourceDigest(r), MaxInput: r.EnterpriseMaxInput}
 	if t.enterpriseOpenAI {
 		v.Snapshot = r.Snapshot
 		if v.Snapshot == "" {
 			v.Snapshot = t.model
 		}
 	}
-	if ai.IsCommerceActionAbility(t.ability) && r.ConfirmedSnapshot == v.Snapshot && r.CommerceLimits != (testrates.OpenAIModelLimits{}) {
-		// The fetched model card and rate documents are the same ones that
-		// signed the test offer. The original receipt is the durable owner.
-		observed := r.Until.Add(-time.Minute)
-		until := observed.Add(ai.CommerceModelCapacityLifetime)
-		if !r.ValidBefore.IsZero() && r.ValidBefore.Before(until) {
-			until = r.ValidBefore
-		}
-		fact := ai.CommerceModelCapacity{Version: ai.CommerceModelCapacityVersion, PublicModel: r.PublicModel, Snapshot: v.Snapshot, ContextTokens: r.CommerceLimits.Context, InputTokens: r.CommerceLimits.Input, OutputTokens: r.CommerceLimits.Output, PriceDocumentSHA: hex.EncodeToString(r.Document[:]), ModelCardSHA: hex.EncodeToString(r.Detail[:]), SourceSHA: v.SourceSHA, ObservedAt: observed.Unix(), ValidUntil: until.Unix()}
-		if fact.Valid() {
-			v.CommerceCapacity = fact
-		}
+	if ai.IsCommerceActionAbility(t.ability) {
+		v.CommerceCapacity = commerceCapacity(r, v.Snapshot)
 	}
 	return v
 }
@@ -76,12 +88,17 @@ func (p *TextTests) ownedProof(ctx context.Context, t textTestTarget) (ownedText
 	if err != nil {
 		return empty, d.ErrUnavailable
 	}
-	if !found {
+	if !found || t.enterpriseOpenAI && p.rates.OwnedTextSnapshotChanged(t.model, proof.Snapshot) {
 		return empty, d.ErrNotFound
 	}
+	return p.ordinaryEvidence(t, proof.Snapshot, proof.MaxInput), nil
+}
+
+func (p *TextTests) ordinaryEvidence(t textTestTarget, snapshot string, maxInput int64) ownedTextProof {
+	m := t.meta
 	// Repeating the same verified protocol must not invalidate an active choice.
 	// Changed credentials, model registrations or response snapshots always do.
-	data, _ := json.Marshal([]any{m.Reference, t.source, t.registration, t.model, t.version, p.cfg.Operator.Project, p.cfg.Version, proof.InferenceSHA, proof.Snapshot, proof.MaxInput})
+	data, _ := json.Marshal([]any{m.Reference, t.source, t.registration, t.model, t.version, p.cfg.Operator.Project, p.cfg.Version, ownedInferenceSHA(m), snapshot, maxInput})
 	id := ai.ScopedCommandID("owned-proof-", ai.OwnedTextTestVersion, m.OrganizationID, m.ConnectionID, string(data))
-	return ownedTextProof{Version: id, Snapshot: proof.Snapshot, MaxInput: proof.MaxInput}, nil
+	return ownedTextProof{Version: id, Snapshot: snapshot, MaxInput: maxInput}
 }

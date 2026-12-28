@@ -20,10 +20,10 @@ import {
   type WorkbenchContext,
   type WorkbenchOrganization,
 } from "@/lib/api/workbench-context";
-import { loadAcquisitionIntent, saveAcquisitionIntent, type PendingAcquisitionIntent } from "@/lib/api/acquisition-intent";
+import { acquisitionIntentStorageKey, loadAcquisitionIntent, sameAcquisitionIntent, saveAcquisitionIntent, type PendingAcquisitionIntent } from "@/lib/api/acquisition-intent";
 export type { PendingAcquisitionIntent } from "@/lib/api/acquisition-intent";
 import type { CollectionIntent } from "@/lib/api/product-collection";
-import { loadCollectionIntent, saveCollectionIntent } from "@/lib/api/collection-intent";
+import { collectionIntentStorageKey, loadCollectionIntent, saveCollectionIntent } from "@/lib/api/collection-intent";
 import type { SupplyIntent } from "@/lib/api/supply-chain";
 import { loadSupplyIntent, saveSupplyIntent } from "@/lib/api/supply-intent";
 import { clearTemplateReceipts, reconcileTemplateAuthority, templateAuthority } from "@/components/workbench/agents/template-receipt-scope";
@@ -37,6 +37,7 @@ type WorkbenchContextValue = {
   roles: string[];
   permissions: string[];
   aiWorkbenchAvailable: boolean;
+  imageAnalysisAvailable: boolean;
   aiWorkbenchGeneralComposeAvailable?: boolean;
   aiWorkbenchCommerceRouteState?: WorkbenchContext["aiWorkbenchCommerceRouteState"];
   imageDeliveryTasksAvailable: boolean;
@@ -65,13 +66,14 @@ type WorkbenchContextValue = {
   switchOrganization: (organizationId: string) => void;
   pendingAcquisitionIntent: PendingAcquisitionIntent | null;
   acquisitionIntentReady: boolean;
-  setPendingAcquisitionIntent: (intent: PendingAcquisitionIntent | null) => boolean;
+  acquisitionIntentRevision: number;
+  setPendingAcquisitionIntent: (intent: PendingAcquisitionIntent | null, expected: PendingAcquisitionIntent | null) => boolean;
   pendingCollectionIntent: CollectionIntent | null;
   collectionIntentReady: boolean;
-  setPendingCollectionIntent: (intent: CollectionIntent | null) => boolean;
+  setPendingCollectionIntent: (intent: CollectionIntent | null, expected?: CollectionIntent | null) => boolean;
   pendingSupplyIntent: SupplyIntent | null;
   supplyIntentReady: boolean;
-  setPendingSupplyIntent: (intent: SupplyIntent | null) => boolean;
+  setPendingSupplyIntent: (intent: SupplyIntent | null, expected: SupplyIntent | null) => boolean;
   registerOrganizationSwitchGuard: (
     guard: (target: WorkbenchOrganization) => boolean | Promise<boolean>,
   ) => () => void;
@@ -89,17 +91,43 @@ export function WorkbenchContextProvider({ children }: PropsWithChildren) {
     useState<PendingAcquisitionIntent | null>(null);
   const acquisitionIntentRef = useRef<PendingAcquisitionIntent | null>(null);
   const [acquisitionIntentReady, setAcquisitionIntentReady] = useState(false);
-  const setPendingAcquisitionIntent = useCallback((intent: PendingAcquisitionIntent | null) => {
-    if (!saveAcquisitionIntent(intent, acquisitionIntentRef.current)) return false;
+  // A different tab can resolve or replace the visible command. Only external
+  // changes reset the form; our own admission must keep its request mounted.
+  const [acquisitionIntentRevision, setAcquisitionIntentRevision] = useState(0);
+  const refreshAcquisitionIntent = useCallback(() => {
+    const next = loadAcquisitionIntent();
+    if (sameAcquisitionIntent(next, acquisitionIntentRef.current)) return;
+    acquisitionIntentRef.current = next;
+    setAcquisitionIntent(next);
+    setAcquisitionIntentRevision(value => value + 1);
+  }, []);
+  useEffect(() => {
+    const refresh = (event: StorageEvent) => {
+      if (event.key === null || event.key === acquisitionIntentStorageKey) refreshAcquisitionIntent();
+    };
+    window.addEventListener("storage", refresh);
+    window.addEventListener("pageshow", refreshAcquisitionIntent);
+    return () => {
+      window.removeEventListener("storage", refresh);
+      window.removeEventListener("pageshow", refreshAcquisitionIntent);
+    };
+  }, [refreshAcquisitionIntent]);
+  const setPendingAcquisitionIntent = useCallback((intent: PendingAcquisitionIntent | null, expected: PendingAcquisitionIntent | null) => {
+    if (acquisitionIntentRef.current !== expected || !saveAcquisitionIntent(intent, expected)) {
+      refreshAcquisitionIntent();
+      return false;
+    }
+    if (intent === expected) return true;
     acquisitionIntentRef.current = intent;
     setAcquisitionIntent(intent);
     return true;
-  }, []);
+  }, [refreshAcquisitionIntent]);
   const [pendingCollectionIntent, setCollectionIntent] = useState<CollectionIntent | null>(null);
   const collectionIntentRef = useRef<CollectionIntent | null>(null);
   const [collectionIntentReady, setCollectionIntentReady] = useState(false);
-  const setPendingCollectionIntent = useCallback((intent: CollectionIntent | null) => {
-    if (!saveCollectionIntent(intent, collectionIntentRef.current)) return false;
+  const setPendingCollectionIntent = useCallback((intent: CollectionIntent | null, expected: CollectionIntent | null = null) => {
+    if (collectionIntentRef.current !== expected || !saveCollectionIntent(intent, expected)) return false;
+    if (intent === expected) return true;
     collectionIntentRef.current = intent;
     setCollectionIntent(intent);
     return true;
@@ -108,6 +136,15 @@ export function WorkbenchContextProvider({ children }: PropsWithChildren) {
   const [supplyIntentReady,setSupplyIntentReady]=useState(false);
   useEffect(() => {
     let active = true;
+    const readCollectionIntent = () => {
+      const intent = loadCollectionIntent();
+      collectionIntentRef.current = intent;
+      setCollectionIntent(intent);
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === collectionIntentStorageKey) readCollectionIntent();
+    };
+    window.addEventListener("storage", onStorage);
     // Hydrate browser storage after the initial server-compatible render.
     void Promise.resolve().then(() => {
       if (active) {
@@ -115,17 +152,19 @@ export function WorkbenchContextProvider({ children }: PropsWithChildren) {
         acquisitionIntentRef.current = acquisitionIntent;
         setAcquisitionIntent(acquisitionIntent);
         setAcquisitionIntentReady(true);
-        const collectionIntent = loadCollectionIntent();
-        collectionIntentRef.current = collectionIntent;
-        setCollectionIntent(collectionIntent);
+        readCollectionIntent();
         setCollectionIntentReady(true);
         setSupplyIntent(loadSupplyIntent());
         setSupplyIntentReady(true);
       }
     });
-    return () => { active = false; };
+    return () => { active = false; window.removeEventListener("storage", onStorage); };
   }, []);
-  const setPendingSupplyIntent=useCallback((intent:SupplyIntent|null)=>{if(!saveSupplyIntent(intent))return false;setSupplyIntent(intent);return true},[]);
+  const setPendingSupplyIntent=useCallback((intent:SupplyIntent|null,expected:SupplyIntent|null)=>{
+    if(!saveSupplyIntent(intent,expected))return false;
+    setSupplyIntent(intent);
+    return true;
+  },[]);
   const guardsRef = useRef(new Set<(target: WorkbenchOrganization) => boolean | Promise<boolean>>());
   const currentContextRef = useRef<WorkbenchContext | null>(null);
   const switchRequestPendingRef = useRef(false);
@@ -267,6 +306,7 @@ export function WorkbenchContextProvider({ children }: PropsWithChildren) {
       roles: effectiveOrganization?.roles ?? [],
       permissions: effectiveOrganization?.permissions ?? [],
       aiWorkbenchAvailable: currentContext?.aiWorkbenchAvailable === true,
+      imageAnalysisAvailable: currentContext?.imageAnalysisAvailable === true,
       aiWorkbenchGeneralComposeAvailable: currentContext?.aiWorkbenchGeneralComposeAvailable === true,
       aiWorkbenchCommerceRouteState: currentContext?.aiWorkbenchCommerceRouteState,
       imageDeliveryTasksAvailable: currentContext?.imageDeliveryTasksAvailable === true,
@@ -298,6 +338,7 @@ export function WorkbenchContextProvider({ children }: PropsWithChildren) {
       },
       switchOrganization,
       pendingAcquisitionIntent,
+      acquisitionIntentRevision,
       acquisitionIntentReady,
       setPendingAcquisitionIntent,
       pendingCollectionIntent,
@@ -319,6 +360,7 @@ export function WorkbenchContextProvider({ children }: PropsWithChildren) {
       switchPreparing,
       switchOrganization,
       pendingAcquisitionIntent,
+      acquisitionIntentRevision,
       acquisitionIntentReady,
       setPendingAcquisitionIntent,
       pendingCollectionIntent,

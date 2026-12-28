@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -188,6 +189,13 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 			return nil, aiworkbench.ErrUnavailable
 		}
 		a = a.content
+		if (a.config.ContentConfigurationOnly || a.config.ContentImageConfigurationOnly) &&
+			!agentconfig.SharedContentScope(a.config.AllowedOrganizationIDs, cfg.AllowedOrganizationIDs, a.config.ContentTextPolicies, cfg.PlanningTextPolicies) {
+			return nil, aiworkbench.ErrUnavailable
+		}
+		if org := cfg.PlainReplyOrganizationID; org != "" && (!slices.Contains(cfg.AllowedOrganizationIDs, org) || cfg.PlanningTextPolicies[org].Profile.PromptVersion == "") {
+			return nil, aiworkbench.ErrUnavailable
+		}
 	} else if a != nil && a.config.ContentOnly && !cfg.ConversationOnly {
 		return nil, aiworkbench.ErrUnavailable
 	}
@@ -196,8 +204,7 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 	}
 	if cfg.RetainedFullDynamicCommerceGoal && (cfg.DynamicCommerceGoal != nil || cfg.CommerceDecision != nil || cfg.CommerceGoals != nil ||
 		cfg.ConversationOnly || !cfg.ContentTasks || a == nil || !a.config.Enabled || !a.config.ContentOnly || !a.config.ContentImageConfigurationOnly ||
-		a.config.ContentTitleOnly || cfg.StoreRouteChoiceRuntime != nil || len(cfg.AllowedOrganizationIDs) != 1 ||
-		len(a.config.AllowedOrganizationIDs) != 1 || cfg.AllowedOrganizationIDs[0] != a.config.AllowedOrganizationIDs[0] ||
+		a.config.ContentTitleOnly || cfg.StoreRouteChoiceRuntime != nil ||
 		a.config.ChannelCredentials == nil || a.points == nil) {
 		return nil, aiworkbench.ErrUnavailable
 	}
@@ -253,38 +260,23 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 		return nil, err
 	}
 	promptVersion := "ai-workbench-chat-plan-v1"
+	allowed := agentconfig.OrganizationSet(a.config.AllowedOrganizationIDs)
 	if cfg.ContentTasks {
 		promptVersion = einoplanner.ScopedContentPromptVersion
-		if len(cfg.AllowedOrganizationIDs) == 0 || len(cfg.AllowedOrganizationIDs) > 64 {
+		workbench := agentconfig.OrganizationSet(cfg.AllowedOrganizationIDs)
+		if workbench == nil {
 			return nil, aiworkbench.ErrUnavailable
 		}
-		seen := map[string]bool{}
-		for _, org := range cfg.AllowedOrganizationIDs {
-			if !agent.ValidID(org) || seen[org] {
-				return nil, aiworkbench.ErrUnavailable
-			}
-			allowed := false
-			for _, id := range a.config.AllowedOrganizationIDs {
-				allowed = allowed || id == org
-			}
-			if !allowed {
-				return nil, aiworkbench.ErrUnavailable
-			}
-			seen[org] = true
-		}
-		for org := range cfg.PlanningTextPolicies {
-			if !seen[org] {
+		for org := range workbench {
+			if !allowed[org] {
 				return nil, aiworkbench.ErrUnavailable
 			}
 		}
+		allowed = workbench
 	}
 	routes := make(map[governed.RouteKey]governed.RoutePolicy, len(cfg.PlanningTextPolicies))
 	for org, policy := range cfg.PlanningTextPolicies {
-		allowed := false
-		for _, admitted := range a.config.AllowedOrganizationIDs {
-			allowed = allowed || admitted == org
-		}
-		if !allowed || policy.ShapeProfile().ValidateShape() != nil || (policy.Profile.PromptVersion != promptVersion && !(cfg.ContentTasks && policy.Profile.PromptVersion == einoplanner.ProductContextPromptVersion)) ||
+		if !allowed[org] || policy.ShapeProfile().ValidateShape() != nil || (policy.Profile.PromptVersion != promptVersion && !(cfg.ContentTasks && policy.Profile.PromptVersion == einoplanner.ProductContextPromptVersion)) ||
 			policy.Profile.OutputSchemaVersion != "ai-workbench-plan-decision-v1" || policy.Profile.Currency != a.config.Limits.Currency {
 			return nil, aiworkbench.ErrUnavailable
 		}
@@ -294,18 +286,8 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 		return nil, aiworkbench.ErrUnavailable
 	}
 	for org, policy := range cfg.StoreRouteTextPolicies {
-		allowed := false
-		for _, admitted := range a.config.AllowedOrganizationIDs {
-			allowed = allowed || org == admitted
-		}
-		if cfg.ContentTasks {
-			allowed = false
-			for _, admitted := range cfg.AllowedOrganizationIDs {
-				allowed = allowed || org == admitted
-			}
-		}
 		profile := policy.ShapeProfile()
-		if !allowed || !governed.ValidRouteShape(profile, aicapability.OperationAIWorkbenchStoreRoute) || profile.PromptVersion != einorouter.PromptVersion || profile.OutputSchemaVersion != einorouter.SchemaVersion || profile.Currency != a.config.Limits.Currency ||
+		if !allowed[org] || !governed.ValidRouteShape(profile, aicapability.OperationAIWorkbenchStoreRoute) || profile.PromptVersion != einorouter.PromptVersion || profile.OutputSchemaVersion != einorouter.SchemaVersion || profile.Currency != a.config.Limits.Currency ||
 			(!profile.OfficialMiniTextShape() && profile.MaximumPromptTokens+profile.MaximumCompletionTokens > a.config.Limits.Tokens) ||
 			profile.MaximumCompletionTokens > 4096 || profile.MaximumInputBytes > 128<<10 || profile.MaximumOutputBytes > 16<<10 {
 			return nil, aiworkbench.ErrUnavailable
@@ -317,14 +299,7 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 	}
 	for org, policy := range cfg.ChatIntentTextPolicies {
 		profile := policy.ShapeProfile()
-		allowed := false
-		for _, id := range cfg.AllowedOrganizationIDs {
-			if org == id {
-				allowed = true
-				break
-			}
-		}
-		if !allowed || !governed.ValidRouteShape(profile, aicapability.OperationAIWorkbenchChatIntent) || profile.PromptVersion != einorouter.ChatPromptVersion || profile.OutputSchemaVersion != einorouter.ChatSchemaVersion || profile.Currency != a.config.Limits.Currency || (!profile.WorkbenchSkillEstimateShape() && profile.MaximumPromptTokens+profile.MaximumCompletionTokens > a.config.Limits.Tokens) || profile.MaximumCompletionTokens > 4096 || profile.MaximumInputBytes > 128<<10 || profile.MaximumOutputBytes > 16<<10 {
+		if !slices.Contains(cfg.AllowedOrganizationIDs, org) || !governed.ValidRouteShape(profile, aicapability.OperationAIWorkbenchChatIntent) || profile.PromptVersion != einorouter.ChatPromptVersion || profile.OutputSchemaVersion != einorouter.ChatSchemaVersion || profile.Currency != a.config.Limits.Currency || (!profile.WorkbenchSkillEstimateShape() && profile.MaximumPromptTokens+profile.MaximumCompletionTokens > a.config.Limits.Tokens) || profile.MaximumCompletionTokens > 4096 || profile.MaximumInputBytes > 128<<10 || profile.MaximumOutputBytes > 16<<10 {
 			return nil, aiworkbench.ErrUnavailable
 		}
 		routes[governed.RouteKey{OrganizationID: org, Operation: aicapability.OperationAIWorkbenchChatIntent}] = policy

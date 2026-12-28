@@ -57,3 +57,40 @@ it("rejects a different fact returned for a detail URL",async()=>{
  vi.stubGlobal("fetch",vi.fn(async()=>Response.json({id:wrong,storeId:id,revision:"1",period:{startDate:"2026-10-01",endDate:"2026-10-01"},amounts:{revenue:100,refunds:0,procurement:0,logistics:0,platform:0,advertising:0,other:0},note:"",updatedBy:"actor-a",updatedAt:"2026-10-10T01:00:00Z"})));
  const response=await proxyCockpit(new Request(`https://app.test/api/operations-cockpit/facts/${id}`,{headers}),"fixture-token","actor-a");expect(response.status).toBe(502);
 });
+
+const store = {id,name:"授权店铺",platform:"shein",region:"US",status:"active"};
+const capabilities = {access:{goalsRead:false,goalsCreate:false,goalsManage:false,storesRead:true,factsWrite:false,alertsRead:false,adviceRead:true},today:"2026-10-10",stores:[store]};
+const loadCapabilities = (query: string) => proxyCockpit(new Request("https://app.test/api/operations-cockpit/capabilities"+query,{headers}),"fixture-token","actor-a");
+it.each(["?storeId="+id,"?storePage=6"])("reads an explicitly bounded shop directory %s",async query=>{
+ vi.stubEnv("LISTINGKIT_SERVICE_API_BASE","http://localhost:8085/api/v1");
+ const reply = query.includes("storePage")?{...capabilities,nextStorePage:7}:capabilities;
+ const upstream=vi.fn<typeof fetch>(async()=>Response.json(reply));
+ vi.stubGlobal("fetch",upstream);
+ expect(await (await loadCapabilities(query)).json()).toEqual(reply);
+ expect(String(upstream.mock.calls[0][0])).toMatch("capabilities"+query);
+});
+it.each(["?storeId=", "?storeId=x", "?storePage=0", "?storePage=01", "?storePage=10001", "?storePage=2&storePage=3", "?storeId="+id+"&storeId="+id, "?storeId="+id+"&storePage=1"])("rejects ambiguous scope %s",async query=>{
+ vi.stubGlobal("fetch",vi.fn());
+ expect((await loadCapabilities(query)).status).toBe(400);
+ expect(fetch).not.toHaveBeenCalled();
+});
+it.each([
+ ["?storeId="+id,{...capabilities,stores:[]}],
+ ["?storeId="+id,{...capabilities,stores:[{...store,id:"123e4567-e89b-42d3-a456-426614174001"}]}],
+ ["?storeId="+id,{...capabilities,nextStorePage:2}],
+ ["?storePage=1",{...capabilities,stores:[store,store]}],
+ ["?storePage=1",{...capabilities,nextStorePage:1}],
+ ["",{...capabilities,nextStorePage:2}],
+] as const)("rejects wrong directory response %s",async(query,reply)=>{
+ vi.stubEnv("LISTINGKIT_SERVICE_API_BASE","http://localhost:8085/api/v1");
+ vi.stubGlobal("fetch",vi.fn(async()=>Response.json(reply)));
+ expect((await loadCapabilities(query)).status).toBe(502);
+});
+
+it("keeps single-store rule access distinct from store detail and paged picker access",async()=>{
+ vi.stubEnv("LISTINGKIT_SERVICE_API_BASE","http://localhost:8085/api/v1");
+ const reply={...capabilities,access:{...capabilities.access,storesRead:false,adviceRead:true}};
+ vi.stubGlobal("fetch",vi.fn(async()=>Response.json(reply)));
+ expect(await (await loadCapabilities("?storeId="+id)).json()).toEqual(reply);
+ expect((await loadCapabilities("?storePage=1")).status).toBe(502);
+});

@@ -12,8 +12,8 @@
 .pill[data-good=true] {color:var(--accent-foreground);background:var(--accent);}
 article>section>a.action {grid-column:2;grid-row:1/3;align-self:center;min-width:104px;}
 .purposes {margin-top:14px;font-size:13px;color:var(--muted-foreground);}
-.purposes>a {padding-inline:0;white-space:normal;text-align:start;height:auto;min-height:40px;}
-.purposes summary {cursor:pointer;width:fit-content;}
-.purposes details[open]>section {margin-top:12px;}
+.purposes>button {min-height:40px;color:var(--foreground);}
+.purposes>button[aria-expanded=true] svg {transform:rotate(180deg);}
+.purposes>div>p {margin:4px 12px 12px;line-height:1.6;}
 @media(max-width:720px){article>section>a.action {grid-column:1;grid-row:auto;margin-top:6px;justify-self:start;}}
 @media(max-width:550px){.tabs button {padding:6px 10px;}}

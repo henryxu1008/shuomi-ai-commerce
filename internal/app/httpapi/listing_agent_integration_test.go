@@ -79,6 +79,10 @@ func (listingAgentUnusedProbe) ProbeTemu(context.Context, asset.ApprovedAsset, i
 	return temugoods.ImageObservation{}, record.ErrNotReady
 }
 
+func (r listingAgentFixtureRules) StageMerchantCurrent(ctx context.Context, scope collection.Scope, expected storecenter.ProductMerchantBinding) bool {
+	got, err := r.ReadTargetMerchant(ctx, scope, expected.StoreID)
+	return err == nil && expected == got
+}
 func (r listingAgentFixtureRules) ReadTargetMerchant(_ context.Context, scope collection.Scope, storeID string) (storecenter.ProductMerchantBinding, error) {
 	if r.merchant.OrganizationID != scope.OrganizationID || r.merchant.StoreID != storeID {
 		return storecenter.ProductMerchantBinding{}, record.ErrForbidden
@@ -209,7 +213,7 @@ func testSupplyAgentOwners(t *testing.T, mode string, f *acquisitionHTTPFixture,
 		target, err = targets.Create(actor, uuid.NewString(), input)
 		require.NoError(t, err)
 	}
-	app := &listingapp.Application{Preparations: preparations, Authorization: prepAuth, PublicationStores: rules, TargetMerchants: rules, StageProjection: listingapp.ReviewProjection{Facts: prepRepo, Reviews: core.store}, Sources: selector, Operations: operations, Records: records, Rules: targetRules, Products: effective, Execution: listingapp.OperationApplication{}}
+	app := &listingapp.Application{Preparations: preparations, Authorization: prepAuth, PublicationStores: rules, TargetMerchants: rules, StageProjection: listingapp.ReviewProjection{Facts: stageFacts{prepRepo}, Reviews: core.store}, Sources: selector, Operations: operations, Records: records, Rules: targetRules, Products: effective, Execution: listingapp.OperationApplication{}}
 	app.Execution.Repository = operationsRepo
 	if strings.HasPrefix(mode, "supply materials") {
 		app.Targets, app.Assets = targets, assets
@@ -264,7 +268,7 @@ func testSupplyAgentOwners(t *testing.T, mode string, f *acquisitionHTTPFixture,
 		t.Run("native read assembly without title execution", func(t *testing.T) {
 			require.NoError(t, f.owner.Exec("ALTER TABLE product_title_operations RENAME TO private_draft_test_title_operations").Error)
 			require.NoError(t, acquisitionstore.GrantRuntimePermissions(ctx, f.owner, acquisitionstore.RuntimeCapabilities{Collections: true, SupplyChain: true}))
-			readCore, e := buildNativeDraftReadCore(ctx, f.db, deps, permissions, nil)
+			readCore, e := buildNativeDraftReadCore(ctx, f.db, deps, permissions, nil, acquisitionstore.RuntimeCapabilities{Collections: true, SupplyChain: true})
 			require.NoError(t, f.owner.Exec("ALTER TABLE private_draft_test_title_operations RENAME TO product_title_operations").Error)
 			require.NoError(t, e, "read-only draft assembly must not require title execution tables")
 			saved, e := readCore.app.ReadTarget(actor, page.Items[0].ID, storeID)
@@ -308,6 +312,12 @@ func testSupplyAgentOwners(t *testing.T, mode string, f *acquisitionHTTPFixture,
 	require.NoError(t, err)
 	profile, config, choice, err := bridge.titleSelection(ctx, agent.Scope{OrganizationID: "B", ActorID: "admin"}, agentconfig.TemplateRef{TemplateID: template.TemplateID, Revision: "1"})
 	require.NoError(t, err)
+	options, err := bridge.options(actor, collection.Query{Limit: 100})
+	require.NoError(t, err)
+	require.Len(t, options.Titles, 1, options.Reason)
+	require.Equal(t, profile.ModelID, options.Titles[0].ModelID)
+	require.Equal(t, string(aicapability.ModelPlatformPoints), options.Titles[0].BillingMode)
+	require.Equal(t, bridge.titleQuote(agent.Scope{OrganizationID: "B", ActorID: "admin"}, profile, config, choice), options.Titles[0].QuoteHash)
 	operation, err := operations.Create(actor, uuid.NewString(), preparation.OperationInput{PreparationID: transferred.Preparation.ID, ExpectedRevision: 1, StoreID: storeID, Action: preparation.OperationOptimize, TitleTemplateID: template.TemplateID, TitleTemplateRevision: "1", TitleModeRevision: "0", TitleQuoteHash: bridge.titleQuote(agent.Scope{OrganizationID: "B", ActorID: "admin"}, profile, config, choice)})
 	require.NoError(t, err)
 	items, err := operations.ListItems(actor, operation.Operation.ID, collection.Query{Limit: 100})

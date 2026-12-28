@@ -62,3 +62,16 @@ func UsagePurpose(run agent.Record, fact ai.InvocationRecord) string {
 	}
 	return "chat_reply"
 }
+
+// FinalChatReply narrows the usage label to the actual answer, never an
+// earlier round. UsagePurpose also checks the validated, non-empty result
+// and its original authenticated request, without exposing the text.
+func FinalChatReply(run agent.Record, fact ai.InvocationRecord) bool {
+	history := run.State.History
+	if fact.BillingMode != ai.ModelUsageOnly || fact.TotalTokens <= 0 || len(history) == 0 || len(run.State.Unresolved) != 0 {
+		return false
+	}
+	last := history[len(history)-1]
+	return last.InvocationID == fact.InvocationID && last.ObservedUsage != nil && last.ObservedUsage.CostMicros == 0 &&
+		UsagePurpose(run, fact) == "chat_reply"
+}

@@ -12,7 +12,7 @@ import (
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 )
 
-// ContentAgentDefault is a configuration key only. Inference still uses ContentCombined.
+// ContentAgentDefault is a configuration key. Inference keeps its actual purpose.
 const ContentAgentDefault = "product.content.default"
 const ManualProductImagePurpose = "product.image.manual"
 
@@ -29,14 +29,55 @@ func (s SharedModelSelection) hasContentSettings() bool {
 	return group || separate
 }
 
-// Do not change the payer of an existing independent choice on upgrade.
-func (s *SharedModelService) combinedBlocked(org, p string, saved SharedModelSelection) bool {
-	if p != ai.ContentCombined {
+// A title pin covers both operations. An old separate selection stays local
+// to its original operation until the administrator unifies them.
+func (s SharedModelSelection) specifiedModel(p string) (PurposeSelection, bool) {
+	if isTitleConsumer(p) {
+		if item, ok := s.ModelPurposes[ProductTitlePurpose]; ok {
+			return item, true
+		}
+	}
+	item, ok := s.ModelPurposes[p]
+	return item, ok && p != ai.ContentCombined
+}
+
+func (s SharedModelSelection) contentDefault(p string) (PurposeSelection, bool) {
+	if item, ok := s.ModelPurposes[ContentAgentDefault]; ok &&
+		(p == ProductTitlePurpose || p == titleOptimization || ai.PurposeOperation(p) == ai.OperationProductContentDecision) {
+		return item, true
+	}
+	return PurposeSelection{}, false
+}
+
+// Only an actual override can use a purpose-specific qualification. Never
+// infer the source by comparing references: a pin can equal its parent.
+func (s SharedModelSelection) modelChoice(p string) (PurposeSelection, bool) {
+	if choice, ok := s.specifiedModel(p); ok {
+		return choice, true
+	}
+	return s.contentDefault(p)
+}
+
+func (s SharedModelSelection) inheritedText(p string) (PurposeSelection, bool) {
+	if item, ok := s.contentDefault(p); ok {
+		return item, true
+	}
+	return PurposeSelection{Reference: s.Text, Model: s.TextModel, ChannelName: s.TextChannelName}, false
+}
+
+func (s *SharedModelService) contentChoiceBlocked(org, p string, saved SharedModelSelection) bool {
+	// An independent combined choice still needs explicit release.
+	if _, separate := saved.ModelPurposes[ai.ContentCombined]; separate && p == ai.ContentCombined {
+		return true
+	}
+	_, joint := saved.ModelPurposes[ProductTitlePurpose]
+	_, parent := saved.contentDefault(p)
+	if !parent && !(joint && isTitleConsumer(p)) {
 		return false
 	}
-	_, separate := saved.ModelPurposes[ai.ContentCombined]
-	_, group := saved.ModelPurposes[ContentAgentDefault]
-	return separate || group && !s.fullContent(org)
+	enabled := s.EnabledPurposes(org)
+	_, pinned := saved.specifiedModel(p)
+	return !slices.Contains(enabled, p) || parent && !pinned && !contentFieldsOpen(enabled)
 }
 
 type ModelPurposeInput struct {
@@ -48,15 +89,26 @@ type ModelPurposeInput struct {
 	Quote            string                 `json:"quote,omitempty"`
 	Clear            bool                   `json:"clear,omitempty"`
 }
+type TitleSetting struct {
+	Specified bool         `json:"specified"`
+	Current   *ModelOption `json:"current,omitempty"`
+}
+
+type SeparateTitleSettings struct {
+	Optimization TitleSetting `json:"optimization"`
+	Generation   TitleSetting `json:"generation"`
+}
+
 type ModelPurposeRow struct {
-	ArtworkNeedsConfirmation  bool          `json:"artworkNeedsConfirmation,omitempty"`
-	CombinedNeedsConfirmation bool          `json:"combinedNeedsConfirmation,omitempty"`
-	SeparateTitleSettings     bool          `json:"separateTitleSettings,omitempty"`
-	Purpose                   string        `json:"purpose"`
-	Category                  ModelCategory `json:"category"`
-	Specified                 bool          `json:"specified"`
-	Current                   *ModelOption  `json:"current,omitempty"`
-	Default                   *ModelOption  `json:"default,omitempty"`
+	DefaultFromAgent          bool                   `json:"defaultFromAgent,omitempty"`
+	ArtworkNeedsConfirmation  bool                   `json:"artworkNeedsConfirmation,omitempty"`
+	CombinedNeedsConfirmation bool                   `json:"combinedNeedsConfirmation,omitempty"`
+	SeparateTitleSettings     *SeparateTitleSettings `json:"separateTitleSettings,omitempty"`
+	Purpose                   string                 `json:"purpose"`
+	Category                  ModelCategory          `json:"category"`
+	Specified                 bool                   `json:"specified"`
+	Current                   *ModelOption           `json:"current,omitempty"`
+	Default                   *ModelOption           `json:"default,omitempty"`
 }
 type ModelPurposeView struct {
 	Revision string            `json:"revision"`
@@ -97,10 +149,6 @@ func contentFieldsOpen(purposes []string) bool {
 	}
 	return true
 }
-func (s *SharedModelService) fullContent(org string) bool {
-	return slices.Contains(s.EnabledPurposes(org), ContentAgentDefault)
-}
-
 func purposeCategory(op ai.Operation) ModelCategory {
 	if ai.VisionTextOperation(op) {
 		return ModelCategoryMultimodal
@@ -258,6 +306,20 @@ func (s *SharedModelService) forPurpose(ctx context.Context, org string, op ai.O
 	return q, nil
 }
 
+// CommerceProtocolReceiptRevision identifies a route whose original test
+// recorded the protocol alone. A reply lookup may reproduce this identity
+// without a warm model card. It grants neither selection nor execution.
+func CommerceProtocolReceiptRevision(org string, ref ModelBindingReference, proof string) (string, error) {
+	if !credential.ValidID(org) || org == credential.PlatformOwner || CommerceActionConnection(ref) == "" || !ai.IsScopedCommandID("ability-", proof) {
+		return "", ErrNeedsConfiguration
+	}
+	return sharedDigest(struct {
+		Org, Purpose string
+		Ref          ModelBindingReference
+		ReceiptProof string
+	}{org, string(ai.OperationCommerceGoalDecision), ref, proof})
+}
+
 func purposeQuote(q ModelQualification, p string) (string, error) {
 	if !q.Ready {
 		return "", ErrNeedsConfiguration
@@ -266,11 +328,22 @@ func purposeQuote(q ModelQualification, p string) (string, error) {
 		if p != string(ai.OperationCommerceGoalDecision) || !q.CommerceConfiguration.Valid(time.Now()) {
 			return "", ErrNeedsConfiguration
 		}
+		evidence := *q.CommerceConfiguration
+		if platformCommerceBase(q) {
+			return sharedDigest(struct {
+				Org, Purpose, Profile, Bound, Proof string
+				Ref                                 ModelBindingReference
+				Plan                                ai.ModelProfile
+			}{q.OrganizationID, p, q.ProfileVersion, q.BoundEvidenceVersion, evidence.ReceiptProof, q.Reference, q.TextProfiles[string(ai.OperationAIWorkbenchChatPlan)]})
+		}
+		if evidence.OriginWithoutCapacity {
+			return CommerceProtocolReceiptRevision(q.OrganizationID, q.Reference, evidence.ReceiptProof)
+		}
 		return sharedDigest(struct {
 			Org, Purpose string
 			Ref          ModelBindingReference
 			Evidence     CommerceActionConfiguration
-		}{q.OrganizationID, p, q.Reference, *q.CommerceConfiguration})
+		}{q.OrganizationID, p, q.Reference, evidence})
 	}
 	op := string(choiceOperation(p))
 	return sharedDigest(struct {
@@ -317,7 +390,7 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 	qualified := make(map[cacheKey]ModelQualification)
 	for _, key := range purposes {
 		if key == ProductTitlePurpose {
-			row, e := s.titleRow(ctx, org, choice, bothTitles)
+			row, e := s.titleRow(ctx, org, choice, bothTitles, fullContent)
 			if e != nil {
 				return result, e
 			}
@@ -379,7 +452,7 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 			base, ok := qualified[k]
 			if !ok {
 				var err error
-				base, err = s.purposeBase(ctx, org, cat, ref, explicit, k.dedicatedTitle)
+				base, err = s.purposeBase(ctx, org, cat, ref, k.explicit, k.dedicatedTitle)
 				if err != nil {
 					return nil, err
 				}
@@ -388,6 +461,11 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 			q, e := s.forPurpose(ctx, org, choiceOperation(key), base)
 			if e != nil {
 				return nil, e
+			}
+			// A general text default is never consent to start using the
+			// counted Chat route. Keep it in the selectable options only.
+			if !explicit && q.CommerceConfiguration != nil {
+				return nil, nil
 			}
 			if !q.Ready && model != "" {
 				q.ChannelName = name
@@ -398,14 +476,18 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 			opt.Quote = ""
 			return &opt, nil
 		}
-		ref, _ := choice.reference(cat)
-		var name, model string
+		var parent PurposeSelection
 		if cat == ModelCategoryText {
-			name, model = choice.TextChannelName, choice.TextModel
+			parent, row.DefaultFromAgent = choice.inheritedText(key)
+		} else {
+			parent.Reference, _ = choice.reference(cat)
 		}
-		row.Default, err = project(ref, name, model, false)
+		row.Default, err = project(parent.Reference, parent.ChannelName, parent.Model, row.DefaultFromAgent)
 		if err != nil {
 			return result, err
+		}
+		if row.DefaultFromAgent && !fullContent && row.Default != nil {
+			row.Default.Ready, row.Default.Reason = false, "OPEN_CONSUMER_MISSING"
 		}
 		row.Current = row.Default
 		if specified {

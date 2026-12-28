@@ -22,15 +22,37 @@ func testAbility(query *gorm.DB, ability string) *gorm.DB {
 // A more recent failed or pending attempt invalidates a previous success. The
 // caller independently authorizes platform publication or use by the tenant.
 func (r *GormInvocationRecorder) AbilityProof(ctx context.Context, m cred.Metadata, model, version, policy, project, ability string, registration int64) (ai.InvocationRecord, bool, error) {
+	return r.abilityProof(ctx, m, model, version, policy, project, ability, registration, "")
+}
+
+// PlatformTextTestProof considers the exact predecessor independently verified
+// by the first price-link publication. Order before checking success so that a
+// newer failure or pending attempt cannot resurrect the initial receipt.
+func (r *GormInvocationRecorder) PlatformTextTestProof(ctx context.Context, m cred.Metadata, model, version, policy, project string, registration int64, prior, requestKey string) (ai.InvocationRecord, bool, error) {
+	if m.OrganizationID != cred.PlatformOwner || prior != "" && !ai.ValidOpenAIResponsesRequestKey(requestKey) {
+		return ai.InvocationRecord{}, false, ai.ErrInvalidInvocationUsage
+	}
+	f, ok, err := r.abilityProof(ctx, m, model, version, policy, project, "", registration, prior)
+	if ok && f.ConfigurationVersion != version && (f.ConfigurationVersion != prior || f.PlatformVerification.TextTest.RequestKey != requestKey) {
+		return ai.InvocationRecord{}, false, nil
+	}
+	return f, ok, err
+}
+
+func (r *GormInvocationRecorder) abilityProof(ctx context.Context, m cred.Metadata, model, version, policy, project, ability string, registration int64, prior string) (ai.InvocationRecord, bool, error) {
 	var empty ai.InvocationRecord
 	if ctx == nil || r == nil || r.db == nil || !cred.ValidID(m.OrganizationID) || !cred.IsRegisteredConnection(m.ConnectionID) ||
 		!m.KeyPresent || !m.Enabled || m.Revision < 1 || m != m.WithIdentity() || registration < 1 ||
 		!ai.ValidRegisteredPlatformTextModel(model) || version == "" || policy == "" || project == "" || ai.TestAbilityLimit(m.Provider, model, ability) <= 0 {
 		return empty, false, ai.ErrInvalidInvocationUsage
 	}
+	versions := []string{version}
+	if prior != "" {
+		versions = append(versions, prior)
+	}
 	query := testAbility(r.db.WithContext(ctx).Model(&invocationRow{}), ability).
-		Where("provider_id=? AND model_id=? AND credential_reference=? AND configuration_version=? AND policy_version=?",
-			m.Provider, model, m.Reference, version, policy)
+		Where("provider_id=? AND model_id=? AND credential_reference=? AND configuration_version IN ? AND policy_version=?",
+			m.Provider, model, m.Reference, versions, policy)
 	owned := m.OrganizationID != cred.PlatformOwner
 	account := ai.TextTestAccount(m.Provider)
 	if owned {

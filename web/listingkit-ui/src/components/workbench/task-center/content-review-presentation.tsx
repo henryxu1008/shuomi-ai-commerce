@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { editedContentValuesSchema, type ContentValue, type ProductContentProposal } from "@/lib/api/product-title-review";
+import { editedContentValuesSchema, type ContentValue, type ProductTitleProposal, type ProductContentProposal } from "@/lib/api/product-title-review";
 import { descriptionPlainText } from "@/lib/contracts/product-description";
 import { contentSelectionLabel,type CopyTargets } from "@/lib/contracts/content-selection";
 import styles from "./title-review.module.css";
@@ -67,6 +67,17 @@ export function ContentChanges({before,after}:{before:ContentValue[];after:Conte
       <Difference before={before[i]} after={v} preview/>
     </div>)}
   </div>;
+}
+
+export function canRepeatReviewAction(proposal: ProductTitleProposal, action: "edit"|"accept"|"reject"|"apply", permissions: readonly string[], userId: string) {
+  if (proposal.state==="applied" || proposal.state==="rejected" ||
+      (action==="apply" && proposal.state!=="accepted") || (action==="accept" && proposal.state!=="pending")) return false;
+  const content = proposal.policy === "product-content-review-v1";
+  if (proposal.execution_mode?.mode === "read_only" ||
+      (!proposal.execution_mode && (content ? !proposal.restored_from : proposal.execution))) return false;
+  const admin = permissions.includes("listingkit.admin.write");
+  if (action === "edit") return admin || (permissions.includes("local_agent.write") && proposal.owner === userId);
+  return admin && (action === "reject" || !content || !needsDescriptionRewrite(proposal));
 }
 
 export function needsDescriptionRewrite(p: ProductContentProposal) {

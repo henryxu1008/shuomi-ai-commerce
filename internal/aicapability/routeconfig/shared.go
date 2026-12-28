@@ -454,7 +454,7 @@ func (s *SharedModelService) readCategory(ctx context.Context, org string, categ
 	if r.Scope != scope || !validSharedRevision(r) {
 		return ModelQualification{}, "", ErrInvalid
 	}
-	if s.titleConsumerClosed(org, purpose, *p.SharedModels) || s.combinedBlocked(org, purpose, *p.SharedModels) {
+	if s.contentChoiceBlocked(org, purpose, *p.SharedModels) {
 		return ModelQualification{}, "", ErrNeedsConfiguration
 	}
 	// Never substitute a purpose-only reference into the generic category
@@ -492,12 +492,50 @@ func (s *SharedModelService) readCategory(ctx context.Context, org string, categ
 	if !q.Ready {
 		return q, "", ErrNeedsConfiguration
 	}
+	if q.CommerceConfiguration != nil {
+		if !explicit {
+			return q, "", ErrNeedsConfiguration
+		}
+		digest, e := purposeQuote(q, purpose)
+		return q, digest, e
+	}
+	digest, err := q.routeRevision(choice, category)
+	return q, digest, err
+}
+
+// TextReplyRevision reconstructs the exact revision recorded by a successful
+// execution. A different selected model does not invalidate the original
+// model's reply, but a change in any bound fact does. It grants no access.
+func (q ModelQualification) TextReplyRevision(ctx context.Context, reader CurrentReader) (string, error) {
+	if !q.Ready || q.Category != ModelCategoryText || !ValidFact(q.OrganizationID, 128) {
+		return "", ErrNeedsConfiguration
+	}
+	if q.CommerceConfiguration != nil {
+		if _, err := validateCommerceActionConfiguration(q.OrganizationID, q.Reference, q); err != nil {
+			return "", err
+		}
+		return purposeQuote(q, string(aicapability.OperationCommerceGoalDecision))
+	}
+	if reader == nil {
+		return "", ErrUnavailable
+	}
+	choice, _, err := readSharedSnapshot(ctx, reader, Scope{OrganizationID: q.OrganizationID, Capability: SharedModelCapability})
+	if err != nil {
+		return "", err
+	}
+	choice.Text = q.Reference
+	if err := choice.Validate(); err != nil {
+		return "", err
+	}
+	return q.routeRevision(choice, ModelCategoryText)
+}
+
+func (q ModelQualification) routeRevision(choice SharedModelSelection, category ModelCategory) (string, error) {
 	choiceDigest, _ := choice.CategoryDigest(category)
 	priceDigest, _ := q.Price.Digest()
-	digest, err := sharedDigest(struct {
+	return sharedDigest(struct {
 		Organization, Choice, Price, Profile, Bound string
-	}{org, choiceDigest, priceDigest, q.ProfileVersion, q.BoundEvidenceVersion})
-	return q, digest, err
+	}{q.OrganizationID, choiceDigest, priceDigest, q.ProfileVersion, q.BoundEvidenceVersion})
 }
 
 func (s *SharedModelService) Current(ctx context.Context, org string) (Revision, SharedModelPreview, error) {

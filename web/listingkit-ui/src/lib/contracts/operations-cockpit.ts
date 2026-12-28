@@ -13,7 +13,10 @@ export const cockpitRational = z.strictObject({ numerator: z.string().regex(/^-?
 const cockpitTotals = z.strictObject({ revenue: safe, refunds: safe, procurement: safe, logistics: safe, platform: safe, advertising: safe, other: safe, netRevenue: safe, netProfit: safe, margin: cockpitRational.nullable() });
 const cockpitStore = z.strictObject({ id: cockpitID, name: z.string().max(400), platform: z.string().max(64), region: z.string().max(100), status: z.string().max(32) });
 const cockpitAccess = z.strictObject({ goalsRead: z.boolean(), goalsCreate: z.boolean(), goalsManage: z.boolean(), storesRead: z.boolean(), factsWrite: z.boolean(), alertsRead: z.boolean(), adviceRead: z.boolean() });
-export const cockpitCapabilities = z.strictObject({ access: cockpitAccess, today: date, stores: z.array(cockpitStore).max(500) });
+export const cockpitCapabilities = z.strictObject({ access: cockpitAccess, today: date, stores: z.array(cockpitStore).max(500)
+ .refine(stores => new Set(stores.map(store => store.id)).size === stores.length),
+ nextStorePage: z.number().int().min(2).max(10000).optional(),
+});
 const cockpitGoalConfig = z.strictObject({ storeIds: z.array(cockpitID).min(1).max(50).refine(ids => new Set(ids).size === ids.length), frequency: z.enum(["day", "week", "month"]), period: cockpitPeriod, profit: money.positive(), minimumMarginBps: z.number().int().min(0).max(10000).nullable(), normalBps: z.number().int().min(1).max(10000), attentionBps: z.number().int().min(1).max(10000) });
 export const cockpitGoal = z.strictObject({ id: cockpitID, creatorId: z.string().min(1).max(200), revision: cockpitRevision, config: cockpitGoalConfig, updatedBy: z.string().min(1).max(200), updatedAt: stamp });
 const cockpitEvaluation = z.strictObject({ state: z.enum(["normal", "attention", "abnormal", "not_started", "pending_data"]), through: z.string().max(10), totals: cockpitTotals, expectedProfit: cockpitRational.nullable(), completion: cockpitRational.nullable() });

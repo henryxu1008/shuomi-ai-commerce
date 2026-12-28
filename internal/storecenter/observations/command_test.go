@@ -31,7 +31,15 @@ func (r *commandRepository) Begin(_ context.Context, scope Scope, key, hash stri
 
 type commandDirectory struct{ stores []string }
 
-func (d *commandDirectory) ListStores(context.Context, Scope, Kind, string) ([]string, error) {
+func (d *commandDirectory) ListStores(_ context.Context, _ Scope, _ Kind, filter DirectoryFilter) ([]string, error) {
+	if filter.StoreID != "" {
+		for _, id := range d.stores {
+			if id == filter.StoreID {
+				return []string{id}, nil
+			}
+		}
+		return nil, ErrNotFound
+	}
 	return append([]string{}, d.stores...), nil
 }
 
@@ -166,4 +174,40 @@ func TestBeginTransientStoreOpenNeverCommitsTerminalCommandAndSameKeyCanRetry(t 
 	require.Len(t, result.Syncs, 1)
 	require.Equal(t, "pending", result.Syncs[0].Status)
 	require.Equal(t, key, repo.value.Key)
+}
+
+func TestExplicitSingleStoreBeyondDirectoryLimit(t *testing.T) {
+	ctx := t.Context()
+	scope := Scope{"org-a", "actor-a", "original-member"}
+	all := make([]string, 501)
+	for i := range all {
+		all[i] = uuid.NewString()
+	}
+	directory := &commandDirectory{stores: all}
+	repo := &commandRepository{}
+	starts := 0
+	service := Service{Repository: repo, Directory: directory, Access: commandAccess{}, Starter: commandStarter(func() { starts++ })}
+	_, err := service.Begin(ctx, scope, uuid.NewString(), BeginInput{Kind: Orders})
+	require.ErrorIs(t, err, ErrUnavailable)
+	require.Zero(t, starts)
+	key := uuid.NewString()
+	input := BeginInput{Kind: Orders, Stores: []string{all[500]}}
+	first, err := service.Begin(ctx, scope, key, input)
+	require.NoError(t, err)
+	require.Len(t, first.Syncs, 1)
+	require.Equal(t, all[500], first.Syncs[0].StoreID)
+	same, err := service.Command(ctx, scope, key)
+	require.NoError(t, err)
+	require.Equal(t, first, same)
+	replay, err := service.Begin(ctx, scope, key, input)
+	require.NoError(t, err)
+	require.Equal(t, first, replay)
+	require.Equal(t, 1, starts)
+	directory.stores = all[:500]
+	_, err = service.Command(ctx, scope, key)
+	require.ErrorIs(t, err, ErrNotFound)
+	_, err = service.Begin(ctx, scope, key, input)
+	require.ErrorIs(t, err, ErrNotFound)
+	require.Equal(t, 1, starts)
+	require.Equal(t, all[500], repo.value.Syncs[0].StoreID)
 }

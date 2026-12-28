@@ -3,9 +3,10 @@ package aiworkbenchpersistence
 import (
 	"context"
 	"errors"
+	"slices"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
-
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"gorm.io/gorm"
 )
@@ -26,6 +27,19 @@ func plainPairs(tx *gorm.DB, owner aiworkbench.Scope, conversation, member strin
 		Joins("JOIN ai_workbench.messages a ON a.id=c.assistant_message_id AND a.sequence>u.sequence AND a.organization_id=c.organization_id AND a.owner_user_id=c.actor_id AND a.conversation_id=c.conversation_id AND a.author_kind='ASSISTANT' AND a.message_kind='TEXT'").
 		Where("c.organization_id=? AND c.actor_id=? AND c.conversation_id=? AND c.member_id=? AND c.operation=?", owner.OrganizationID, owner.ActorID, conversation, member, messageOperation).
 		Where("c.state=? AND c.mode=? AND c.proposal_id IS NULL AND c.work_scope->>'plain_reply' IN ?", aiworkbench.PlanningComplete, aiworkbench.PlanClarify, []string{aiworkbench.OriginalPlainReplyVersion, aiworkbench.PlainReplyVersion})
+}
+
+// VerifiedPlainReply reads one committed turn for the original Chat owner.
+// A completed agent run alone does not prove that CompletePlan succeeded.
+func (s *Store) VerifiedPlainReply(ctx context.Context, owner aiworkbench.Scope, conversation, user, member string) (aiworkbench.PlanningCommand, string, aiworkbench.PlanTerminal, error) {
+	var pair plainPair
+	if err := plainPairs(s.db.WithContext(ctx), owner, conversation, member).Where("c.user_message_id=?", user).Take(&pair).Error; err == nil {
+		cmd, terminal, err := pair.verifiedTerminal()
+		if err == nil && cmd.UserMessageID == user && cmd.AssistantMessageID != "" && cmd.CommittedAt != nil && !cmd.CommittedAt.IsZero() {
+			return cmd, pair.UserText, terminal, nil
+		}
+	}
+	return aiworkbench.PlanningCommand{}, "", aiworkbench.PlanTerminal{}, aiworkbench.ErrUnavailable
 }
 
 // CommerceGoalOrigin verifies that this exact assistant placeholder was committed
@@ -68,49 +82,76 @@ type PlainHint struct {
 }
 
 func (p plainPair) verified() (aiworkbench.PlanningCommand, PlainHint, error) {
+	c, t, err := p.verifiedTerminal()
+	return c, PlainHint{Listing: t.ListingSuggested, Revision: t.RevisionHint}, err
+}
+
+func (p plainPair) verifiedTerminal() (aiworkbench.PlanningCommand, aiworkbench.PlanTerminal, error) {
 	c := command(p.Receipt)
 	in := aiworkbench.MessageInput{CommerceGoalApproval: c.WorkScope.CommerceGoalApproval, CommerceGoalRouteRevision: c.WorkScope.CommerceGoalRouteRevision, PlainReply: c.WorkScope.PlainReply, Content: p.UserText}
 	if !c.PlainReplyCommand() || messageFingerprint(c.ConversationID, in) != c.RequestFingerprint {
-		return c, PlainHint{}, aiworkbench.ErrUnavailable
+		return c, aiworkbench.PlanTerminal{}, aiworkbench.ErrUnavailable
 	}
-	// Omitted hints keep both the original and v2 receipts unchanged.
+	// Recover the exact typed terminal. Identical displayed text can be a
+	// reference, an interruption, or an ordinary answer. Only its digest tells.
 	terminal := aiworkbench.PlanTerminal{Mode: aiworkbench.PlanClarify, AssistantText: p.ReplyText}
-	if c.TerminalDigest == digest(terminal) {
-		return c, PlainHint{}, nil
+	matches := func() bool { return c.TerminalDigest == digest(terminal) }
+	if matches() {
+		return c, terminal, nil
 	}
 	if p.ReplyText == aiworkbench.CommerceGoalContent || p.ReplyText == aiworkbench.CommerceLongReplyContent {
 		if profile, ok := aiworkbench.DecodeCommerceGoalProfile(c.ModelProfile); ok && profile.ValidReferenceContent(p.ReplyText) {
-			ref := terminal
-			ref.CommerceGoalRef = true
-			if c.TerminalDigest == digest(ref) {
-				return c, PlainHint{}, nil
+			terminal.CommerceGoalRef = true
+			if matches() {
+				return c, terminal, nil
 			}
+			terminal.CommerceGoalRef = false
 		}
 	}
 	if c.WorkScope.PlainReply == aiworkbench.PlainReplyVersion {
-		terminal.ListingSuggested = true
-		if c.TerminalDigest == digest(terminal) {
-			return c, PlainHint{Listing: true}, nil
-		}
-		terminal.ListingSuggested = false
-		for _, hint := range aiworkbench.PlainRevisionHints() {
-			terminal.RevisionHint = hint
-			if c.TerminalDigest == digest(terminal) {
-				return c, PlainHint{Revision: hint}, nil
+		checkHints := func() bool {
+			terminal.ListingSuggested = true
+			if matches() {
+				return true
 			}
+			terminal.ListingSuggested = false
+			for _, hint := range aiworkbench.PlainRevisionHints() {
+				terminal.RevisionHint = hint
+				if matches() {
+					return true
+				}
+			}
+			terminal.RevisionHint = ""
+			return false
+		}
+		terminal.DirectReplyBinding = c.DirectReplyBinding()
+		if terminal.DirectReplyBinding != "" && (matches() || checkHints()) {
+			return c, terminal, nil
+		}
+		terminal.DirectReplyBinding = ""
+		if checkHints() {
+			return c, terminal, nil
 		}
 	}
-	return c, PlainHint{}, aiworkbench.ErrUnavailable
+	return c, aiworkbench.PlanTerminal{}, aiworkbench.ErrUnavailable
 }
 
-func priorPlainHistory(tx *gorm.DB, owner aiworkbench.Scope, conversation, member string, first, before uint64, modelProfile []byte) ([]aiworkbench.Message, error) {
-	// One task authorizes this original message and the current owner's
-	// disclosed tool results, not unrelated messages from earlier tasks.
-	if goal, ok := aiworkbench.DecodeCommerceGoalProfile(modelProfile); ok && goal.Qualified() {
+func priorPlainHistory(tx *gorm.DB, owner aiworkbench.Scope, conversation, member string, first, before uint64, modelProfile []byte, work aiworkbench.WorkScope) ([]aiworkbench.Message, error) {
+	if first >= before {
 		return nil, nil
 	}
-	if first == before {
-		return nil, nil
+	goal, haveGoal := aiworkbench.DecodeCommerceGoalProfile(modelProfile)
+	shared := haveGoal && goal.Qualified()
+	if shared {
+		id := agent.ExecutionIdentity{OrganizationID: owner.OrganizationID, ActorID: owner.ActorID, MemberID: member}
+		if !goal.AllowsOrdinaryHistory(work, id, conversation) {
+			return nil, nil
+		}
+		// A gap cannot be crossed, even if it belongs to a different member,
+		// an uncommitted turn or an unrelated command omitted by plainPairs.
+		if before > 2*aiworkbench.PlainReplyPairs {
+			first = max(first, before-2*aiworkbench.PlainReplyPairs)
+		}
 	}
 	var pairs []plainPair
 	err := plainPairs(tx, owner, conversation, member).
@@ -120,35 +161,38 @@ func priorPlainHistory(tx *gorm.DB, owner aiworkbench.Scope, conversation, membe
 		return nil, err
 	}
 	profile, _ := aicapability.DecodeTextProfileSnapshot(modelProfile)
-	goal, haveGoal := aiworkbench.DecodeCommerceGoalProfile(modelProfile)
 	// Only a contiguous tail of the selected local account/model may be sent.
 	// Encountering a different route or a malformed captured profile ends the tail.
-	for index, p := range pairs {
+	history := make([]aiworkbench.Message, 0, 2*len(pairs))
+	for _, p := range pairs {
 		previous := command(p.Receipt).ModelProfile
-		var sameRoute bool
 		if haveGoal {
 			prior, ok := aiworkbench.DecodeCommerceGoalProfile(previous)
-			sameRoute = ok && prior == goal
+			if !ok || prior != goal {
+				break
+			}
 		} else {
 			prior, err := aicapability.DecodeTextProfileSnapshot(previous)
-			sameRoute = err == nil && profile.Profile.AcceptsPlainReplyHistory(prior.Profile)
+			if err != nil || !profile.Profile.AcceptsPlainReplyHistory(prior.Profile) {
+				break
+			}
 		}
-		if !sameRoute {
-			pairs = pairs[:index]
-			break
-		}
-	}
-	history := make([]aiworkbench.Message, 0, 2*len(pairs))
-	for i := len(pairs) - 1; i >= 0; i-- {
-		p := pairs[i]
-		c, _, err := p.verified()
-		if err != nil {
+		c, terminal, err := p.verifiedTerminal()
+		if shared {
+			if err != nil || terminal.DirectReplyBinding == "" || c.CommittedAt == nil || c.CommittedAt.IsZero() ||
+				c.SourceSequence+1 != p.ReplySequence || p.ReplySequence+1 != before ||
+				c.WorkScope.CommerceGoalRouteRevision != work.CommerceGoalRouteRevision {
+				break
+			}
+			before = c.SourceSequence
+		} else if err != nil {
 			return nil, err
 		}
 		history = append(history,
-			aiworkbench.Message{ID: c.UserMessageID, ConversationID: conversation, Sequence: c.SourceSequence, Author: aiworkbench.AuthorUser, Content: p.UserText},
-			aiworkbench.Message{ID: c.AssistantMessageID, ConversationID: conversation, Sequence: p.ReplySequence, Author: aiworkbench.AuthorAssistant, Content: p.ReplyText})
+			aiworkbench.Message{ID: c.AssistantMessageID, ConversationID: conversation, Sequence: p.ReplySequence, Author: aiworkbench.AuthorAssistant, Content: p.ReplyText},
+			aiworkbench.Message{ID: c.UserMessageID, ConversationID: conversation, Sequence: c.SourceSequence, Author: aiworkbench.AuthorUser, Content: p.UserText})
 	}
+	slices.Reverse(history)
 	return history, nil
 }
 

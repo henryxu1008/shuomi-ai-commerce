@@ -20,13 +20,16 @@ type oneStoreDirectory struct {
 	origin rc.ScheduledOrigin
 }
 
-func (d oneStoreDirectory) ListStores(ctx context.Context, s o.Scope, k o.Kind, platform string) ([]string, error) {
-	if s != (o.Scope{OrganizationID: d.origin.OrganizationID, ActorID: d.origin.ActorID, MemberID: d.origin.MemberID}) || k != o.Orders || platform != "shein" {
+func (d oneStoreDirectory) ListStores(ctx context.Context, s o.Scope, k o.Kind, filter o.DirectoryFilter) ([]string, error) {
+	if s != (o.Scope{OrganizationID: d.origin.OrganizationID, ActorID: d.origin.ActorID, MemberID: d.origin.MemberID}) || k != o.Orders || filter.Platform != "shein" {
 		return nil, o.ErrForbidden
 	}
 	store, e := d.app.Store(ctx, d.origin, true)
 	if e != nil {
 		return nil, e
+	}
+	if filter.StoreID != "" && filter.StoreID != store.ID() {
+		return nil, o.ErrForbidden
 	}
 	if store.Platform() != storecenter.PlatformShein {
 		return nil, o.ErrUnsupported

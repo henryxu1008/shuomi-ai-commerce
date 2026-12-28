@@ -331,8 +331,15 @@ func TestArtworkRequiresExplicitSingleRestrictedEnterprise(t *testing.T) {
 	i.ArtworkOrganization = "other"
 	require.False(t, i.artworkApproved(p))
 	i.ArtworkOrganization = org
-	p.AllowedOrganizationIDs = append(p.AllowedOrganizationIDs, "other")
+	p.AllowedOrganizationIDs = []string{"other", org}
+	require.True(t, i.artworkApproved(p))
+	i.AllowedOrganizationIDs = []string{org, "other"}
 	require.False(t, i.artworkApproved(p))
+	i.AllowedOrganizationIDs = []string{org}
+	for _, scope := range [][]string{{"other"}, {org, org}, {"", org}} {
+		p.AllowedOrganizationIDs = scope
+		require.False(t, i.artworkApproved(p))
+	}
 	p.AllowedOrganizationIDs = []string{org}
 	i.WorkerConfigFile = ""
 	require.False(t, i.artworkApproved(p))

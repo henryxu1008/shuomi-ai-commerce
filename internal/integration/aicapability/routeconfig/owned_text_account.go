@@ -185,9 +185,11 @@ func (a ownedTextAccount) modelTarget(model string) (textTestTarget, error) {
 type OwnedTextModel struct {
 	d.EnterpriseBailianModelDraft
 	Ready                    bool     `json:"ready"`
+	TextReplyReused          bool     `json:"textReplyReused,omitempty"`
 	Abilities                []string `json:"abilities,omitempty"`
 	CommerceActionVerified   bool     `json:"commerceActionVerified,omitempty"`
 	CommerceActionCurrent    bool     `json:"commerceActionCurrent,omitempty"`
+	CommerceDocumentsPending bool     `json:"commerceDocumentsPending,omitempty"`
 	CommerceCapacityVerified bool     `json:"commerceCapacityVerified,omitempty"`
 }
 type OwnedTextProvider struct {
@@ -226,28 +228,42 @@ func (s *PlatformChannels) OwnedTextProviders(ctx context.Context, org string, r
 		models := make([]categoryModel, 0, len(a.drafts.Models))
 		for _, m := range a.drafts.Models {
 			model := OwnedTextModel{EnterpriseBailianModelDraft: m}
+			var known *d.ModelQualification
 			if commerce {
-				q, err := s.commerceActionConfiguration(ctx, a, m)
+				q, current, err := s.commerceActionSelection(ctx, a, m)
 				if err != nil {
 					return nil, err
 				}
 				// An eligible strict test is not normal-chat readiness or a
 				// certified capacity. No existing media/ordinary test is opened.
+				known = &q
 				model.CommerceActionVerified = q.BoundEvidenceVersion != ""
 				model.CommerceCapacityVerified = q.Ready && q.CommerceConfiguration != nil
-				model.CommerceActionCurrent = model.CommerceCapacityVerified && q.CommerceConfiguration.SchemaVersion == ai.CommerceDecisionSchemaV2
+				model.CommerceActionCurrent = current
+				model.CommerceDocumentsPending = model.CommerceActionVerified
+				if model.CommerceCapacityVerified && (!current || q.CommerceConfiguration.SchemaVersion == ai.CommerceDecisionSchemaV2) {
+					_, _, available := s.Catalog.CommerceExecutionDocumentsCurrent(*q.CommerceConfiguration)
+					model.CommerceDocumentsPending = !available
+				}
 				if model.CommerceActionVerified && !legacy {
 					model.Abilities = []string{"text"}
+					if model.CommerceDocumentsPending {
+						select {
+						case s.TextTests.commerceHints <- commerceHint{org, row.ConnectionID, m.Model, q.BoundEvidenceVersion}:
+						default: // The next authorized list or send preparation can retry.
+						}
+					}
 				}
 			}
 			if legacy {
 				target := a.target(m)
-				_, err := s.TextTests.ownedProof(ctx, target)
+				proof, err := s.ownedTextEvidence(ctx, target, known)
 				if err != nil && !errors.Is(err, d.ErrNotFound) {
 					return nil, err
 				}
 				models = append(models, categoryModel{target: target, text: err == nil})
 				model.Ready = err == nil
+				model.TextReplyReused = proof.reused
 			}
 			v.Models = append(v.Models, model)
 		}

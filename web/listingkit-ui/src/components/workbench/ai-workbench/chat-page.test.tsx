@@ -499,16 +499,22 @@ it("hides old store counts when the same user rejoins with a new membership",asy
  await act(async()=>resolveNext({conversation,messages:[{...ref,currentStoreOverview:undefined,storeOverviewUnavailable:true}],proposals:[],before:""}));expect(await screen.findByText(/当前无权查看或店铺数据暂不可用/)).toBeInTheDocument();
 });
 
-it("sends through the configured Harness once without a mode or expense prompt",async()=>{
+it.each([["usage_only","0"],["platform_points","2000000"]])("sends through the configured %s model once without a mode or expense prompt",async(billingMode,maxMicropoints)=>{
  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
  const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
- const offer={revision:"a".repeat(64),routeRevision:"b".repeat(64),model:"Configured model",billingMode:"usage_only",maxMicropoints:"0",maxModelCalls:4,textOnly:true};
+ const offer={revision:"a".repeat(64),routeRevision:"b".repeat(64),model:"Configured model",billingMode,maxMicropoints,maxModelCalls:4,textOnly:true};
  fixture.request.mockImplementation(async({route})=>{
    if(route==="conversation-read")return {conversation:general,messages:[],proposals:[],before:"",plainReplyAvailable:false,commerceGoalOffer:offer};
    if(route==="message")return {state:"COMPLETE",plainReply:"chat-plain-reply-v2",sourceSequence:1,userMessageId:operationId,assistantMessageId:conversationId};
    throw Error("unexpected");
  });
  render(tree());const input=await screen.findByLabelText("需求");await waitFor(()=>expect(input).toBeEnabled());
+ if(billingMode==="usage_only"){
+   expect(screen.getByText(/最近六轮.*普通文字问答/)).toBeVisible();
+ }else{
+   expect(screen.queryByText(/最近六轮.*普通文字问答/)).toBeNull();
+   expect(screen.getByText(/不会引用之前的问答/)).toBeVisible();
+ }
  expect(screen.queryByRole("checkbox",{name:"作为经营任务"})).toBeNull();
  expect(screen.queryByLabelText("本次任务费用")).toBeNull();
  fireEvent.change(input,{target:{value:"你好"}});
@@ -528,6 +534,7 @@ it("does not replace a selected ordinary model with an old paid offer",async()=>
  render(tree());const input=await screen.findByLabelText("需求");await waitFor(()=>expect(input).toBeEnabled());
  expect(screen.queryByRole("checkbox",{name:"作为经营任务"})).toBeNull();
  expect(screen.getByText(/经营工具暂不可用/)).toBeVisible();
+ expect(screen.queryByText(/最近六轮.*普通文字问答/)).toBeNull();
  fireEvent.change(input,{target:{value:"普通话题"}});fireEvent.keyDown(input,{key:"Enter",keyCode:13});
  await waitFor(()=>expect(input).toHaveValue(""));
  expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST").map(([r])=>r.body)).toEqual([{content:"普通话题",plainReply:"chat-plain-reply-v2"}]);
@@ -1124,7 +1131,10 @@ it("restores the first Choice draft after invalid output and allows a fresh send
   expect(second.body).toEqual({content:"我有几个营业中的店铺"});
 });
 
-it("carries a selected store into the same new conversation without sending or querying business data",async()=>{
+it.each([false,true])("carries a selected store into the same new conversation without sending or querying business data (store routing %s)",async enabled=>{
+  fixture.context.aiWorkbenchStoreChoiceSelected=enabled;
+  fixture.context.aiWorkbenchChatTurnsReady=enabled;
+  fixture.context.aiWorkbenchChatIntentReadiness=enabled?"AVAILABLE":"UNAVAILABLE";
   fixture.context.aiWorkbenchExecutionKind="product.content.localize";
   const storeId="22222222-2222-4222-8222-222222222222",confirmation="b".repeat(64);
   fixture.connection.mockResolvedValue({connectionStatus:"connected",version:2,observedAt:"2026-11-14T00:00:00Z"});
@@ -1141,7 +1151,9 @@ it("carries a selected store into the same new conversation without sending or q
   fireEvent.click(screen.getByRole("button",{name:"确认关联"}));
   expect(screen.getByLabelText("需求")).toHaveValue("请处理这家店");
   expect(fixture.request.mock.calls.every(([v])=>["scope-options","image-question-readiness"].includes(v.route))).toBe(true);
-  fireEvent.click(screen.getByRole("button",{name:"开始对话"}));await waitFor(()=>expect(fixture.push).toHaveBeenCalled());
+  expect(screen.getByText(/进入对话后.*发送/)).toBeVisible();
+  expect(screen.queryByRole("button",{name:"开始对话"})).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"进入对话，保留草稿"}));await waitFor(()=>expect(fixture.push).toHaveBeenCalled());
   expect(JSON.parse(sessionStorage.getItem(`ai-workbench:store-choice:${JSON.stringify(["user-a","org-a",`conversation:${conversationId}`])}`)!)).toEqual({kind:"store",storeId,scopeConfirmation:confirmation,connectionVersion:2});
   expect(fixture.request.mock.calls.every(([v])=>["scope-options","image-question-readiness"].includes(v.route)||v.route==="conversation-create")).toBe(true);
 });
@@ -2746,18 +2758,22 @@ it("sends the authorized short description trial only after explicitly choosing 
 
 it.each([true,false])("retains optional execution details without interrupting content confirmation (owned=%s)",async usageOnly=>{
  fixture.context.aiWorkbenchExecutionKind="product.content.localize";fixture.context.aiWorkbenchTitleReadiness="UNAVAILABLE";
- const proposal={id:operationId,digest:"a".repeat(64),sourceSequence:1,kind:"product.content.localize",goalSummary:"整理描述与卖点",taskSelection:{subject:{kind:"own_product",id:operationId,catalogVersion:"3",publicationId:"effective-publication"},capability:"product.content.localize",parameters:{targetLanguage:"en-US",description:true,sellingPoints:true}},detailsAvailable:true,titleProfileReady:false,executionProfileReady:true,executionAuthorized:true,humanReviewRequired:true,usageOnly,maximumTokens:6000,maximumCostMicros:1000,currency:"CNY",maximumSteps:8,maximumModelCalls:3,maximumRuntimeSeconds:60,...(!usageOnly&&{estimatedMicropoints:"1200000",maximumMicropoints:"2000000"})};
+ const proposal={id:operationId,digest:"a".repeat(64),sourceSequence:1,kind:"product.content.localize",goalSummary:"整理描述与卖点",taskSelection:{subject:{kind:"own_product",id:operationId,catalogVersion:"3",publicationId:"effective-publication"},capability:"product.content.localize",parameters:{targetLanguage:"en-US",description:true,sellingPoints:true}},detailsAvailable:true,titleProfileReady:false,executionProfileReady:true,executionAuthorized:true,humanReviewRequired:true,providerId:"provider",modelId:"execution-B",usageOnly,maximumTokens:6000,maximumCostMicros:1000,currency:"CNY",maximumSteps:8,maximumModelCalls:3,maximumRuntimeSeconds:60,...(!usageOnly&&{estimatedMicropoints:"1200000",maximumMicropoints:"2000000"})};
  fixture.request.mockImplementation(async({route})=>{if(route==="conversation-read")return {conversation,messages:[{ID:operationId,Sequence:1,Author:"USER",Content:"需求",CreatedAt:conversation.CreatedAt}],proposals:[proposal],before:""};throw new AIWorkbenchError("OUTCOME_UNKNOWN")});
  render(tree());expect(await screen.findByRole("button",{name:"确认并创建任务"})).toBeEnabled();
  expect(screen.queryByRole("link",{name:"设为定时任务"})).toBeNull();expect(fixture.request.mock.calls.some(([input])=>input.route==="schedule-availability")).toBe(false);
  expect(screen.getByText("en-US · 描述、卖点")).toBeVisible();
  expect(screen.queryByText("卖点条数")).not.toBeInTheDocument();
  expect(screen.getByText("模型规划不会直接修改商品。")).toBeVisible();
- const historicalDetail=usageOnly?screen.getByText(/企业自有，不消耗硕米 AI 点数/):screen.getByText("2 AI 点");
- expect(historicalDetail).not.toBeVisible();
- fireEvent.click(screen.getByText("查看执行详情"));expect(historicalDetail).toBeVisible();
- expect(screen.getByRole("button",{name:"确认并创建任务"})).toBeEnabled();
- fireEvent.click(screen.getByText("查看执行详情"));expect(historicalDetail).not.toBeVisible();
+ expect(screen.getByText(/execution-B/)).toBeVisible();
+ expect(screen.getByText(usageOnly?/企业自有账号.*直接向服务商付费/:/平台模型.*当前企业.*AI 点数/)).toBeVisible();
+ if(!usageOnly){
+   const historicalDetail=screen.getByText("2 AI 点");
+   expect(historicalDetail).not.toBeVisible();
+   fireEvent.click(screen.getByText("查看执行详情"));expect(historicalDetail).toBeVisible();
+   expect(screen.getByRole("button",{name:"确认并创建任务"})).toBeEnabled();
+   fireEvent.click(screen.getByText("查看执行详情"));expect(historicalDetail).not.toBeVisible();
+ }
  expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST")).toHaveLength(0);
  expect(screen.queryByText(/6000 tokens|1000 μCNY|3 次模型调用/)).not.toBeInTheDocument();
  fixture.context.aiWorkbenchExecutionReadiness="NEEDS_CONFIGURATION";
@@ -5687,7 +5703,10 @@ it.each([true,false])("prepares cold configured follow-up only on send; availabl
    throw Error("unexpected");
  });
  render(tree());
- expect(await screen.findByText(/发送时会自动核对当前模型的官方资料/)).toBeVisible();
+ const notice=await screen.findByText(/发送时会自动核对当前模型的官方资料/);
+ expect(notice).toBeVisible();
+ expect(notice).toHaveTextContent(/企业自有模型.*最近六轮/);
+ expect(notice).toHaveTextContent(/平台模型不会引用之前的问答/);
  expect(prepared).toBe(false);
  const input=screen.getByLabelText("需求");
  fireEvent.change(input,{target:{value:"下一步做什么"}});

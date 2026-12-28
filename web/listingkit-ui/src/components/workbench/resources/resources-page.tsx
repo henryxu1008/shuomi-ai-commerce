@@ -12,7 +12,6 @@ import { ConsoleState } from "../console/console-page";
 import { EntitlementsOverview } from "../commercial/commercial-views";
 import { EnterpriseResources } from "../commercial/enterprise-resources";
 import { AccountShell } from "../account/account-shell";
-import { MemberPointLimits } from "./member-point-limits";
 import { MemberResources } from "./member-resources";
 import { EnterpriseStorage } from "./enterprise-storage";
 import { resourcePurchaseHref, storagePurchaseId } from "../commercial/resource-catalog-display";
@@ -42,7 +41,6 @@ function ScopedResources({ scope, userId, organizationId, sequence, canManage, c
     <section className={styles.section} aria-labelledby="member-allowances">
       <h2 id="member-allowances" tabIndex={-1} className={styles.sectionTitle}>成员资源与额度</h2>
       <MemberResources userId={userId} organizationId={organizationId} sequence={sequence} canManage={canManage} />
-      <MemberPointLimits userId={userId} organizationId={organizationId} sequence={sequence} canManage={canManage} />
     </section>
     <section className={styles.section} aria-labelledby="store-and-source">
       <h2 id="store-and-source" className={styles.sectionTitle}>店铺服务与源账号</h2>

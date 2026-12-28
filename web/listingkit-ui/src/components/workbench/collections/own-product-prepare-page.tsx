@@ -12,7 +12,7 @@ import {readCollectionItem,readCollectionBatch,type CollectionScope} from "@/lib
 import {listSupplySources,type SupplyIntent} from "@/lib/api/supply-chain";
 import {completionDraftHref} from "@/lib/contracts/completion-draft-navigation";
 import {transferInputSchema,transferReceiptSchema,type SupplyPreparation} from "@/lib/contracts/supply-chain";
-import type {CollectionDetail} from "@/lib/contracts/product-collection";
+import {canTransferItem,type CollectionDetail} from "@/lib/contracts/product-collection";
 import {useListingCommand} from "../listing/use-listing-command";
 import {ListingCommandFeedback} from "../listing/command-feedback";
 import {skillLaunchHref,skillLaunchMatches,type SkillLaunchInput,type SkillLaunch} from "@/lib/contracts/skill-launch";
@@ -72,7 +72,7 @@ function ScopedPrepare({scope,itemId,launch}:{scope:CollectionScope;itemId:strin
    // The aggregate version precedes the displayed snapshot. The existing
    // transfer CAS rejects every edit/move/archive after this batch read.
    const detail=await readCollectionItem(scope,itemId,controller.signal);
-   if(detail.item.source.kind!=="own"||detail.item.batchId!==batch.id||!batch.supplyTransferSupported)throw new Error("Collection changed");
+   if(detail.item.source.kind!=="own"||detail.item.id!==itemId||batch.id!==first.item.batchId||!canTransferItem(batch,detail.item))throw new Error("Collection changed");
    if(live){setBasis({detail,batch});setLoadError(false)}
   })().catch(()=>{if(live)setLoadError(true)}).finally(()=>{if(live)setLoading(false)});
   return()=>{live=false;controller.abort()};

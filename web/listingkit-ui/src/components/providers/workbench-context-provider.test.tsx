@@ -46,6 +46,7 @@ function ContextProbe() {
       <p>organization:{context.effectiveOrganization?.name ?? "none"}</p>
       <p>roles:{context.roles.join(",") || "none"}</p>
       <p>enterprise-funding:{String(context.effectiveOrganization?.capabilities?.storeServiceEnterpriseFunding === true)}</p>
+      <p>analysis:{String(context.imageAnalysisAvailable)}</p>
       <p>selection:{String(context.selectionRequired)}</p>
       <p>switching:{String(context.isSwitching)}</p>
       <button onClick={() => context.switchOrganization("org-b")}>switch</button>
@@ -109,6 +110,17 @@ function createQueryClient() {
 }
 
 describe("WorkbenchContextProvider", () => {
+  it("drops single-image availability when the next organization has no such flag", async () => {
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ ...ORG_A_CONTEXT, imageAnalysisAvailable: true }))
+      .mockResolvedValueOnce(Response.json(ORG_B_CONTEXT)));
+    renderProvider();
+    expect(await screen.findByText("analysis:true")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "switch" }));
+    expect(await screen.findByText("organization:星海贸易")).toBeVisible();
+    expect(screen.getByText("analysis:false")).toBeVisible();
+  });
+
   it.each(["same", "organization", "role", "user", "new key"])("reconciles the persisted template scope on first load: %s", async change => {
     vi.stubGlobal("crypto", webcrypto);
     const permissions = ["workbench.agent.configure"];
@@ -184,7 +196,7 @@ describe("WorkbenchContextProvider", () => {
     vi.stubGlobal("fetch",vi.fn<typeof fetch>().mockResolvedValue(Response.json(ORG_A_CONTEXT)));
     function PendingProbe(){
       const context=useWorkbenchContext();
-      return <><p>pending:{context.pendingSupplyIntent?.key??"none"}</p><p>ready:{String(context.supplyIntentReady)}</p><button onClick={()=>expect(context.setPendingSupplyIntent({...prior,key:importIds.base})).toBe(false)}>new save</button></>;
+      return <><p>pending:{context.pendingSupplyIntent?.key??"none"}</p><p>ready:{String(context.supplyIntentReady)}</p><button onClick={()=>expect(context.setPendingSupplyIntent({...prior,key:importIds.base},null)).toBe(false)}>new save</button></>;
     }
     try{
       render(<QueryClientProvider client={createQueryClient()}><WorkbenchContextProvider><PendingProbe/></WorkbenchContextProvider></QueryClientProvider>);

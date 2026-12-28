@@ -2,8 +2,8 @@ import {readFileSync} from "node:fs";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {proxyModelRoutePricing} from "./model-route-pricing-proxy";
 
-it("keeps strict commerce action tests in the existing enterprise test owner",async()=>{
- const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",model="future-business-model",key="70c77e2d-929d-4afb-87fc-23962790c619",ability="commerce-action-v1";
+it.each(["commerce-action-v1","commerce-action-v2"])("only admits the current commerce protocol on the platform (%s)",async ability=>{
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",model="future-business-model",key="70c77e2d-929d-4afb-87fc-23962790c619";
  const headers={"Idempotency-Key":key,"X-Expected-Member-ID":"m"},target={connectionId,model,modelVersion:"v1",credentialRevision:"2",ability};
  const offer={modelVersion:"v1",id:"oaip-offer-a2ff6319-fdb7-8c55-9fa6-c7c16c0048d1",quoteToken:"1".repeat(19)+"."+"2".repeat(19)+"."+"a".repeat(64),quoteExpires:new Date(Date.now()+30000).toISOString()};
  const body={model,modelVersion:"v1",credentialRevision:"2",ability,expectedMemberId:"m",offerId:offer.id,quoteToken:offer.quoteToken};
@@ -12,9 +12,21 @@ it("keeps strict commerce action tests in the existing enterprise test owner",as
  const path=(family:string)=>"/"+family+"/"+connectionId+"/text-test";
  const get=(family:string,receipt=false)=>proxyModelRoutePricing(request(undefined,headers,path(family)+"?model="+model+"&"+(receipt?"requestKey":"offerKey")+"="+key+"&ability="+ability,"GET"),"token","maintainer");
  const post=(family:string)=>proxyModelRoutePricing(request(body,headers,path(family)),"token","maintainer");
- expect((await get("platform-channels")).status).toBe(400);
- expect((await post("platform-channels")).status).toBe(400);
- expect(fetch).not.toHaveBeenCalled();
+ if(ability==="commerce-action-v1"){
+  expect((await get("platform-channels")).status).toBe(400);
+  expect((await post("platform-channels")).status).toBe(400);
+  expect(fetch).not.toHaveBeenCalled();
+ }else{
+  fetch.mockResolvedValueOnce(Response.json({...context,result:{...target,status:"ready",offer}}));
+  expect((await get("platform-channels")).status).toBe(200);
+  const paid={...context,requestKey:key,result:{...target,status:"verified",currency:"USD",costMicros:30,usage:{input:24,output:6,total:30}}};
+  fetch.mockResolvedValueOnce(Response.json(paid));
+  expect((await post("platform-channels")).status).toBe(200);
+  fetch.mockResolvedValueOnce(Response.json(paid));
+  expect((await get("platform-channels",true)).status).toBe(200);
+  expect(fetch).toHaveBeenCalledTimes(3);
+  fetch.mockClear();
+ }
  fetch.mockResolvedValueOnce(Response.json({...context,result:{...target,status:"ready",offer}}));
  expect((await get("managed-channels")).status).toBe(200);
  const known={...target,status:"failed",reason:"probe_reply_unverified",currency:"USD",costMicros:30,usage:{input:24,output:6,total:30}};
@@ -128,6 +140,16 @@ it.each(["platform-channels","managed-channels"])("bounds %s text-test quotes, s
  expect(new Headers(fetch.mock.calls[1][1].headers).get("Idempotency-Key")).toBe(key);
  fetch.mockResolvedValueOnce(Response.json(receipt));
  expect(await (await get(original)).json()).toEqual(receipt);
+ const linked={...receipt,result:{...receipt.result,enterprisePrice:"automatic",nextModelVersion:"registered-v2"}};
+ fetch.mockResolvedValueOnce(Response.json(linked));
+ expect((await get(original)).status).toBe(502);
+ fetch.mockResolvedValueOnce(Response.json(linked));
+ expect(await (await post()).json()).toEqual(family==="platform-channels"?linked:{code:"OUTCOME_UNKNOWN"});
+ const skipped={...context,result:{...target,status:"unavailable",reason:"already-verified"}};
+ fetch.mockResolvedValueOnce(Response.json(skipped));
+ expect(await (await get(quote)).json()).toEqual(skipped);
+ fetch.mockResolvedValueOnce(Response.json({...skipped,requestKey:key}));
+ expect((await get(original)).status).toBe(502);
  for(const extra of [{model:"other"},{modelVersion:"changed"},{credentialRevision:"3"},{response:"private"},{usage:undefined},{usage:{input:17,output:2,total:20}}]){
   fetch.mockResolvedValueOnce(Response.json({...receipt,result:{...receipt.result,...extra}}));
   expect(await (await post()).json()).toEqual({code:"OUTCOME_UNKNOWN"});
@@ -163,6 +185,36 @@ it("keeps large classified platform lists readable without lifting detail limits
  fetch.mockResolvedValueOnce(response);
  const data=await modelRouteRequest({userId:"maintainer",organizationId:list.organizationId},path,platformChannelList);
  expect(data.channels[63].modelAbilities).toHaveLength(32);
+});
+
+it("keeps a verified enterprise test separate from selection and public document readiness",async()=>{
+ const organizationId="org-a",connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const channel={organizationId,connectionId,provider:"openai",channel:"openai-direct",region:"global",account:"default",
+  revision:"1",keyPresent:true,enabled:true,models:[],baseUrl:"https://api.openai.com/v1",
+  registration:{organizationId,connectionId,template:"openai-mini-v1",name:"OpenAI",revision:"1"}};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const read=(model:object,provider:object={})=>{
+  const textProviders={[connectionId]:{currency:"USD",maxCostMicros:10000,revision:"draft",canRegister:true,commerceActionTestEnabled:true,
+   models:[{model:"future",version:"draft",credentialRevision:"1",ready:false,...model}],...provider}};
+  fetch.mockResolvedValueOnce(Response.json({organizationId,channels:[channel],bindings:[],bindingTemplates:[],
+   canSave:true,canRename:true,canAttach:true,modelQueryTargets:null,textProviders}));
+  return proxyModelRoutePricing(request(undefined,{},"/managed-channels","GET"),"token","maintainer");
+ };
+ const pending={commerceActionVerified:true,commerceDocumentsPending:true},current={...pending,commerceActionCurrent:true};
+ for(const row of [pending,current,{...pending,commerceCapacityVerified:true},{...current,ready:true,textReplyReused:true}]){
+  const response=await read(row);
+  expect(response.status).toBe(200);
+  expect((await response.json()).textProviders[connectionId].models[0]).toMatchObject(row);
+ }
+ expect((await read(current,{commerceActionTestOnly:true})).status).toBe(200);
+ expect((await read(current,{commerceActionTestEnabled:undefined})).status).toBe(502);
+ for(const row of [{commerceDocumentsPending:true},{commerceActionCurrent:true},{commerceCapacityVerified:true},
+  {...pending,ready:true,textReplyReused:true},{...current,textReplyReused:true},{...current,commerceDocumentsPending:"yes"},
+  {...current,privateDetails:"hidden"}]){
+  const response=await read(row);
+  expect(response.status).toBe(502);
+  expect(await response.json()).toEqual({code:"UNAVAILABLE"});
+ }
 });
 
 it("reads a large managed channel list without lifting unrelated limits",async()=>{
@@ -717,8 +769,9 @@ it("projects and binds acquisition title approval receipts without exposing cred
 });
 
 it("reads unified title selections and validates the separate settings state only for the title row",async()=>{
- const purpose="product.title",row={purpose,category:"text",specified:true,separateTitleSettings:true};
  const reference={id:"model",version:"v1"},option={reference,category:"text",channel:"openai-direct",model:"title",ready:true,quote:"offer"};
+ const separateTitleSettings={optimization:{specified:true,current:option},generation:{specified:false}};
+ const purpose="product.title",row={purpose,category:"text",specified:true,separateTitleSettings};
  const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
  const read=(path:string,reply:unknown)=>{
   fetch.mockResolvedValueOnce(Response.json(reply));
@@ -729,6 +782,8 @@ it("reads unified title selections and validates the separate settings state onl
  expect((await read(path,view([row]))).status).toBe(200);
  expect((await read(path+"/options/"+purpose,view([{...row,default:option}],[option]))).status).toBe(200);
  for(const invalid of [{...row,purpose:"product.content.title"},{...row,current:option},{...row,specified:false},
+  {...row,separateTitleSettings:{...separateTitleSettings,generation:{specified:true}}},
+  {...row,separateTitleSettings:{...separateTitleSettings,optimization:{specified:false}}},
   {...row,separateTitleSettings:undefined},{...row,category:"multimodal",specified:false,separateTitleSettings:undefined}]){
   expect((await read(path,view([invalid]))).ok).toBe(false);
  }

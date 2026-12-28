@@ -70,7 +70,8 @@ export type CollectionCommand = z.infer<typeof collectionCommandSchema>;
 export const collectionSourceKindSchema = z.enum(["acquisition", "own", "market", "sds_template", "sds_finished", "amazon_data", "custom_dataset", "shein_us_data"]);
 export type CollectionSourceKind = z.infer<typeof collectionSourceKindSchema>;
 export const collectionBatchSchema = z.object({ id: collectionID, name, kind: z.enum(["acquisition", "own", "manual", "market", "sds_template", "sds_finished", "amazon_data", "custom_dataset", "shein_us_data"]),
-  revision, count, supplyTransferSupported:z.boolean(), createdAt: timestamp, archivedAt: timestamp.optional() });
+  revision, count, supplyTransferSupported:z.boolean(),
+  selectableSourceKinds:collectionSourceKindSchema.array().min(1).max(collectionSourceKindSchema.options.length).optional(), createdAt: timestamp, archivedAt: timestamp.optional() });
 export const collectionItemSchema = z.object({ id: collectionID, batchId: collectionID, revision, createdAt: timestamp, archivedAt: timestamp.optional(), title: bytes(2000).optional(), thumbnailUrl: bytes(2048).optional(),
   source: z.object({ productKey: bytes(128).min(1), publicationId: bytes(128).min(1), version,
     kind: collectionSourceKindSchema, operationId: collectionID.optional() }) });
@@ -99,6 +100,16 @@ export const collectionDetailSchema = z.object({ item: collectionItemSchema, pro
 }), sourceQuotes:sourceQuotesSchema.optional(), adoptedSheinPreviewAvailable:z.literal(true).optional() }).refine(value=>value.sourceQuotes?.state!=="available"||(value.sourceQuotes.publicationId===value.item.source.publicationId&&value.sourceQuotes.version===value.item.source.version));
 export type CollectionBatch = z.infer<typeof collectionBatchSchema>;
 export type CollectionItem = z.infer<typeof collectionItemSchema>;
+
+// The collection owner projects the eligible kinds only for mixed batches.
+// The transfer transaction still verifies the selected originals and revision.
+export function canStartTransfer(batch:CollectionBatch) {
+  return !batch.archivedAt && batch.count!==0 && (batch.supplyTransferSupported || !!batch.selectableSourceKinds?.length);
+}
+export function canTransferItem(batch:CollectionBatch,item:CollectionItem) {
+  return !item.archivedAt && item.batchId===batch.id && canStartTransfer(batch) &&
+    (batch.supplyTransferSupported || !!batch.selectableSourceKinds?.includes(item.source.kind));
+}
 export type CollectionDetail = z.infer<typeof collectionDetailSchema>;
 const ownHistoryItem=collectionItemSchema.refine(item=>item.source.kind==="own");
 const ownVersion=z.object({version,publicationId:collectionID,savedAt:timestamp,title:bytes(2000)});

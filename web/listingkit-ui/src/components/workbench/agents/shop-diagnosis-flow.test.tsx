@@ -63,7 +63,7 @@ beforeEach(() => {
     "fetch",
     vi.fn(async (url, init) => {
       const path = String(url);
-      if (path.endsWith("/operations-cockpit/capabilities"))
+      if (path.includes("/operations-cockpit/capabilities?"))
         return Response.json({
           access: {
             goalsRead: false,
@@ -831,4 +831,67 @@ it("rechecks the original diagnosis on a failed lookup before allowing an unstar
  fireEvent.click(clear);
  expect(JSON.stringify(localStorage)).not.toContain(writes[1].key);
  expect(writes).toHaveLength(2);
+});
+
+it("selects store 501 on page six and retains only the authorized selection when paging back", async () => {
+  const original = fetch;
+  const requests: string[] = [];
+  vi.stubGlobal("fetch",vi.fn(async (url, init) => {
+    const path = String(url);
+    if (!path.includes("/operations-cockpit/capabilities")) return original(url, init);
+    requests.push(path);
+    const page = Number(new URL(path,"https://app.test").searchParams.get("storePage"));
+    const result = await (await original("/operations-cockpit/capabilities?storePage=6")).json();
+    if (!page || page === 6) return Response.json(result);
+    return Response.json({...result,nextStorePage:page+1, stores:Array.from({length:100},(_,i)=>({
+      ...result.stores[0], id:"88888888-8888-4888-8888-"+String(page*100+i).padStart(12,"0"), name:"其他店 "+i,
+    }))});
+  }));
+  show();
+  for(let page=1;page<=5;page++){
+    const next = await screen.findByRole("button",{name:"下一页店铺"});
+    await waitFor(()=>expect(next).toBeEnabled());
+    fireEvent.click(next);
+  }
+  await screen.findByRole("option",{name:/测试店铺/});
+  fireEvent.change(screen.getByLabelText("店铺"),{target:{value:id}});
+  fireEvent.click(screen.getByRole("button",{name:"上一页店铺"}));
+  await waitFor(()=>expect(requests.at(-1)).toContain("capabilities?storeId="+id));
+  await waitFor(()=>expect(screen.getByLabelText("店铺")).toHaveValue(id));
+  expect(requests.some(path=>path.endsWith("capabilities"))).toBe(false);
+  expect(writes).toHaveLength(0);
+});
+
+it.each(["denied","disabled"])("hides the original completed advice and facts when off-page access is %s",async reason=>{
+ const base=fetch;
+ const fact={id:"fact:"+"d".repeat(64),path:"financial.revenue",value:"12345"};
+ const past = {
+   runId:id,contextId:id,requestKey:other,phase:"human_review_required",revision:"2",
+   configurationSnapshotRef:{Kind:"agent-configuration-v1",ID:id,Digest:"a".repeat(64)},
+   modeSnapshotRef:{Kind:"agent-execution-mode-v1",ID:other,Digest:"b".repeat(64)},
+   executionMode:"read_only",modeRevision:"0",goalSummary:"原店铺的诊断目标",validated:true,unresolved:[],
+   tokens:10,costMicros:10,currency:"CNY",usageStatus:"observed",
+   inspection:{ref:{StoreID:id, StartDate:"2026-10-01", EndDate:"2026-10-07",EvidenceDigest:inspectedDigest},facts:[fact],missing:[]},
+   proposal:{overview:"原店铺建议",recommendations:[{advice:"核对原店铺收入",evidenceIds:[fact.id]}]},
+ };
+ vi.stubGlobal("fetch",vi.fn(async (url,init)=>{
+   const path=String(url);
+   if(path.includes("/recent-runs"))return Response.json({items:[{runId:id,operationId:id,requestKey:other,
+     contextKind:"shop-operations-diagnosis-v1",productKey:"",targetPlatform:"business",phase:past.phase,revision:"2",startedAt:"2026-10-14T00:00:00Z"}],nextCursor:""});
+   if(path.endsWith("/contexts/"+id+"/runs/"+other))return Response.json(past);
+   if(!path.includes("capabilities?"))return base(url,init);
+   const caps=await (await base(url,init)).json();
+   if(path.endsWith("storePage=1"))return Response.json({...caps,nextStorePage:2});
+   if(path.endsWith("storePage=2"))return Response.json({...caps,stores:[{...caps.stores[0],id:other}]});
+   return reason==="denied"?Response.json({code:"FORBIDDEN"},{status:403}):Response.json({...caps,stores:[{...caps.stores[0],status:"disabled"}]});
+ }));
+ show({...entry,canReadRuns:true});
+ fireEvent.click(await screen.findByRole("button",{name:new RegExp(id)}));
+ await screen.findByText("核对原店铺收入");
+ fireEvent.click(screen.getByRole("button",{name:"下一页店铺"}));
+ await waitFor(()=>expect(vi.mocked(fetch).mock.calls.some(([url])=>String(url).endsWith("capabilities?storeId="+id))).toBe(true));
+ await waitFor(()=>expect(screen.queryByText("核对原店铺收入")).not.toBeInTheDocument());
+ expect(screen.queryByText(/原店铺的诊断目标|原店铺建议/)).not.toBeInTheDocument();
+ expect(screen.queryByRole("link",{name:"查看保存商品"})).not.toBeInTheDocument();
+ expect(writes).toHaveLength(0);
 });

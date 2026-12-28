@@ -16,6 +16,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/commercetoolauth"
 	runstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research"
@@ -101,6 +102,87 @@ func (a *aiWorkbenchApplication) attachCommerceGoals(models *CommerceGoalModels,
 		return err
 	}
 	a.commerceGoals = &commerceGoalApplication{models: *models, gateway: gateway, store: store}
+	if models.governed && models.dynamic {
+		routes := a.fullCommerceRouteOwner()
+		if a.commerceGoalRuntime != nil {
+			routes = a.commerceGoalRuntime.routes
+		}
+		if routes != nil {
+			if catalog, ok := routes.Catalog.(*qualified.SharedCatalog); ok && catalog != nil && catalog.Platform != nil {
+				catalog.Platform.ConfirmChatReply = a.confirmChatReply
+			}
+		}
+	}
+	return nil
+}
+
+// Only the existing message run owner can distinguish the final text from
+// a tool decision on this shared route. Never return any message contents.
+func (a *aiWorkbenchApplication) confirmChatReply(ctx context.Context, f aicapability.InvocationRecord) (bool, error) {
+	if !a.configuredCommerceChat(f.TenantID) || !f.ValidCommerceGoalBinding() || f.BillingMode != aicapability.ModelUsageOnly || f.PromptKey != aicapability.CommerceDecisionSchemaV2 || f.Outcome != aicapability.InvocationSucceeded || !f.UsageKnown {
+		return false, nil
+	}
+	scope := agent.Scope{OrganizationID: f.TenantID, ActorID: f.UserID}
+	var found bool
+	var run agent.Record
+	err := a.commerceGoals.store.VisitMessageGoalRuns(ctx, scope, f.MemberID, []string{f.AgentRunID}, func(r agent.Record) {
+		found, run = true, r
+	})
+	// This bounded reader skips missing, mismatched or unreadable records.
+	// An unknown result must not be treated as permission for a paid retry.
+	if err != nil || !found {
+		return false, aiworkbench.ErrUnavailable
+	}
+	if !commercegoal.FinalChatReply(run, f) {
+		return false, nil
+	}
+	err = a.verifyDeliveredReply(ctx, run, f)
+	return err == nil, err
+}
+
+// A finished agent can still fail before Chat commits the assistant message.
+// Read the original pair after closing the run cursor. Do not expose either text.
+func (a *aiWorkbenchApplication) verifyDeliveredReply(ctx context.Context, run agent.Record, f aicapability.InvocationRecord) error {
+	b := run.State.Request.Binding
+	scope := aiworkbench.Scope{OrganizationID: f.TenantID, ActorID: f.UserID}
+	c, user, delivered, err := a.store.VerifiedPlainReply(ctx, scope, b.MessageGoal.ConversationID, b.ContextID, f.MemberID)
+	if err != nil || c.Scope != scope || c.MemberID != f.MemberID || c.State != aiworkbench.PlanningComplete || c.WorkScope.PlainReply != aiworkbench.PlainReplyVersion {
+		return aiworkbench.ErrUnavailable
+	}
+	p, ok := aiworkbench.DecodeCommerceGoalProfile(c.ModelProfile)
+	id := agent.ExecutionIdentity{OrganizationID: f.TenantID, ActorID: f.UserID, MemberID: f.MemberID}
+	if !ok || !configuredCommerceProfile(p) || !p.MatchesMessageRoute(c.WorkScope, id, c.ConversationID) ||
+		p.Revision != f.ConfigurationVersion || p.Model.ClientName != f.RoutingKey || p.Model.ModelID != f.ModelID ||
+		p.Model.CredentialVersion != f.CredentialReference || p.Model.OutputSchemaVersion != f.PromptKey || p.Model.PromptVersion != f.PromptVersion {
+		return aiworkbench.ErrUnavailable
+	}
+	project, ok := goalProject(c.FrozenScope, p)
+	history := []aiworkbench.Message{{ID: c.UserMessageID, Author: aiworkbench.AuthorUser, Content: user}}
+	if c.WorkScope.HistoryStartSequence != c.SourceSequence {
+		prefix, original, err := a.store.HistoryForCommand(ctx, scope, c.IdempotencyKey)
+		if err != nil || len(prefix) < 3 || original.TerminalDigest != c.TerminalDigest ||
+			original.UserMessageID != c.UserMessageID || original.MemberID != f.MemberID ||
+			original.InputHash != c.InputHash || prefix[len(prefix)-1].Content != user ||
+			!p.AllowsOrdinaryHistory(c.WorkScope, id, c.ConversationID) {
+			return aiworkbench.ErrUnavailable
+		}
+		history = prefix
+	}
+	if !ok || project != b.MessageGoal.ProjectID || run.State.Request != commercegoal.Request(c.UserMessageID, b, user, p.Limits, p.Model) ||
+		c.InputHash != p.InputDigest(*c.FrozenScope, c.PlannerInvocationID, history) {
+		return aiworkbench.ErrUnavailable
+	}
+	result, ok := goalresult.FromRecord(run)
+	if !ok {
+		return aiworkbench.ErrUnavailable
+	}
+	terminal, err := commercePlainTerminal(p, run, result)
+	if delivered.DirectReplyBinding != "" && goalresult.SettledInlineReply(run) {
+		terminal.DirectReplyBinding = c.DirectReplyBinding()
+	}
+	if err != nil || terminal != delivered {
+		return aiworkbench.ErrUnavailable
+	}
 	return nil
 }
 
@@ -320,8 +402,8 @@ func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiwork
 		return refusal, governed.ErrNotDispatched
 	}
 	models := a.commerceGoals.models
-	if profile.Qualified() {
-		prior = nil // ordinary task consent does not include earlier conversations
+	if profile.Qualified() && len(prior) > 0 && (!models.dynamic || c.DirectReplyBinding() == "") {
+		return refusal, governed.ErrNotDispatched
 	}
 	localDiscovery := a.configuredCommerceChat(c.Scope.OrganizationID) && configuredCommerceProfile(profile) && c.WorkScope.CommerceGoalRouteRevision != ""
 	gateway := goalToolAccess{app: a, authority: auth, localDiscovery: localDiscovery}
@@ -410,6 +492,15 @@ func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiwork
 	if asks {
 		return aiworkbench.PlanTerminal{AssistantText: question, Mode: aiworkbench.PlanClarify}, nil
 	}
+	terminal, err := commercePlainTerminal(profile, run, result)
+	if err == nil && models.dynamic && !terminal.CommerceGoalRef && goalresult.SettledInlineReply(run) {
+		terminal.DirectReplyBinding = c.DirectReplyBinding()
+	}
+	return terminal, err
+}
+
+func commercePlainTerminal(profile CommerceGoalProfile, run agent.Record, result goalresult.Result) (aiworkbench.PlanTerminal, error) {
+	var refusal aiworkbench.PlanTerminal
 	if strings.ContainsRune(result.Text, 0) || result.ListingSuggested && result.RevisionHint != "" || result.RevisionHint != "" && !slices.Contains(aiworkbench.PlainRevisionHints(), result.RevisionHint) {
 		return refusal, governed.ErrOutcomeUnknown
 	}

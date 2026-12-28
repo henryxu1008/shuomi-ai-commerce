@@ -22,6 +22,55 @@ func ownedTestFixture() ai.InvocationRecord {
 	return f
 }
 
+func TestStrictPlatformReceiptIsNotOwnedOrOrdinaryText(t *testing.T) {
+	newFact := func() ai.InvocationRecord {
+		f := textTestFixture()
+		f.ModelID = "new-registered-text"
+		f.MaximumPromptTokens, f.MaximumCompletionTokens = ai.CommerceActionTestInput, ai.CommerceActionTestOutput
+		f.PolicyVersion = ai.PlatformCommerceActionTestPolicy
+		q := f.PlatformVerification.TextTest
+		q.Ability = ai.CommerceActionTestAbilityV2
+		q.PlatformCommerce = &ai.OwnedTextTestEvidence{Template: "registered-text", InferenceSHA: f.PlatformVerification.EndpointSHA, Snapshot: f.ModelID, MaxInput: 272000, SourceSHA: strings.Repeat("b", 64)}
+		q.WorstMicros, _ = ai.TextTestCost(f.MaximumPromptTokens, f.MaximumCompletionTokens, 0, q.InputMicros, q.OutputMicros, q.CachedMicros)
+		return f
+	}
+	f := newFact()
+	require.NoError(t, validateTextTestUsage(f))
+	f.PlatformVerification.TextTest.InputCount = 10
+	initial := invocationRowFromRecord(f)
+	finishTextTest(&f)
+	row := invocationRowFromRecord(f)
+	require.True(t, samePointDispatchMetadata(initial, row))
+	got, err := validateModelFact(row)
+	require.NoError(t, err)
+	require.Equal(t, f.PlatformVerification, got.PlatformVerification)
+	got.PlatformVerification.TextTest.PlatformCommerce.Snapshot = "new-snapshot"
+	require.False(t, samePointDispatchMetadata(initial, invocationRowFromRecord(got)))
+	for _, mutate := range []func(*ai.InvocationRecord, *ai.TextTestEvidence){
+		func(f *ai.InvocationRecord, q *ai.TextTestEvidence) { q.Owned = q.PlatformCommerce },
+		func(f *ai.InvocationRecord, q *ai.TextTestEvidence) { q.PlatformCommerce = nil },
+		func(f *ai.InvocationRecord, q *ai.TextTestEvidence) { q.Ability = "" },
+		func(f *ai.InvocationRecord, q *ai.TextTestEvidence) { q.Ability = ai.CommerceActionTestAbility },
+		func(f *ai.InvocationRecord, q *ai.TextTestEvidence) {
+			q.PlatformCommerce.InferenceSHA = strings.Repeat("c", 64)
+		},
+		func(f *ai.InvocationRecord, q *ai.TextTestEvidence) {
+			q.PlatformCommerce.CommerceCapacity.Snapshot = f.ModelID
+		},
+		func(f *ai.InvocationRecord, q *ai.TextTestEvidence) {
+			f.PolicyVersion = ai.OwnedCommerceActionTestPolicyV2
+		},
+		func(f *ai.InvocationRecord, q *ai.TextTestEvidence) { f.BillingMode = ai.ModelUsageOnly },
+		func(f *ai.InvocationRecord, q *ai.TextTestEvidence) { f.MaximumPromptTokens++ },
+		func(f *ai.InvocationRecord, q *ai.TextTestEvidence) { q.ReplyOK = false },
+	} {
+		bad := newFact()
+		finishTextTest(&bad)
+		mutate(&bad, bad.PlatformVerification.TextTest)
+		require.Error(t, validateTextTestUsage(bad))
+	}
+}
+
 func TestOwnedTextTestEvidenceIsDistinctAndImmutable(t *testing.T) {
 	f := ownedTestFixture()
 	ctx := t.Context()

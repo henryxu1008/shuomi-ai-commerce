@@ -19,6 +19,23 @@ An authorized administrator configures the enterprise Agent and versioned defaul
 
 Original title-only V1 scope, template fields and non-goals: [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/organization-agent-configuration.md#L45-L56). Later specifically admitted content, image, Skill and Workbench increments retain their own scope. This page does not authorize arbitrary AgentDefinition/tool allowlist, credentials, endpoints, autonomous publishing, a second execution/Review/billing/identity owner or legacy migration.
 
+### 1.2 多企业共用工作台时的准入
+
+[#2494](https://github.com/henryxu1008/shuomi-ai-commerce/issues/2494) 仅调整原受限商品内容组合以及 [#2351](https://github.com/henryxu1008/shuomi-ai-commerce/pull/2351) 完整 Chat 动态经营组合的企业数量。专项设计已由独立 scope 与 chat 子代理复核（`17dd37528ec2e2b7a32f47cc015616828ce11c25`），结论为 IMPLEMENTATION_READY。范围由本次用户授权的多企业运行专项限定。现有单企业配置继续按原功能运行，不改试用实例。
+
+**必须满足的范围**
+
+- 沿原部署配置，Product Agent 和 AI Workbench 同时列出相同的 1 至 64 个合法、互异的企业 ID，按集合比较。启动配置、HTTP 装配及 Chat 原规划器采用同一判断。验证重复、空值、超限、错配或越界策略后拒绝错误配置。多企业时，原内容和规划策略须分别覆盖名单中的企业。名单只限定部署范围，不能授予成员、模型或智能体权限。保持原分库角色、Run 库、凭据读取、审计、时间和费用上限。
+- 纯内容配置不能装入图片。内容和图片组合仍要求一个已批准的手动图片消费者。图片名单仍为一家，须属于上述集合且与原受限图片身份一致。专用企业凭据和 POD 继续各自核对该企业及实际依赖。不得从名单顺序、默认企业、预算或其他企业的配置推定图片准入。不得启用额外交付任务、自动规划或新的图片服务。
+- 目录在授权后按本次有效企业生成。列表、详情、启停、模板写入和原键核对、近期运行均由原配置服务校验同一可见范围。图片及 POD 的既有命令、素材、恢复与 worker 沿原单企业边界。不得把商品标题、图像或默认费用分摊到另一家企业。其他已开启的受管用途沿[模型渠道](../ai/platform-model-channels.md)和[调研选品](../research/research-selection-enterprise-owned-text.md)的原资格、权限和启停分别决定。
+- 完整 Chat 的动态经营仍须显式启用，并使用同一规划器、执行器、模型选用和用量服务。按本次企业查询用途及其核验，未配置或失效时不得接管其他企业的普通对话、换模或借用凭据。独立会话模式、原单企业普通回复、专门试点、原有明确操作和人工确认各守原范围。工作范围、原任务和重放遵循[会话合同](ai-workbench-work-scope.md)。
+
+**风险及验证**
+
+共用进程可能混用企业列表首项、在切换身份后保留旧权限，或用同名型号及相同请求键误读其他企业的事实。每次以当前企业和原主体授权，核实成员、选用、执行上限、凭据代次和已冻结来源。撤权或依赖失效停止新派发。只在原范围内读回原键和已记录结果，未知保留原预留，不自动重发。沿原账本按本企业与调用记账。不得复制租户记录或增设运行状态、缓存权威、统一收款方、跨企业回退及新的外部调用。
+
+使用隔离 PostgreSQL、合成身份、原配置和本地模型替身验收。至少两家企业反序配置，验证明确选用、同键并发、撤权、历史恢复、用量归属与未准入企业，覆盖跨企业直接配置图片和恢复请求。独立评审设计及实现，保留真实操作和上线的独立授权。
+
 ## 2. Verified baseline and reuse map
 
 Original baseline code and reuse inventory: [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/organization-agent-configuration.md#L60-L74). Current agentconfig Guard, RunDB, exact snapshot and live permission remain authoritative; provider/Knowledge/Review and source facts stay with their original owners. No source inspection proves deployment or current runtime acceptance.

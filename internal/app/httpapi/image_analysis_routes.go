@@ -9,6 +9,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"net/http"
 	"strings"
@@ -104,7 +105,7 @@ func imageAnalysisRoutes(a *imageAnalysisApplication) []httproute.Descriptor {
 				if action.name == "sources" {
 					v, e := a.describe(ctx, owner.kind, id)
 					if e != nil {
-						writeProductAgentError(c, e)
+						writeImageAnalysisReadError(c, e)
 						return
 					}
 					c.JSON(http.StatusOK, v)
@@ -118,12 +119,12 @@ func imageAnalysisRoutes(a *imageAnalysisApplication) []httproute.Descriptor {
 						return
 					}
 					if _, e := a.currentBinding(ctx, owner.kind, id); e != nil {
-						writeProductAgentError(c, e)
+						writeImageAnalysisReadError(c, e)
 						return
 					}
 					items, next, e := a.parent.configuration.RecentImageAnalysis(ctx, agent.Scope{OrganizationID: i.TenantID, ActorID: i.UserID}, i.EffectiveMemberID, owner.kind, id, cursor, 20, a.parent.store, func(b agent.Binding) error { _, e := a.Authorize(ctx, b); return e })
 					if e != nil {
-						writeProductAgentError(c, e)
+						writeImageAnalysisReadError(c, e)
 						return
 					}
 					c.JSON(http.StatusOK, gin.H{"contextKind": owner.kind, "contextId": id, "items": items, "nextCursor": next})
@@ -202,4 +203,11 @@ func imageAnalysisRoutes(a *imageAnalysisApplication) []httproute.Descriptor {
 		}
 	}
 	return out
+}
+
+func writeImageAnalysisReadError(c *gin.Context, err error) {
+	if errors.Is(err, preparation.ErrForbidden) {
+		err = agentconfig.ErrForbidden
+	}
+	writeProductAgentError(c, err)
 }

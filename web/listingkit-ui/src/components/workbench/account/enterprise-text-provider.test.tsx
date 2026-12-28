@@ -3,6 +3,7 @@ import {cleanup,render,screen,waitFor} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
 import {ManagedModelChannels} from "./managed-model-channels";
+import {ProviderSelectionAvailability} from "./enterprise-text-models";
 import {managedChannels} from "@/lib/contracts/managed-model-channels";
 
 const scope={organizationId:"org-a",userId:"operator"},memberId="member";
@@ -104,7 +105,83 @@ it.each([false,true])("merges enabled fixed text evidence with the same unverifi
  expect(screen.getByRole("button",{name:"文本模型"})).toHaveTextContent("文本模型1");
 });
 
-it.each([true,false])("filters enterprise account and model detail by ability, including the direct model page (directory %s)",async directory=>{
+it.each(["default","content","already","stale","forbidden"])("shows verified model actions in provider detail only for the current candidate (%s)",async state=>{
+ const client=new QueryClient();clients.push(client);
+ const option={model,category:"text",source:"enterprise",billingMode:"usage_only",channel:"openai-direct",channelName:"官方账号",
+  reference:{id:"um-a",version:"owned-v1-"+connectionId+"."+entry.version},ready:true,quote:"quote-a"};
+ const other={...option,reference:{id:"um-other",version:option.reference.version.replace("92ff","12ff")}};
+ const read=vi.fn(async(url:string,init?:RequestInit)=>{
+  if(init?.method==="POST")throw Error("unexpected write");
+  if(url.endsWith("/managed-channels"))return Response.json({...list,textProviders:{[connectionId]:{...provider,models:[{...entry,ready:true,abilities:["text"]}]}}});
+  if(url.endsWith("/enterprise/text-choice"))return Response.json({organizationId,view:{revision:"rev",options:state==="default"?[other,option]:[other]}});
+  if(url.endsWith("/options/product.content.default"))return Response.json({organizationId,view:{revision:"rev",
+   rows:[{category:"text",purpose:"product.content.default",specified:state==="already",current:state==="already"?option:undefined}],
+   options:state==="stale"?[other]:[option]}});
+  return Response.json({organizationId,actorId:scope.userId,memberId,connectionId,model,modelVersion:entry.version,credentialRevision:"1",revision:"NONE",text:true,abilities:[]});
+ });
+ vi.stubGlobal("fetch",read);
+ render(<QueryClientProvider client={client}><ProviderSelectionAvailability value={state==="forbidden"?undefined:{text:true,purposes:true}}>
+  <ManagedModelChannels scope={scope} memberId={memberId} testMemberId={memberId} blocked={false} providerWorkspace activeChannelId={connectionId}
+   onSelect={vi.fn()} onSaved={vi.fn()} onCredentials={vi.fn()}/></ProviderSelectionAvailability></QueryClientProvider>);
+ await screen.findByText(/文字回复测试通过/);
+ if(state==="default")expect(await screen.findByRole("button",{name:"设为默认文本模型"})).toBeEnabled();
+ else if(state==="forbidden"){
+  expect(read.mock.calls.some(([url])=>url.includes("/enterprise/"))).toBe(false);
+  expect(screen.queryByRole("link",{name:"按业务选用"})).toBeNull();
+ }else{
+  expect(await screen.findByText(/暂不能设为企业默认/)).toBeVisible();
+  expect(screen.queryByRole("button",{name:"设为默认文本模型"})).toBeNull();
+  if(state==="content"){
+   const link=await screen.findByRole("link",{name:"设为商品内容默认"});
+   expect(new URL(link.getAttribute("href")!,location.href).searchParams.get("ability")).toBe("content");
+  }else{
+   if(state==="already")expect(await screen.findByText(/已是商品内容默认/)).toBeVisible();
+   expect(screen.queryByRole("link",{name:"设为商品内容默认"})).toBeNull();
+  }
+ }
+ expect(read.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+});
+
+it("uses the same ability counts and list on commerce accounts, narrows search and links only verified abilities",async()=>{
+ const client=new QueryClient();clients.push(client);
+ const user=userEvent.setup();
+ const models=[{...entry,abilities:["text"]},{...entry,model:"image-alone",version:"v2",abilities:["generation","editing"]},
+  {...entry,model:"unknown",version:"v3"}];
+ const read=vi.fn(async(url:string,init?:RequestInit)=>{
+  if(init?.method==="POST")throw Error("unexpected write");
+  if(url.endsWith("/managed-channels"))return Response.json({...list,textProviders:{[connectionId]:{...provider,revision:"v3",commerceActionTestEnabled:true,models}}});
+  const name=new URL(url,"https://example.invalid").searchParams.get("model");
+  return Response.json({organizationId,actorId:scope.userId,memberId,connectionId,model:name,
+   modelVersion:models.find(m=>m.model===name)?.version,credentialRevision:"1",revision:"NONE",text:name===model,
+   abilities:name==="image-alone"?["generation","editing"].map(ability=>({ability,verified:ability==="generation",organizations:[],imageMicros:120000,currency:"CNY"})):[]});
+ });
+ vi.stubGlobal("fetch",read);
+ render(<QueryClientProvider client={client}><ProviderSelectionAvailability value={{text:true,purposes:true}}>
+  <ManagedModelChannels scope={scope} memberId={memberId} testMemberId={memberId}
+   providerWorkspace activeChannelId={connectionId} onSelect={vi.fn()} blocked={false} onSaved={vi.fn()} onCredentials={vi.fn()}/>
+ </ProviderSelectionAvailability></QueryClientProvider>);
+ const text=await screen.findByRole("button",{name:"文本模型"});
+ await user.click(text);
+ expect(text).toHaveTextContent("文本模型1");
+ expect(screen.queryByRole("article",{name:"image-alone"})).toBeNull();
+ expect(screen.queryByRole("article",{name:"unknown"})).toBeNull();
+ expect(await screen.findByText(/共用 Chat/)).toBeVisible();
+ await user.click(screen.getByRole("button",{name:"全部模型"}));
+ const search=screen.getByRole("searchbox",{name:"查找已添加模型"});
+ await user.type(search,"IMAGE");
+ expect(screen.queryByRole("article",{name:model})).toBeNull();
+ expect(screen.queryByRole("button",{name:"测试经营动作协议"})).toBeNull();
+ const link=await screen.findByRole("link",{name:"设置图片生成"});
+ expect(new URL(link.getAttribute("href")!,location.href).searchParams.get("ability")).toBe("generation");
+ expect(screen.queryByRole("link",{name:"设置图片编辑"})).toBeNull();
+ await user.type(search,"-none");
+ expect(screen.getByText("没有匹配的型号。")).toBeVisible();
+ await user.clear(search);
+ expect(screen.getByRole("article",{name:model})).toBeVisible();
+ expect(read.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+});
+
+it.each([true,false])("filters the enterprise detail cards while keeping the complete model test plan (directory %s)",async directory=>{
  const client=new QueryClient();clients.push(client);
  const user=userEvent.setup(),next="future-mixed",unknown="future-other",version="version-3";
  const models=[{...entry,abilities:["text"]},{...entry,model:unknown,version:"version-2",abilities:[]},
@@ -122,14 +199,16 @@ it.each([true,false])("filters enterprise account and model detail by ability, i
   blocked={false} onSaved={vi.fn()} onCredentials={vi.fn()}/></QueryClientProvider>);
  await user.click(await screen.findByRole("button",{name:/^图片编辑/}));
  if(directory)await user.click(screen.getByRole("button",{name:/OpenAI 官方/}));
- expect(await screen.findByRole("button",{name:"测试图片编辑"})).toBeVisible();
- expect(screen.queryByRole("button",{name:"测试图片生成"})).toBeNull();
- expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
+ const button=await screen.findByRole("button",{name:"测试模型"});
+ expect(button).toHaveAccessibleDescription(/回复 OK.*生成 1 张测试图.*编辑 1 张测试图/);
+ expect(screen.getByRole("region",{name:"图片编辑"})).toBeVisible();
+ expect(screen.queryByRole("region",{name:"图片生成"})).toBeNull();
  expect(screen.queryByRole("article",{name:model})).toBeNull();
  expect(screen.queryByRole("article",{name:unknown})).toBeNull();
  await user.click(screen.getByRole("button",{name:/^图片生成/}));
- expect(await screen.findByRole("button",{name:"测试图片生成"})).toBeVisible();
- expect(screen.queryByRole("button",{name:"测试图片编辑"})).toBeNull();
+ expect(await screen.findByRole("button",{name:"测试模型"})).toHaveAccessibleDescription(/回复 OK.*生成 1 张测试图.*编辑 1 张测试图/);
+ expect(screen.getByRole("region",{name:"图片生成"})).toBeVisible();
+ expect(screen.queryByRole("region",{name:"图片编辑"})).toBeNull();
  await user.click(screen.getByRole("button",{name:/^类型待确认/}));
  expect(await screen.findByRole("article",{name:unknown})).toBeVisible();
  expect(await screen.findByRole("button",{name:"测试模型"})).toBeVisible();
@@ -160,16 +239,16 @@ it("keeps a pending editing receipt bound to its own ability and account across 
   render(<QueryClientProvider client={client}><ManagedModelChannels scope={scope} memberId={memberId} testMemberId={memberId}
    providerWorkspace activeChannelId={connectionId} blocked={false} onSaved={vi.fn()} onCredentials={vi.fn()}/></QueryClientProvider>);
   await user.click(await screen.findByRole("button",{name:"图片生成"}));
-  expect(await screen.findByRole("button",{name:"测试图片生成"})).toBeVisible();
-  expect(screen.queryByRole("button",{name:"查看图片编辑测试结果"})).toBeNull();
+  expect(await screen.findByRole("button",{name:"查看测试结果"})).toBeVisible();
+  expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
   await user.click(screen.getByRole("button",{name:"图片编辑"}));
-  expect(await screen.findByRole("button",{name:"查看图片编辑测试结果"})).toBeVisible();
+  expect(await screen.findByRole("button",{name:"查看测试结果"})).toBeVisible();
   const selector=screen.getByRole("combobox",{name:"选择企业渠道"});
   await user.selectOptions(selector,other);
-  expect(await screen.findByRole("button",{name:"测试图片编辑"})).toBeVisible();
-  expect(screen.queryByRole("button",{name:"查看图片编辑测试结果"})).toBeNull();
+  expect(await screen.findByRole("button",{name:"测试模型"})).toBeVisible();
+  expect(screen.queryByRole("button",{name:"查看测试结果"})).toBeNull();
   await user.selectOptions(selector,connectionId);
-  const recover=await screen.findByRole("button",{name:"查看图片编辑测试结果"});
+  const recover=await screen.findByRole("button",{name:"查看测试结果"});
   expect(requests.filter(url=>url.includes("text-test"))).toEqual([]);
   await user.click(recover);
   expect(await screen.findByText(/暂未查到原请求/)).toBeVisible();
@@ -197,6 +276,8 @@ function setup({create=false,permitted=true,unknown=false,vision=false}={}){
    return Response.json({...context,connectionId,model,modelVersion:entry.version,credentialRevision:"1",revision:"NONE",text:!vision,
     abilities:vision?[{ability:"vision",verified:ready,organizations:[],currency:"USD",inputText:800000,outputText:1200000}]:[]});
   }
+  if(url.endsWith("/enterprise/text-choice"))return Response.json({organizationId,view:{revision:"rev",options:[]}});
+  if(url.endsWith("/options/product.content.default"))return Response.json({organizationId,view:{revision:"rev",options:[],rows:[{purpose:"product.content.default",category:"text",specified:false}]}});
   calls.push(url);
   if(url===path+"/create"){
    saved=true;return Response.json({...context,requestKey,result:{registration,connection}});
@@ -222,8 +303,10 @@ function setup({create=false,permitted=true,unknown=false,vision=false}={}){
  });
  vi.stubGlobal("fetch",fetch);
  const user=userEvent.setup();
- render(<QueryClientProvider client={client}><ManagedModelChannels scope={scope} memberId={memberId} testMemberId={permitted?memberId:undefined}
-  blocked={false} onSaved={()=>client.invalidateQueries({queryKey:["model-services"]})} onSelect={vi.fn()} onCredentials={vi.fn()}/></QueryClientProvider>);
+ render(<QueryClientProvider client={client}><ProviderSelectionAvailability value={{text:true,purposes:true}}>
+  <ManagedModelChannels scope={scope} memberId={memberId} testMemberId={permitted?memberId:undefined}
+   blocked={false} onSaved={()=>client.invalidateQueries({queryKey:["model-services"]})} onSelect={vi.fn()} onCredentials={vi.fn()}/>
+ </ProviderSelectionAvailability></QueryClientProvider>);
  return {user,calls,client,base};
 }
 it("reads rates only once after the original save, then registers without auto testing or selecting",async()=>{
@@ -242,6 +325,8 @@ it("reads rates only once after the original save, then registers without auto t
  await user.click(screen.getByRole("button",{name:"测试模型"}));
  expect(await screen.findByText(/测试成功/)).toBeVisible();
  expect(await screen.findByRole("link",{name:"按业务选用"})).toHaveAttribute("href",expect.stringContaining("view=purposes"));
+ const params=new URL(screen.getByRole("link",{name:"按业务选用"}).getAttribute("href")!,location.href).searchParams;
+ expect(Object.fromEntries(params)).toMatchObject({org:organizationId,providerChannel:connectionId,model,version:entry.version,ability:"text"});
  expect(calls.at(-1)).toBe(base+"/text-test");
  expect(calls).toHaveLength(5);
 });
@@ -267,11 +352,11 @@ it("does not offer enterprise paid testing to an operator without the connection
 it("uses a dedicated vision receipt on the enterprise account, without any platform grant",async()=>{
  const {user,calls,base}=setup({vision:true,unknown:true});
  await user.click(await screen.findByRole("button",{name:"OpenAI 官方"}));
- const test=await screen.findByRole("button",{name:"测试看图理解"});
+ const test=await screen.findByRole("button",{name:"测试模型"});
  expect(test).toHaveAccessibleDescription(/识别 1 张测试图/);
- expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
+ expect(test).not.toHaveAccessibleDescription(/回复 OK/);
  await user.click(test);
- await user.click(await screen.findByRole("button",{name:"查看看图理解测试结果"}));
+ await user.click(await screen.findByRole("button",{name:"查看测试结果"}));
  expect(await screen.findByText(/测试成功.*看图理解/)).toBeVisible();
  expect(screen.queryByRole("button",{name:/开放企业/})).toBeNull();
  expect(calls.filter(url=>url===base+"/text-test")).toHaveLength(1);

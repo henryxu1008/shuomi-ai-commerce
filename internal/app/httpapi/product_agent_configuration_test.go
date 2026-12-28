@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	"github.com/stretchr/testify/require"
 	"slices"
@@ -78,7 +79,7 @@ func TestRestrictedArtworkRequiresMatchingDeploymentAndPreparedStores(t *testing
 		require.False(t, row.app.restrictedArtworkReady([]string{row.org}))
 	}
 	for _, approved := range []bool{false, true} {
-		entries, err := (productAgentCatalog{contentImageOnly: true, restrictedArtwork: approved}).ReadCatalog(t.Context())
+		entries, err := (productAgentCatalog{contentOnly: true, imageOrganization: "org", restrictedArtwork: approved}).ReadCatalog(authidentity.WithAuthenticatedIdentity(t.Context(), authidentity.AuthenticatedIdentity{TenantID: "org", EffectiveOrganizationID: "org", UserID: "actor", EffectiveMemberID: "member"}))
 		require.NoError(t, err)
 		ids := []string{}
 		for _, e := range entries {

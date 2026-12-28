@@ -1,5 +1,6 @@
 import {configurationRequest,ConfigurationError} from "@/lib/api/agent-configuration";
 import {configReceiptSchema} from "@/lib/contracts/agent-configuration";
+import {canTransferItem} from "@/lib/contracts/product-collection";
 import {readCollectionBatch,readCollectionItem,type CollectionScope} from "@/lib/api/product-collection";
 import {listSupplySources,readSupplySource,readSupplyTransfer,SupplyAPIError} from "@/lib/api/supply-chain";
 import {imageSetRequest,ImageSetError,type ImageSetScope} from "@/lib/api/product-image-set";
@@ -19,7 +20,7 @@ export async function sceneSource(scope:CollectionScope,itemId:string,scene:Save
  const first=await readCollectionItem(scope,itemId,signal);
  const batch=await readCollectionBatch(scope,first.item.batchId,signal);
  const {item,product}=await readCollectionItem(scope,itemId,signal);
- if(item.id!==itemId||item.archivedAt||batch.archivedAt||item.batchId!==batch.id||!batch.supplyTransferSupported||
+ if(item.id!==itemId||batch.id!==first.item.batchId||!canTransferItem(batch,item)||
     item.source.kind!=="own"||item.source.version!==scene.version||item.source.publicationId!==scene.publicationId||
     !product.images?.some(i=>i.url===scene.image)||scene.gallery?.originals.some(url=>!product.images?.some(i=>i.url===url)))throw new SceneIssue(changed);
  const command={batchId:batch.id,expectedRevision:batch.revision,itemIds:[itemId]};

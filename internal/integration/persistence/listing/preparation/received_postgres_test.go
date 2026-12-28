@@ -2,6 +2,7 @@ package preparationpersistence
 
 import (
 	"context"
+	"encoding/json"
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
@@ -51,6 +52,61 @@ func TestPostgresTransferReceivedProductsRetainsKindsAndRejectsBlankTemplates(t 
 	require.NoError(t, db.Exec(`ALTER TABLE listing_preparation_sources DROP CONSTRAINT listing_preparation_sources_source_kind_check;
  ALTER TABLE listing_preparation_sources ADD CONSTRAINT listing_preparation_sources_source_kind_check CHECK(source_kind IN ('acquisition','own','market','sds_finished','amazon_data'))`).Error)
 	require.NoError(t, VerifySchema(ctx, db))
+
+	t.Run("own product and moved template", func(t *testing.T) {
+		batch, own, template, key := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+		require.NoError(t, db.Exec(`INSERT INTO product_collection_batches(organization_id,actor_id,member_id,id,name,kind,revision,created_at) VALUES(?,?,?,?,?,'own',2,now())`, scope.OrganizationID, scope.ActorID, scope.MemberID, batch, "mixed").Error)
+		for id, kind := range map[string]string{own: "own", template: "sds_template"} {
+			product, publication := uuid.NewString(), uuid.NewString()
+			require.NoError(t, db.Create(&catalogstore.SnapshotVersionRecord{TenantID: scope.OrganizationID, ProductKey: product, Version: 1, PublicationID: publication, PayloadHash: collection.Digest("source"), SnapshotJSON: []byte(`{"title":"mixed"}`)}).Error)
+			require.NoError(t, db.Exec(`INSERT INTO product_collection_items(organization_id,actor_id,member_id,id,batch_id,product_key,publication_id,original_version,source_kind,source_operation_id,revision,created_at) VALUES(?,?,?,?,?,?,?,1,?,?,1,now())`, scope.OrganizationID, scope.ActorID, scope.MemberID, id, batch, product, publication, kind, uuid.NewString()).Error)
+		}
+		current, e := collectionsRepo.ReadBatch(ctx, scope, batch)
+		require.NoError(t, e)
+		visible, e := collectionsRepo.ListBatches(ctx, scope, collection.Query{Limit: 10})
+		require.NoError(t, e)
+		require.Equal(t, []collection.Batch{current}, visible.Items)
+		require.False(t, current.ListingTransferSupported)
+		require.EqualValues(t, 2, current.Count)
+		raw, e := json.Marshal(current)
+		require.NoError(t, e)
+		require.Contains(t, string(raw), `"selectableSourceKinds":["own"]`)
+		input := preparation.TransferInput{BatchID: batch, ExpectedRevision: 2}
+		for _, ids := range [][]string{nil, {}, {own, template}, {template}} {
+			input.ItemIDs = ids
+			_, e = service.Transfer(actor, key, input)
+			require.ErrorIs(t, e, preparation.ErrInvalid)
+			var n int64
+			require.NoError(t, db.Table("listing_preparations").Where("command_key=?", key).Count(&n).Error)
+			require.Zero(t, n)
+		}
+		input.ItemIDs = []string{own}
+		r, e := service.Transfer(actor, key, input)
+		require.NoError(t, e)
+		sources, e := service.ListSources(actor, r.Preparation.ID, collection.Query{Limit: 10})
+		require.NoError(t, e)
+		require.Len(t, sources.Items, 1)
+		require.Equal(t, own, sources.Items[0].CollectionItemID)
+		input.ItemIDs = []string{}
+		_, e = service.ReadTransfer(actor, key, input)
+		require.ErrorIs(t, e, preparation.ErrInvalid)
+		require.NoError(t, db.Exec("UPDATE product_collection_items SET archived_at=now() WHERE id=?", template).Error)
+		require.NoError(t, db.Exec("UPDATE product_collection_batches SET revision=3 WHERE id=?", batch).Error)
+		input.ItemIDs = []string{own}
+		_, e = service.Transfer(actor, uuid.NewString(), input)
+		require.ErrorIs(t, e, collection.ErrConflict)
+		replayed, e := service.Transfer(actor, key, input)
+		require.NoError(t, e)
+		require.True(t, replayed.Replayed)
+		current, e = collectionsRepo.ReadBatch(ctx, scope, batch)
+		require.NoError(t, e)
+		require.True(t, current.ListingTransferSupported)
+		require.EqualValues(t, 1, current.Count)
+		input.ExpectedRevision = 3
+		input.ItemIDs = []string{}
+		_, e = service.Transfer(actor, uuid.NewString(), input)
+		require.ErrorIs(t, e, preparation.ErrInvalid)
+	})
 	for _, kind := range []string{"market", "sds_finished", "amazon_data", "sds_template", "custom_dataset"} {
 		t.Run(kind, func(t *testing.T) {
 			batch, item, product, publication, op, key := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()

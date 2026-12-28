@@ -21,7 +21,7 @@ import {
 import {SupplyAPIError} from "@/lib/api/supply-error";
 import {getWorkbenchStore,listWorkbenchStores,type WorkbenchStore} from "@/lib/api/workbench-stores";
 import type {AITaskSubject} from "@/lib/contracts/ai-workbench";
-import {type CollectionItem} from "@/lib/contracts/product-collection";
+import {canTransferItem,type CollectionItem} from "@/lib/contracts/product-collection";
 import {shopifyChannelPreview,type shopifyChannelResult,type chatListingReference} from "@/lib/contracts/shopify-channel";
 import {transferReceiptSchema,type ShopifySupplyTarget,type SupplyPreparation,type SupplyPublication,type SupplySourceDetail} from "@/lib/contracts/supply-chain";
 import {ChatShopifyDraftEdit,editableDraft} from "./chat-shopify-draft-edit";
@@ -435,10 +435,12 @@ export function ChatListingPanel({imagesAvailable=false,changedProduct,reveal,ex
   }
 
   async function prepareProduct() {
-    if (!refs.itemId) return;
+    if (!refs.itemId || selected?.id!==refs.itemId) return;
+    const batch = await readCollectionBatch(scope,selected.batchId);
     const {item} = await readCollectionItem(scope,refs.itemId);
-    const batch = await readCollectionBatch(scope,item.batchId);
-    if (item.id!==refs.itemId || item.source.kind!=="own" || batch.id!==item.batchId || !batch.supplyTransferSupported) throw new Error("item");
+    if (item.id!==refs.itemId || item.source.kind!=="own" || batch.id!==selected.batchId ||
+        item.revision!==selected.revision || item.source.publicationId!==selected.source.publicationId ||
+        item.source.version!==selected.source.version || !canTransferItem(batch,item)) throw new Error("item");
     void command.execute("transfer",{batchId:batch.id,expectedRevision:batch.revision,itemIds:[item.id]});
   }
 
@@ -534,7 +536,7 @@ export function ChatListingPanel({imagesAvailable=false,changedProduct,reveal,ex
           isEligible={item=>item.source.kind==="own"} onSelect={item=>void chooseProduct(item)} emptyMessage="还没有已保存的自有商品。"/>}
         <div className="flex flex-wrap gap-2">
           {canUseTitle ? <Button variant="outline" disabled={blocked} onClick={()=>void run(productSelectionForTitle)}>在对话中准备英文标题</Button> : null}
-          {refs.itemId ? <Button disabled={blocked} onClick={()=>void run(prepareProduct)}>使用这件商品</Button> : null}
+          {refs.itemId ? <Button disabled={blocked||selected?.id!==refs.itemId} onClick={()=>void run(prepareProduct)}>使用这件商品</Button> : null}
         </div>
         <details><summary>继续已有刊登或草稿</summary>
           <label className="grid gap-1 text-sm">选择已有刊登

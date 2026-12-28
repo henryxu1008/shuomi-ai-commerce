@@ -128,28 +128,92 @@ func (s *PlatformChannels) refreshCapabilities(ctx context.Context, next capabil
 			last = err
 			continue
 		}
-		for id := range changes {
-			next[capabilityKey{provider, id}] = now.Add(6 * time.Hour)
+		// Classification is deliberately isolated from executable terms.
+		// Only a current registration can warm the latter, via the same
+		// anonymous verifier as send preparation. No keys or test receipts.
+		docs, stop := context.WithTimeout(ctx, 90*time.Second)
+		for _, id := range ids {
+			h, changed := changes[id]
+			t := models[id]
+			// An explicitly withdrawn endpoint may no longer appear among
+			// classified results. Let the official document parser see it.
+			eligible := func() bool {
+				if t.meta.OrganizationID == cred.PlatformOwner {
+					// The platform registration also holds image-only models.
+					// Warm current or formerly classified text targets only.
+					return (h.Text || index.Models[id].Text) && s.TextTests.platformCommerceEnabled(t, time.Now()) && s.TextTests.ownedCommerceProject == s.ProjectID
+				}
+				return s.OwnedCommerceActionEnabled(t.meta.OrganizationID)
+			}
+			if (!changed || h.Text) && t.enterpriseOpenAI && eligible() {
+				current := func(ctx context.Context) bool {
+					return eligible() && allow(ctx, id)
+				}
+				s.TextTests.rates.RefreshCommerceDocuments(docs, id, current)
+				if _, ok := s.TextTests.rates.CommerceObservation(id, time.Now()); !ok {
+					continue // retry missing terms on the shorter interval
+				}
+			}
+			if changed {
+				next[capabilityKey{provider, id}] = now.Add(6 * time.Hour)
+			}
 		}
+		stop()
 	}
 	return last
+}
+
+// A standalone commerce owner has no general directory grant. Only follow
+// an already verified registration seen on its authorized management page.
+// No request, credentials or business data pass to the background worker.
+type commerceHint struct{ org, connection, model, proof string }
+
+func (s *PlatformChannels) refreshCommerceHint(ctx context.Context, h commerceHint) {
+	current := func(check context.Context) bool {
+		if h.proof == "" || check.Err() != nil {
+			return false
+		}
+		a, err := s.readCommerceActionAccount(check, h.org, h.connection)
+		if err != nil {
+			return false
+		}
+		for _, m := range a.drafts.Models {
+			if m.Model == h.model && m.CredentialRevision == a.meta.Revision {
+				q, err := s.commerceActionConfiguration(check, a, m)
+				return err == nil && q.BoundEvidenceVersion == h.proof
+			}
+		}
+		return false
+	}
+	s.TextTests.rates.RefreshCommerceDocuments(ctx, h.model, current)
 }
 
 // Only installed by the normal application, never by the isolated recovery
 // worker. Startup does not wait on public network access.
 func (s *PlatformChannels) MaintainPublicCapabilities(ctx context.Context, warn func()) {
-	if s.Writer == nil || s.TextTests == nil || s.TextTests.rates == nil || !s.TextTests.cfg.UnifiedText {
+	if s.TextTests == nil || s.TextTests.rates == nil {
+		return
+	}
+	unified := s.Writer != nil && s.TextTests.cfg.UnifiedText
+	if !unified && s.TextTests.commerceHints == nil {
 		return
 	}
 	next := capabilityChecks{}
+	timer := time.NewTimer(0)
+	defer timer.Stop()
 	for ctx.Err() == nil {
-		if err := s.refreshCapabilities(ctx, next); err != nil && ctx.Err() == nil {
-			warn()
-		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(2 * time.Minute):
+		case h := <-s.TextTests.commerceHints:
+			s.refreshCommerceHint(ctx, h)
+		case <-timer.C:
+			if unified {
+				if err := s.refreshCapabilities(ctx, next); err != nil && ctx.Err() == nil {
+					warn()
+				}
+				timer.Reset(2 * time.Minute)
+			}
 		}
 	}
 }

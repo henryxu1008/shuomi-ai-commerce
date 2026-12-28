@@ -6,9 +6,10 @@ import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { getMemberAIPointLimits, MemberPointLimitError, setMemberAIPointLimit } from "@/lib/api/member-ai-point-limits";
+import { matchesMember } from "./member-resource-view";
 import styles from "./resources.module.css";
 
-type Props = { userId: string; organizationId: string; canManage: boolean; sequence: number };
+type Props = { userId: string; organizationId: string; canManage: boolean; sequence: number; search?: string; inactiveOnly?: boolean };
 type Command = { memberId: string; target: string; version: string; key: string };
 const roles: Record<string, string> = { listingkit_admin: "管理员", listingkit_operator: "运营", listingkit_viewer: "只读成员" };
 
@@ -16,7 +17,7 @@ export function MemberPointLimits(props: Props) {
   return <ScopedPointLimits key={JSON.stringify([props.userId, props.organizationId, props.canManage])} {...props} />;
 }
 
-function ScopedPointLimits({ userId, organizationId, canManage, sequence }: Props) {
+function ScopedPointLimits({ userId, organizationId, canManage, sequence, search = "", inactiveOnly = false }: Props) {
   const client = useQueryClient();
   const queryKey = ["workbench", userId, organizationId, "member-ai-point-limits"];
   const scope = { expectedUserId: userId, expectedOrganizationId: organizationId };
@@ -35,7 +36,7 @@ function ScopedPointLimits({ userId, organizationId, canManage, sequence }: Prop
     } catch (error) {
       if (error instanceof MemberPointLimitError && error.outcome === "unknown") {
         setOperation({ command, unknown: true });
-        setMessage("保存结果未确认；不会自动重试或创建新操作。可核验原操作。");
+        setMessage("保存结果未确认，不会自动重试。继续保存可能使原上限生效。");
       } else {
         setOperation(null);
         setMessage(error instanceof MemberPointLimitError && ["CONFLICT", "CONSUMED_FLOOR"].includes(error.code) ? "上限或已用额度已变化，请刷新后重新设置。" : "本次无法保存上限，请确认当前权限后刷新。");
@@ -49,17 +50,24 @@ function ScopedPointLimits({ userId, organizationId, canManage, sequence }: Prop
     void write({ memberId, target, version, key: crypto.randomUUID() });
   }
   const available = !response.isPending && !response.isFetching && !response.isError && response.data?.organizationId === organizationId;
+  const active = available ? response.data!.members : [];
+  const matches = inactiveOnly ? [] : active.filter(member => matchesMember(member, search));
+  const pending = operation && active.find(member => member.memberId === operation.command.memberId);
+  const pinned = pending && !matches.includes(pending);
+  const members = pinned ? [pending, ...matches] : matches;
   return <Card role="region" aria-label="成员 AI 点数月度上限" className={`${styles.panel} ${styles.pointPanel}`}>
     <div className={styles.heading}><div><h2>成员 AI 点数月度上限</h2><p>UTC 自然月，每月 1 日 00:00 切换；这是消费上限，不是成员余额。企业余额不按月清零，原月未知预留仍保留。</p></div><Button variant="outline" disabled={operation !== null && !operation.unknown} onClick={() => void client.invalidateQueries({ queryKey })}>刷新点数上限</Button></div>
     {message ? <p role="alert">{message}</p> : null}
+    {pinned ? <p role="status">仍显示上限保存结果待确认的原成员，便于核对。</p> : null}
     {!available ? <p role={response.isPending || response.isFetching ? "status" : "alert"}>{response.isPending || response.isFetching ? "正在读取当前成员点数上限…" : "无法读取成员点数上限；本次未确认数据，请刷新或检查权限。"}</p> :
       <div className={styles.memberTableWrap} tabIndex={0} role="region" aria-label="成员点数上限表格，可横向滚动"><table className={`${styles.memberTable} ${styles.pointTable}`}><thead><tr><th>成员 / 角色</th><th>AI 点数 / 月</th><th>当前月使用情况</th><th>操作</th></tr></thead><tbody>
-        {response.data!.members.map(member => {
-          const name = member.displayName || member.loginName || member.memberId;
+        {members.map(member => {
+          const account = member.loginName || member.memberId;
+          const name = member.displayName && member.displayName !== account ? `${member.displayName} · ${account}` : account;
           const target = targets[member.memberId] ?? (member.configured ? member.monthlyLimit : "");
-          return <tr key={member.memberId}><td><strong>{name}</strong><small>{member.roles.map(role => roles[role] ?? role).join("、") || "角色未提供"}</small></td><td>{member.configured ? `${member.monthlyLimit} / 月` : "未分配，不能消费"}</td><td><span>已消费 {member.consumed} · 预留 {member.reserved} · 剩余 {member.remaining}</span><small>{member.monthStart.slice(0, 10)} — {member.monthEnd.slice(0, 10)} UTC</small></td><td>{canManage ? <div className={styles.allocationEdit}><label htmlFor={`point-limit-${member.memberId}`}>{name} AI 点数月度上限</label><input id={`point-limit-${member.memberId}`} inputMode="decimal" maxLength={20} placeholder="未分配" disabled={operation !== null} value={target} onChange={event => setTargets(current => ({ ...current, [member.memberId]: event.target.value }))} />{operation?.unknown && operation.command.memberId === member.memberId ? <Button onClick={() => void write(operation.command)}>核验原操作</Button> : <Button disabled={operation !== null || target === ""} onClick={() => save(member.memberId, target, member.version)}>{operation?.command.memberId === member.memberId ? "保存中…" : "保存上限"}</Button>}</div> : <span className={styles.readOnly}>只读</span>}</td></tr>;
+          return <tr key={member.memberId}><td><strong>{name}</strong><small>{member.roles.map(role => roles[role] ?? role).join("、") || "角色未提供"}</small></td><td>{member.configured ? `${member.monthlyLimit} / 月` : "未分配，不能消费"}</td><td><span>已消费 {member.consumed} · 预留 {member.reserved} · 剩余 {member.remaining}</span><small>{member.monthStart.slice(0, 10)} — {member.monthEnd.slice(0, 10)} UTC</small></td><td>{canManage ? <div className={styles.allocationEdit}><label htmlFor={`point-limit-${member.memberId}`}>{name} AI 点数月度上限</label><input id={`point-limit-${member.memberId}`} inputMode="decimal" maxLength={20} placeholder="未分配" disabled={operation !== null} value={target} onChange={event => setTargets(current => ({ ...current, [member.memberId]: event.target.value }))} />{operation?.unknown && operation.command.memberId === member.memberId ? <Button onClick={() => void write(operation.command)}>按原请求保存上限</Button> : <Button disabled={operation !== null || target === ""} onClick={() => save(member.memberId, target, member.version)}>{operation?.command.memberId === member.memberId ? "保存中…" : "保存上限"}</Button>}</div> : <span className={styles.readOnly}>只读</span>}</td></tr>;
         })}
-        {!response.data!.members.length ? <tr><td colSpan={4} className={styles.emptyCell}>当前没有可配置的有效成员。</td></tr> : null}
+        {!members.length ? <tr><td colSpan={4} className={styles.emptyCell}>{inactiveOnly ? "仅有效成员有 AI 点数月度上限。" : search.trim() ? "没有匹配的有效成员，请调整上方搜索。" : "当前没有可配置的有效成员。"}</td></tr> : null}
       </tbody></table></div>}
   </Card>;
 }

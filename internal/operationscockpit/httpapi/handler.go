@@ -23,12 +23,18 @@ import (
 const Base = "/api/v1/workbench/operations-cockpit"
 const ModuleName = "operations-cockpit"
 
+type StoreDirectory interface {
+	GetStore(context.Context, c.Scope, string) (c.StoreReference, error)
+	StorePage(context.Context, c.Scope, int) ([]c.StoreReference, int, error)
+	ListStores(context.Context, c.Scope) ([]c.StoreReference, error)
+}
+
 type Handler struct {
 	Repository   c.Repository
 	Bind         func(context.Context, string) (context.Context, error)
 	Scope        func(context.Context) (c.Scope, error)
 	Current      func(context.Context, c.Scope) (c.Access, error)
-	Directory    func(context.Context, c.Scope) ([]c.StoreReference, error)
+	Directory    StoreDirectory
 	Revalidate   func(context.Context, c.Scope, []string) error
 	Now          func() time.Time
 	Observations func(context.Context, c.Scope, []c.StoreReference) (c.ObservationProjection, error)
@@ -297,29 +303,7 @@ func (h *Handler) serve(g *gin.Context, path string) {
 		return
 	}
 	if path == "/capabilities" {
-		if err := query(g); err != nil {
-			failure(g, err)
-			return
-		}
-		if !access.GoalsRead && !access.StoresRead && !access.AlertsRead && !access.AdviceRead {
-			failure(g, c.ErrForbidden)
-			return
-		}
-		stores, err := h.Directory(bound, scope)
-		if err != nil {
-			failure(g, err)
-			return
-		}
-		fresh, err := h.Current(bound, scope)
-		if err != nil || fresh != access {
-			failure(g, c.ErrForbidden)
-			return
-		}
-		now := time.Now()
-		if h.Now != nil {
-			now = h.Now()
-		}
-		reply(g, gin.H{"access": access, "today": c.Today(now), "stores": stores})
+		h.capabilities(g, scope, access)
 		return
 	}
 	if path == "/goals/head" {
@@ -439,6 +423,100 @@ func goalEvidence(snapshot c.Snapshot) []goalStoreEvidence {
 	return result
 }
 
+func (h *Handler) capabilities(g *gin.Context, scope c.Scope, access c.Access) {
+	if err := query(g, "storeId", "storePage"); err != nil {
+		failure(g, err)
+		return
+	}
+	if !access.GoalsRead && !access.StoresRead && !access.AlertsRead && !access.AdviceRead {
+		failure(g, c.ErrForbidden)
+		return
+	}
+	ctx := g.Request.Context()
+	ids, pages := g.QueryArray("storeId"), g.QueryArray("storePage")
+	if len(ids)+len(pages) > 1 {
+		failure(g, c.ErrInvalid)
+		return
+	}
+	// A rule link needs the original store directory permission and its own
+	// module, never financial detail permission. The picker remains restricted.
+	if len(pages) != 0 && !access.StoresRead ||
+		len(ids) != 0 && !access.StoresRead && !access.AlertsRead && !access.AdviceRead {
+		failure(g, c.ErrForbidden)
+		return
+	}
+	var stores []c.StoreReference
+	var next int
+	var err error
+	switch {
+	case len(pages) > 0:
+		page, e := strconv.Atoi(pages[0])
+		if e != nil || page < 1 || page > 10000 || strconv.Itoa(page) != pages[0] {
+			failure(g, c.ErrInvalid)
+			return
+		}
+		stores, next, err = h.Directory.StorePage(ctx, scope, page)
+	case len(ids) > 0:
+		stores, err = h.selectedStores(ctx, scope, ids)
+	default:
+		stores, err = h.Directory.ListStores(ctx, scope)
+	}
+	if err != nil {
+		failure(g, err)
+		return
+	}
+	fresh, err := h.Current(ctx, scope)
+	if err != nil || fresh != access {
+		failure(g, c.ErrForbidden)
+		return
+	}
+	if len(ids) == 1 {
+		if e := h.verifyStore(ctx, scope, stores[0]); e != nil {
+			failure(g, e)
+			return
+		}
+	}
+	now := time.Now()
+	if h.Now != nil {
+		now = h.Now()
+	}
+	out := gin.H{"access": access, "today": c.Today(now), "stores": stores}
+	if next > 0 {
+		out["nextStorePage"] = next
+	}
+	reply(g, out)
+}
+
+func (h *Handler) selectedStores(ctx context.Context, scope c.Scope, ids []string) ([]c.StoreReference, error) {
+	if len(ids) > 500 {
+		return nil, c.ErrInvalid
+	}
+	if len(ids) != 1 {
+		return h.Directory.ListStores(ctx, scope)
+	}
+	if !c.UUID(ids[0]) {
+		return nil, c.ErrInvalid
+	}
+	store, err := h.Directory.GetStore(ctx, scope, ids[0])
+	if err != nil {
+		return nil, err
+	}
+	if store.ID != ids[0] {
+		return nil, c.ErrForbidden
+	}
+	return []c.StoreReference{store}, nil
+}
+func (h *Handler) verifyStore(ctx context.Context, scope c.Scope, prior c.StoreReference) error {
+	current, err := h.Directory.GetStore(ctx, scope, prior.ID)
+	if err != nil {
+		return err
+	}
+	if current != prior {
+		return c.ErrForbidden
+	}
+	return nil
+}
+
 func (h *Handler) projection(g *gin.Context, path string, scope c.Scope, access c.Access) {
 	allowed := []string{"startDate", "endDate", "storeId", "page", "state", "search", "sort", "level", "kind"}
 	if path == "/stores" {
@@ -473,11 +551,6 @@ func (h *Handler) projection(g *gin.Context, path string, scope c.Scope, access 
 		failure(g, err)
 		return
 	}
-	stores, err := h.Directory(g.Request.Context(), scope)
-	if err != nil {
-		failure(g, err)
-		return
-	}
 	ids := g.QueryArray("storeId")
 	if path == "/stores/:id" {
 		if len(ids) != 0 {
@@ -485,6 +558,12 @@ func (h *Handler) projection(g *gin.Context, path string, scope c.Scope, access 
 			return
 		}
 		ids = []string{g.Param("id")}
+	}
+	exact := len(ids) == 1
+	stores, err := h.selectedStores(g.Request.Context(), scope, ids)
+	if err != nil {
+		failure(g, err)
+		return
 	}
 	names := map[string]c.StoreReference{}
 	for _, s := range stores {
@@ -495,10 +574,6 @@ func (h *Handler) projection(g *gin.Context, path string, scope c.Scope, access 
 			ids = append(ids, s.ID)
 		}
 	} else {
-		if len(ids) > 500 {
-			failure(g, c.ErrInvalid)
-			return
-		}
 		seen := map[string]bool{}
 		for _, id := range ids {
 			if _, ok := names[id]; !ok {
@@ -529,6 +604,17 @@ func (h *Handler) projection(g *gin.Context, path string, scope c.Scope, access 
 		failure(g, err)
 		return
 	}
+	if exact && module == "stores" {
+		fresh, e := h.Current(g.Request.Context(), scope)
+		if e != nil || !fresh.StoresRead {
+			failure(g, c.ErrForbidden)
+			return
+		}
+		if e = h.verifyStore(g.Request.Context(), scope, stores[0]); e != nil {
+			failure(g, e)
+			return
+		}
+	}
 	if path == "/stores/:id" {
 		reply(g, gin.H{"store": names[ids[0]], "aggregate": snapshot.Stores[ids[0]], "growth": c.Growth(snapshot.Stores[ids[0]], snapshot.Previous[ids[0]]), "capturedAt": snapshot.CapturedAt})
 		return
@@ -554,6 +640,12 @@ func (h *Handler) projection(g *gin.Context, path string, scope c.Scope, access 
 		if err != nil || !fresh.Allows(module) || snapshot.Goal != nil && !fresh.GoalsRead {
 			failure(g, c.ErrForbidden)
 			return
+		}
+		if exact {
+			if e := h.verifyStore(g.Request.Context(), scope, stores[0]); e != nil {
+				failure(g, e)
+				return
+			}
 		}
 		finalIDs := append([]string(nil), ids...)
 		if snapshot.Goal != nil {
