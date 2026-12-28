@@ -73,14 +73,13 @@ func VerifyDailyReportSchema(ctx context.Context, db *gorm.DB) error {
 	if err := VerifySchema(ctx, db); err != nil {
 		return err
 	}
+	// VerifySchema already requires table-level SELECT and checks report_spec
+	// and report_execution as a pair. Both may be absent in the base schema.
 	var role string
-	if db.WithContext(ctx).Raw("SELECT current_user").Scan(&role).Error != nil {
+	if db.WithContext(ctx).Raw(`SELECT current_user WHERE to_regclass('ai_workbench.report_execution') IS NOT NULL`).Scan(&role).Error != nil || role == "" {
 		return aiworkbench.ErrUnavailable
 	}
 	if err := validateWorkbenchPrivilegeBounds(db.WithContext(ctx), role, []string{"report_execution"}, map[string][]string{"report_execution": {"capture_started", "closed_no_write", "report_id", "report_digest", "proof"}}); err != nil {
-		return aiworkbench.ErrUnavailable
-	}
-	if db.WithContext(ctx).Exec("SELECT report_spec FROM ai_workbench.scheduled_plans LIMIT 0").Error != nil {
 		return aiworkbench.ErrUnavailable
 	}
 	return verifyDailyReportConstraints(ctx, db)
