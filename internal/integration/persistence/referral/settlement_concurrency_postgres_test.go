@@ -34,7 +34,7 @@ func TestConcurrentSettlementNotifications(t *testing.T) {
 			require.NoError(t, owner.Exec(string(schema)).Error)
 			require.NoError(t, owner.Exec(`GRANT SELECT, INSERT ON public.ledger_payment_settlements TO referral_runtime;
 				GRANT USAGE, SELECT ON SEQUENCE public.referral_earnings_audit_events_id_seq TO referral_runtime`).Error)
-			repo, err := New(runtime)
+			repo, err := New(t.Context(), runtime)
 			require.NoError(t, err)
 			ledger, err := moneystore.New(runtime)
 			require.NoError(t, err)
