@@ -970,6 +970,26 @@ export function ProviderContentDefault({scope,origin}:{scope:ModelRouteScope;ori
 
 const mediaPurposes={generation:generationDefault,editing:"product.image.manual",vision:"aiworkbench_chat_image_question"} as const;
 
+function sharedChatLabels(options:ModelOption[]){
+ const groups=new Map<string,ModelOption[]>();
+ for(const option of options){
+  const key=JSON.stringify([option.source,modelChannelLabel(option.channel,option.channelName),option.model]);
+  const group=groups.get(key);
+  if(group)group.push(option);
+  else groups.set(key,[option]);
+ }
+ const labels=new Map<ModelOption,string>();
+ for(const group of groups.values()){
+  if(group.length<2)continue;
+  group.forEach((option,index)=>{
+   const status=option.ready&&option.quote?"可选":
+    option.source==="enterprise"&&option.reason==="OPEN_CONSUMER_MISSING"?"仅有文本资格":"暂不可选";
+   labels.set(option,"同名选项 "+(index+1)+" · "+status);
+  });
+ }
+ return labels;
+}
+
 function unavailableOption(option:ModelOption,purpose:string){
  if(purpose===conversation){
   if(option.reason==="OPEN_CONSUMER_MISSING")return option.source==="platform"?
@@ -1022,6 +1042,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
  const defaults=imageDefaults?availableRows.filter(item=>item.category==="image-generation"):[];
  const editDefault=imageDefaults&&row?.purpose==="product.image.manual";
  const configuringChat=!!conversationRoute&&row?.purpose===conversation;
+ const chatLabels=configuringChat&&offer?sharedChatLabels(offer.options):undefined;
  const selectingDefault=imageDefaults&&row?.category==="image-generation";
  const chatState=plainChat&&!disabled&&!chatQuery.isError?chatQuery.data?.view:undefined;
  const hasPlan=rows.some(item=>item.purpose===chatPlan);
@@ -1180,8 +1201,8 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
    </>:query.isError?<div role="alert">暂时无法读取业务用途。<Button onClick={()=>void query.refetch()}>重新读取</Button></div>:
    !view?<p role="status">正在读取业务用途…</p>:!rows.length?<p>当前企业尚未启用可设置的业务用途。</p>:<div>{rows.map(renderPurpose)}</div>}
   </Card>}
-  {editing&&<AccountDialog title={dedicated?purposeLabel(editing.purpose)+" · 选择模型":"设置"+purposeLabel(editing.purpose)} returnFocusRef={trigger} onClose={()=>setEditing(undefined)}>
-   <div className={styles.form}>
+  {editing&&<AccountDialog framed={configuringChat} title={dedicated?purposeLabel(editing.purpose)+" · 选择模型":"设置"+purposeLabel(editing.purpose)} returnFocusRef={trigger} onClose={()=>setEditing(undefined)}>
+   <div className={configuringChat?styles.chatForm:styles.form}>
     {editing.purpose==="product.content.default"&&<p>多类文案一起生成时使用这个模型。只生成一类时，单独指定的模型优先。智能体未指定时跟随企业文本模型。</p>}
     {editing.purpose==="product.title"&&<p>标题优化和单独生成标题共用此设置。标题和其他文案一起生成时，跟随商品内容智能体。智能体未指定时使用企业文本模型。</p>}
      {plainChat&&editing.purpose===chatPlan&&<p>{sharedChat?"普通聊天和任务规划共用所选型号。选择仅支持任务规划的型号后，普通聊天将不可用。":
@@ -1194,6 +1215,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
      {row.combinedNeedsConfirmation&&<p>多项文案原来单独指定了模型。请选择并保存，解除原指定并改用这里的模型。请核对付费账号。</p>}
      {row.separateTitleSettings&&<><SeparateTitles row={row}/><p>原有设置仍分别生效，取消将保留原设置。</p></>}
      {!editDefault&&!configuringChat&&(dedicated||row.purpose===generationDefault)&&(!row.separateTitleSettings||choice!==undefined)&&<p className={purposeStyles.preview} aria-live="polite">{purposePreview(row,choice)}</p>}
+     <div className={configuringChat?styles.chatChoices:"contents"}>
      <fieldset className={styles.form}>
       <legend>使用方式</legend>
       <label className={styles.option}>
@@ -1222,13 +1244,15 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
          return <label className={styles.option} key={option.reference.id+":"+option.reference.version}>
           <input type="radio" name="purpose-choice" checked={selected?.reference.id===option.reference.id&&selected.reference.version===option.reference.version}
            disabled={!option.ready||!option.quote} onChange={()=>setChoice(option)}/>
-          <span><ChoiceDetails option={option} purpose={row.purpose}/>{option===preferred&&<em className={purposeStyles.badge}>与入口账号和型号相符</em>}{!option.ready&&<small>{unavailableOption(option,row.purpose)}</small>}{dedicated&&row.specified&&sameModel(option,row.current)&&<em className={purposeStyles.badge}>当前指定</em>}
+          <span>{chatLabels?.has(option)&&<em className={purposeStyles.badge}>{chatLabels.get(option)}</em>}
+            <ChoiceDetails option={option} purpose={row.purpose}/>{option===preferred&&<em className={purposeStyles.badge}>与入口账号和型号相符</em>}{!option.ready&&<small>{unavailableOption(option,row.purpose)}</small>}{dedicated&&row.specified&&sameModel(option,row.current)&&<em className={purposeStyles.badge}>当前指定</em>}
            {plainChat&&row.purpose===chatPlan&&<small>{option.plainChatReady?"支持普通聊天和任务规划":"仅任务规划可用"}</small>}</span>
          </label>;
         }}/>
        </div>
       </>}
      </fieldset>
+     </div>
      {choice!==undefined&&<p aria-live={editDefault?"polite":undefined}>保存后将{choice?"使用"+serviceSourceLabel(choice.source)+" · "+purposeFee(choice,row.purpose):
       configuringChat?"取消共用模型，普通聊天恢复原设置，经营任务暂停。任务规划的设置保持不变":
       editDefault?(row.default?.ready?"沿用 "+row.default.model+" · "+modelChannelLabel(row.default.channel,row.default.channelName)+" · "+purposeFee(row.default,row.purpose):"不再为新计划预选图片编辑模型"):

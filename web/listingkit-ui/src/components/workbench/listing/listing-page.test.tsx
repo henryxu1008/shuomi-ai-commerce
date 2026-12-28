@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ListingPage } from "./listing-page";
@@ -30,6 +30,53 @@ beforeEach(()=>{
  state.storeById.mockReset().mockRejectedValue(new Error('unavailable'));
  state.stores.mockReset().mockResolvedValue({items:[{id:store,name:"美国试用店铺",platform:"shein",recordStatus:"active",connectionStatus:"connected",serviceStatus:"active"}],pagination:{page:1,pageSize:100,total:1}});
 });afterEach(cleanup);
+it.each(["waiting","review","missing","uploaded"] as const)("shows empty operation history for the selected store on %s",async initialStage=>{
+ render(<ListingPage initialPreparation={prep} initialStore={store} initialStage={initialStage}/>);
+ expect(await screen.findByText("当前批次在这家店铺还没有操作记录。")).toBeVisible();
+ expect(screen.queryByText(/选择目标店铺后，可查看/)).toBeNull();
+});
+it("keeps history pagination on the selected batch and store",async()=>{
+ const operation={id:source,input:{preparationId:prep,storeId:store,action:"adapt"},status:"completed",completed:1,count:1,createdAt:"2026-10-08T00:00:00Z"};
+ state.history.mockResolvedValueOnce({items:[operation],nextCursor:source}).mockResolvedValueOnce({items:[]});
+ render(<ListingPage initialPreparation={prep} initialStore={store} initialStage="review"/>);
+ const history=await screen.findByRole("combobox",{name:"历史操作"});
+ expect(history).toHaveTextContent(/适配.*处理完成 1\/1/);
+ const card=screen.getByRole("heading",{name:"操作进度"}).parentElement!;
+ await userEvent.click(within(card).getByRole("button",{name:"下一页"}));
+ expect(await screen.findByText("本页没有更多操作记录。")).toBeVisible();
+ await userEvent.click(within(card).getByRole("button",{name:"回到首页"}));
+ expect(await screen.findByText("当前批次在这家店铺还没有操作记录。")).toBeVisible();
+ expect(state.history.mock.calls.map(([,batch,id,q])=>[batch,id,q.after])).toEqual([[prep,store,undefined],[prep,store,source],[prep,store,undefined]]);
+});
+it.each([
+ ["AUTHENTICATION_REQUIRED",401,"登录"],
+ ["ORGANIZATION_CONTEXT_CHANGED",409,"当前企业"],
+ ["HISTORY_NOT_AVAILABLE",503,"刷新"],
+] as const)("gives a safe next step for history errors such as %s",async(code,status,action)=>{
+ state.history.mockRejectedValueOnce(new SupplyAPIError(code,status));
+ render(<ListingPage initialPreparation={prep} initialStore={store} initialStage="review"/>);
+ const alert=await screen.findByText(/操作历史读取失败/);
+ expect(alert).not.toHaveTextContent(code);
+ expect(alert).toHaveTextContent(action);
+ expect(screen.queryByText(/还没有操作记录/)).toBeNull();
+});
+it("keeps pending and failed history distinct from empty results across store changes",async()=>{
+ const old=Promise.withResolvers<{items:unknown[]}>();
+ state.history.mockReturnValueOnce(old.promise).mockRejectedValueOnce(new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502));
+ render(<ListingPage initialPreparation={prep} initialStage="review"/>);
+ const select=await screen.findByLabelText("目标店铺");
+ await screen.findByRole("option",{name:/美国试用店铺/});
+ expect(state.history).not.toHaveBeenCalled();
+ await userEvent.selectOptions(select,store);
+ expect(await screen.findByText("正在读取操作历史…")).toBeVisible();
+ await userEvent.selectOptions(screen.getByLabelText("目标店铺"),"");
+ await userEvent.selectOptions(screen.getByLabelText("目标店铺"),store);
+ expect(await screen.findByText(/操作历史读取失败/)).toBeVisible();
+ await act(async()=>old.resolve({items:[]}));
+ expect(screen.getByText(/操作历史读取失败/)).toBeVisible();
+ expect(screen.queryByText(/还没有操作记录|选择目标店铺后，可查看/)).toBeNull();
+ expect(state.write).not.toHaveBeenCalled();
+});
 it("previews the fixed draft with the existing media panel and no listing or store lists", async () => {
  state.context.collectionIntentReady=true;
  state.context.permissions=["workbench.supply.read","workbench.supply.manage","workbench.store.read"];
@@ -614,6 +661,24 @@ it("keeps new uploads accessible and only loads original plans on demand, with t
  expect(state.write).not.toHaveBeenCalled();
 });
 
+it("only explains a fixed target while an existing plan locks the store",async()=>{
+ const locked=/已保存计划固定目标店铺/;
+ const fresh=render(<ListingPage initialStage="waiting"/>);
+ expect(screen.getByLabelText("目标店铺")).toBeEnabled();
+ expect(screen.queryByText(locked)).toBeNull();
+ fresh.unmount();
+ const plan={id:source,input:{preparationId:prep,storeId:store,publicationMode:"platform"},count:1,revision:77,createdAt:"2026-10-08T00:00:00Z"};
+ state.plan.mockResolvedValue(plan);
+ render(<ListingPage initialStage="waiting" initialPlan={source}/>);
+ expect(screen.getByLabelText("目标店铺")).toBeDisabled();
+ expect(screen.getByText(locked)).toBeVisible();
+ await screen.findByText(/修订 77/);
+ await userEvent.click(await screen.findByRole("button",{name:"新建计划"}));
+ expect(screen.getByLabelText("目标店铺")).toBeEnabled();
+ expect(screen.getByLabelText("目标店铺")).toHaveValue(store);
+ expect(screen.queryByText(locked)).toBeNull();
+ expect(state.write).not.toHaveBeenCalled();
+});
 it("rechecks a reopened plan and withholds old details and actions when the read is denied",async()=>{
  const plan={id:source,input:{preparationId:prep,storeId:store,publicationMode:"platform"},count:1,revision:77,createdAt:"2026-10-08T00:00:00Z"};
  state.plans.mockResolvedValue({items:[plan]});
@@ -666,6 +731,24 @@ it("can start a new upload from history without selecting or continuing a saved 
  expect(state.write).not.toHaveBeenCalled();
 });
 
+it("distinguishes repeated product and SKU buttons by visible creation time even within the same second",async()=>{
+ const base={name:"自有商品库",count:1,createdAt:"2026-10-08T00:00:00Z",sourceBatchId:source,revision:1,sourceRevision:1,product:{title:"蓝色水杯",sku:"BLUE-1"}};
+ const later={...base,id:store,createdAt:"2026-10-08T00:01:00Z"};
+ state.preparations.mockResolvedValue({items:[{...base,id:prep},{...base,id:source},later],total:3});
+ render(<ListingPage initialStage="waiting"/>);
+ await userEvent.click(screen.getByRole("button",{name:"选择商品"}));
+ const buttons=await screen.findAllByRole("button",{name:/选择批次.*蓝色水杯.*BLUE-1/});
+ expect(buttons).toHaveLength(3);
+ for(const [i,item] of [base,base,later].entries()){
+  const time=new Date(item.createdAt).toLocaleString("zh-CN");
+  expect(buttons[i].getAttribute("aria-label")).toContain(time);
+  expect(buttons[i].parentElement).toHaveTextContent(time);
+ }
+ expect(new Set(buttons.map(button=>button.getAttribute("aria-label"))).size).toBe(3);
+ await userEvent.click(buttons[1]);
+ await waitFor(()=>expect(state.preparation.mock.calls.at(-1)?.[1]).toBe(source));
+ expect(state.detail).not.toHaveBeenCalled();
+});
 it("identifies same-name batches before selection and retains the chosen item's title without detail requests",async()=>{
  const base={name:"自有商品库",count:1,createdAt:"2026-10-08T00:00:00Z",sourceBatchId:source,revision:1,sourceRevision:1};
  const selected={...base,id:prep,product:{title:"蓝色水杯",sku:"BLUE-1"}};

@@ -8,6 +8,7 @@ const env={
  RETAINED_READONLY_FIXTURE:"1",AUTH_URL:origin,AUTH_SECRET:"retained-readonly-synthetic-ui-only",
  ZITADEL_ISSUER_URL:"https://retained-readonly.invalid",ZITADEL_CLIENT_ID:"retained-readonly-fixture",
  LISTINGKIT_SERVICE_API_BASE:"http://127.0.0.1:43883/api/v1",LISTINGKIT_PUBLIC_BASE_URL:origin,
+ LISTINGKIT_SUPPLY_CHAIN_ENABLED:"true",LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED:"true",
  NEXT_TELEMETRY_DISABLED:"1",
 };
 Object.assign(process.env,env);

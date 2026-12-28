@@ -1,4 +1,5 @@
 "use client";
+import styles from "./listing-page.module.css";
 import { listingBreadcrumbs } from "@/lib/workbench/console-navigation";
 import {ColorSplitLinks} from "./color-split-panel";
 import {ExecutionModelSummary} from "../agents/execution-model-summary";
@@ -141,7 +142,7 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
  const [reload,setReload]=useState(0),[loadedKey,setLoadedKey]=useState(""),[error,setError]=useState<string>(),[notice,setNotice]=useState("");
  const readOnly=tab==="已上传";
  const [resolveItem,setResolveItem]=useState<SupplyOperationItem>();
- const [operations,setOperations]=useState<SupplyOperation[]>([]),[historyNext,setHistoryNext]=useState<string>(),[historyAfter,setHistoryAfter]=useState<string>();
+ const [historyAfter,setHistoryAfter]=useState<string>();
  const [operation,setOperation]=useState<SupplyOperation>(),[operationId,setOperationId]=useState(initialOperation??""),[operationItems,setOperationItems]=useState<SupplyOperationItem[]>([]),[itemAfter,setItemAfter]=useState<string>(),[itemNext,setItemNext]=useState<string>();
  const [stagePage,setStagePage]=useState<SupplyStagePage>(),[keyword,setKeyword]=useState(""),[search,setSearch]=useState(""),[sourceKind,setSourceKind]=useState<CollectionSourceKind|"">("");
  const [choices,setChoices]=useState(new Map<string,{version:string;title:string}>());
@@ -264,14 +265,37 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
    setReading(undefined);
   };
  },[scope,preparationId,storeId,after,tab,keyword,sourceKind,planId,amazonStore,needsStore,rowsKey]);
- useEffect(()=>{if(!preparationId||!storeId||amazonStore)return;const c=new AbortController();let live=true;
-  void listSupplyOperations(scope,preparationId,storeId,{after:historyAfter,limit:20},c.signal).then(page=>{if(live){setOperations(page.items);setHistoryNext(page.nextCursor)}}).catch(e=>{if(live)setError(codeOf(e))});return()=>{live=false;c.abort()};
- },[scope,preparationId,storeId,historyAfter,reload,saved,amazonStore]);
+ const historyRequest=useMemo(()=>preparationId&&storeId&&!amazonStore?
+  {scope,preparationId,storeId,after:historyAfter,reload,saved}:undefined,
+  [scope,preparationId,storeId,historyAfter,reload,saved,amazonStore]);
+ const [history,setHistory]=useState<{
+  request:NonNullable<typeof historyRequest>;
+  page?:Awaited<ReturnType<typeof listSupplyOperations>>;
+  error?:string;
+ }>();
+ const currentHistory=history?.request===historyRequest?history:undefined;
+ useEffect(()=>{
+  if(!historyRequest)return;
+  const c=new AbortController(),{scope,preparationId,storeId,after}=historyRequest;
+  void listSupplyOperations(scope,preparationId,storeId,{after,limit:20},c.signal).then(page=>{
+   if(!c.signal.aborted)setHistory({request:historyRequest,page});
+  }).catch(e=>{
+   if(c.signal.aborted)return;
+   const error=supplyAccessChanged(e)?"请确认登录状态、当前企业和查看权限后刷新。":
+    codeOf(e)==="REVISION_CONFLICT"?"资料或店铺已变化，请刷新核对。":"请刷新后重试。";
+   setHistory({request:historyRequest,error});
+  });
+  return ()=>c.abort();
+ },[historyRequest]);
+ function clearOperationSelection(){
+  setHistoryAfter(undefined);setOperationId("");setOperation(undefined);
+  setItemAfter(undefined);setItemNext(undefined);setOperationItems([]);setResolveItem(undefined);
+ }
  useEffect(()=>{if(!operationId)return;const c=new AbortController();let live=true;
   void Promise.all([readSupplyOperation(scope,operationId,c.signal),listSupplyOperationItems(scope,operationId,{after:itemAfter,limit:100},c.signal)]).then(([op,page])=>{if(live){if(op.input.preparationId!==preparationId||op.input.storeId!==storeId){setError("REVISION_CONFLICT");return}setOperation(op);setOperationItems(page.items);setItemNext(page.nextCursor)}}).catch(e=>{if(live)setError(codeOf(e))});return()=>{live=false;c.abort()};
  },[scope,operationId,preparationId,storeId,itemAfter,reload,saved]);
  function saveSelection(batch:string,store:string){const url=new URL(window.location.href);for(const [key,value] of [["preparation",batch],["store",store]]){if(value)url.searchParams.set(key,value);else url.searchParams.delete(key)}url.searchParams.delete("operation");window.history.replaceState(null,"",url);}
- function choosePreparation(id:string){if(!id)setPageError(undefined);newPlan();saveSelection(id,storeId);setPreparationId(id);setPreparation(undefined);setAfter(undefined);clearChoices();setOperations([]);setOperationId("");setOperation(undefined);setHistoryAfter(undefined);setKeyword("");setSearch("");setSourceKind("");setStagePage(undefined);setEditor(undefined);setUploaded(undefined);setReview(undefined);setResolveItem(undefined)}
+ function choosePreparation(id:string){if(!id)setPageError(undefined);newPlan();saveSelection(id,storeId);setPreparationId(id);setPreparation(undefined);setAfter(undefined);clearChoices();clearOperationSelection();setKeyword("");setSearch("");setSourceKind("");setStagePage(undefined);setEditor(undefined);setUploaded(undefined);setReview(undefined)}
  function invalidateBatches(){
   batchRequest.current?.abort();
   setPreparation(undefined);setPreparations([]);setPrepNext(undefined);setPrepLoadedKey("");
@@ -285,10 +309,11 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
    if(choices.size) setNotice(platform==="shopify"||platform==="amazon"?"该平台一次处理一件商品，请在店铺下重新选择。":"目标店铺已更换，请重新勾选商品。");
    clearChoices();
   }else setNotice("");
-  newPlan();setPublicationMode("platform");setAgentEnabled(false);setTitleChoice(undefined);saveSelection(preparationId,id);setStoreId(id);setOperations([]);setAfter(undefined);setOperationId("");setOperation(undefined);setHistoryAfter(undefined);setKeyword("");setSearch("");setSourceKind("");setStagePage(undefined);setEditor(undefined);setUploaded(undefined);setReview(undefined);setResolveItem(undefined)}
+  newPlan();setPublicationMode("platform");setAgentEnabled(false);setTitleChoice(undefined);saveSelection(preparationId,id);setStoreId(id);setAfter(undefined);clearOperationSelection();setKeyword("");setSearch("");setSourceKind("");setStagePage(undefined);setEditor(undefined);setUploaded(undefined);setReview(undefined)}
 
  function loadPlan(p:UploadPlan){
   if(p.input.preparationId!==preparationId||p.input.storeId!==storeId){
+   clearOperationSelection();
    setAfter(undefined);setKeyword("");setSearch("");setSourceKind("");setStagePage(undefined);
   }
   clearChoices();setConfiguration(false);setPreparationId(p.input.preparationId);setStoreId(p.input.storeId);savePlanSelection(p);
@@ -335,17 +360,21 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
  const excluded = !loading && !pageError && !error ? Array.from(choices, ([id,item])=>selected.has(id)?null:item.title).filter(Boolean) : [];
  const platformCompletion=!completionAvailable||initialStage==="missing"||!!(storeId||operationId||planId);
  const batchName=preparation?(productName(preparation)||preparation.name):undefined;
+ const batches=preparations.map(p=>({p,product:productName(p),time:new Date(p.createdAt).toLocaleString("zh-CN")}));
  const batchSelection=<div className="space-y-3">
   {prepLoadedKey!==JSON.stringify([preparationId,prepAfter,reload,batchPicker])?<p>正在读取批次</p>:
    prepError?<p role="alert" className="text-sm text-destructive">{errorMessage(prepError.code)}</p>:
-   preparations.length?preparations.map(p=>{
-    const product=productName(p);
+   batches.length?batches.map(({p,product,time},index)=>{
+    const name=product||p.name;
+    const others=batches.filter(b=>b.p!==p&&(b.product||b.p.name)===name);
+    const position=others.some(b=>b.time===time)?" · 本页第 "+(index+1)+" 项":"";
+    const label=others.length?name+" · "+time+position:product;
     return <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border p-4">
      <div className="min-w-0 flex-1 basis-48 break-words">
       <h3 className="font-medium">{product||p.name}</h3>
-      <p className="text-xs text-muted-foreground">{product?p.name+" · ":""}{p.count} 件 · {new Date(p.createdAt).toLocaleString("zh-CN")}</p>
+      <p className="text-xs text-muted-foreground">{product?p.name+" · ":""}{p.count} 件 · {time}{position}</p>
      </div>
-     <Button aria-label={product?"选择批次 "+product:undefined} onClick={()=>{choosePreparation(p.id);setBatchPicker(false)}}>选择批次</Button>
+     <Button aria-label={label?"选择批次 "+label:undefined} onClick={()=>{choosePreparation(p.id);setBatchPicker(false)}}>选择批次</Button>
     </div>;
    }):<p className="text-sm text-muted-foreground">还没有商品批次，请先从“我的数据”加入。</p>}
   <Pager next={prepNext} after={prepAfter} onNext={()=>setPrepAfter(prepNext)} onFirst={()=>setPrepAfter(undefined)}/>
@@ -365,7 +394,7 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
    onNew={tab==="全部"||tab==="待上传"?()=>{newPlan();if(!preparationId)setBatchPicker(true)}:undefined} storePlatform={selectedStore?.platform} storeName={selectedStore?.name} planId={planId} autoPreview={newPlanId} reload={reload+saved} command={supply} blocked={blocked} canSubmit={canSubmit} onOpen={id=>{setPlanId(id);setNewPlanId("")}} onLoaded={loadPlan} onItem={id=>void openItem(id,"plan")} onOperation={id=>{setOperationId(id);setItemAfter(undefined)}} onReview={(source,op)=>void openPlanReview(source,op)}/>:null}
   {configuration&&!readOnly?<><ListingConfiguration>
     <ListingConfigurationStep step={1} description="从我的数据选择采集批次或自有商品。"><p className="break-words">{batchName??"请选择商品"}</p>{preparation?<p>完整批次 {preparation.count} 件</p>:null}<Button variant="outline" disabled={selectionBlocked} onClick={()=>setBatchPicker(true)}>{preparationId?"更换商品批次":"选择商品"}</Button><p>{isShopify?"在商品列表中选择一件商品。":"固定本次所选成员，原始商品资料不变。也可在列表勾选商品后创建所选计划。"}</p></ListingConfigurationStep>
-    <ListingConfigurationStep step={2} description="先确定平台、站点及经营模式，再校验资料。"><p aria-label="当前目标平台" className="rounded-lg bg-muted px-3 py-2 text-sm">{platformLabel}</p><label className="grid gap-2 text-sm">目标店铺<Select value={storeId} disabled={!canReadStores||blocked||!!planId} onChange={e=>chooseStore(e.target.value)}><option value="">选择店铺</option>{stores.map(s=><option key={s.id} value={s.id}>{storeTargetLabel(s)} · {storeTargetStatus(s)}</option>)}</Select></label>{!canReadStores?<p className="text-xs text-warning-foreground">需要店铺查看权限。</p>:null}{storeTotal>100?<Pager next={storePage*100<storeTotal?"next":undefined} after={storePage>1?"previous":undefined} onNext={()=>changeStorePage(storePage+1)} onFirst={()=>changeStorePage(1)}/>:null}<p className="mt-auto text-xs text-muted-foreground">已保存计划固定目标店铺，更换目标请新建计划。</p></ListingConfigurationStep>
+    <ListingConfigurationStep step={2} description="先确定平台、站点及经营模式，再校验资料。"><p aria-label="当前目标平台" className="rounded-lg bg-muted px-3 py-2 text-sm">{platformLabel}</p><label className="grid gap-2 text-sm">目标店铺<Select value={storeId} disabled={!canReadStores||blocked||!!planId} onChange={e=>chooseStore(e.target.value)}><option value="">选择店铺</option>{stores.map(s=><option key={s.id} value={s.id}>{storeTargetLabel(s)} · {storeTargetStatus(s)}</option>)}</Select></label>{!canReadStores?<p className="text-xs text-warning-foreground">需要店铺查看权限。</p>:null}{storeTotal>100?<Pager next={storePage*100<storeTotal?"next":undefined} after={storePage>1?"previous":undefined} onNext={()=>changeStorePage(storePage+1)} onFirst={()=>changeStorePage(1)}/>:null}{planId&&<p className="mt-auto text-xs text-muted-foreground">已保存计划固定目标店铺，更换目标请新建计划。</p>}</ListingConfigurationStep>
     {amazonStore?<ListingConfigurationStep step={3} description="核对 Amazon 美国站商品"><p>在商品列表中打开一件商品，核对资料后确认提交。</p></ListingConfigurationStep>:<>
     <ListingConfigurationStep step={3} description="自动应用标准规则，智能体优化按需开启。"><p className="text-sm">{selectedStore?"已应用当前店铺的标准适配规则":"选择店铺后自动应用标准适配规则"}</p><p className="text-xs text-muted-foreground">校验类目、属性、价格、库存与图片。只有需要补齐或审核的商品才进入对应阶段。</p><Button variant="outline" size="sm" onClick={()=>setRuleDetails(true)}>查看规则</Button>{selectedStore?.platform==="tiktokshop"?<p className="text-xs text-muted-foreground">TikTok 首次准备请逐件打开“查看 / 补全”，选择官方发布方式与类目并保存。批量自动适配尚未开放。</p>:null}<label className="flex items-center gap-2 text-sm"><input type="checkbox" aria-label="开启智能体优化" checked={agentEnabled&&titleOptimizationSupported} disabled={blocked||!titleOptimizationSupported} onChange={e=>{setAgentEnabled(e.target.checked);setTitleChoice(undefined)}}/>可选智能体优化</label>{stores.find(store=>store.id===storeId)?.platform==="temu"?<p className="text-xs text-warning-foreground">TEMU 标题优化尚未开放，可继续手动补全商品资料。</p>:null}{agentEnabled&&titleOptimizationSupported?<div className="space-y-3"><label className="grid gap-2 text-sm">标题优化模板<Select value={validTitle?`${validTitle.templateId}:${validTitle.revision}`:""} onChange={e=>setTitleChoice(agentOptions?.titles.find(t=>`${t.templateId}:${t.revision}`===e.target.value))}><option value="">选择已启用模板</option>{agentOptions?.titles.filter(t=>t.executionMode!=="read_only").map(t=><option key={`${t.templateId}:${t.revision}`} value={`${t.templateId}:${t.revision}`}>{t.name} · v{t.revision}</option>)}</Select></label>{!agentOptions?<p className="text-xs text-muted-foreground">正在读取可用智能体与预算</p>:null}{agentOptions?.reason?<p className="text-xs text-warning-foreground">{agentOptions.reason}</p>:null}{validTitle?<p className="text-xs text-muted-foreground">每件预算上限 {formatMicropoints(validTitle.maximumPoints)} 积分 · 价格版本 {validTitle.priceVersion}</p>:null}{agentOptions?.imageReason?<p className="text-xs text-muted-foreground">图片优化：{agentOptions.imageReason}</p>:null}<Pager next={agentOptions?.nextCursor} after={agentAfter} onNext={()=>{setAgentAfter(agentOptions?.nextCursor);setTitleChoice(undefined)}} onFirst={()=>{setAgentAfter(undefined);setTitleChoice(undefined)}}/></div>:null}</ListingConfigurationStep>
     <ListingConfigurationStep step={4} description="核对所选商品、准确版本、目标、预算与发布方式。">{preparation?<p className="break-words text-sm">{batchName} · {preparation.count} 件</p>:null}<p className="text-sm">{targetLabel}</p><label className="grid gap-2 text-sm">提交方式{selectedStore?.platform==="shopify"?<p className="text-sm">上传为 Shopify 草稿</p>:<Select value={publicationMode} disabled={blocked||!!planId} onChange={e=>setPublicationMode(e.target.value as "platform"|"platform_draft")}><option value="platform">按平台原生方式提交</option>{selectedStore?.platform==="tiktokshop"?<option value="platform_draft">TikTok 平台草稿</option>:null}</Select>}</label><p className="text-xs text-muted-foreground">{isShopify?"每次上传一件商品。请在下方核对店铺和商品资料。":"预约时间由商品资料中的平台原生字段决定。预览时核对准确版本，符合条件后再确认继续。"}</p>{agentEnabled&&validTitle?<><ExecutionModelSummary model={validTitle}/><p className="text-xs">模板 {validTitle.name} v{validTitle.revision} · 整批预算上限 {formatMicropoints(BigInt(validTitle.maximumPoints)*BigInt(preparation?.count??0))} 积分 · {validTitle.executionMode==="full_access"?"按已授权策略本地采用":validTitle.executionMode==="auto_approve"?"程序校验后本地采用，需人工判断的保留审核":"人工审核并应用"}</p></>:null}<div className="mt-auto space-y-2">{planId?<Button variant="outline" disabled={blocked} onClick={newPlan}>新建上传计划</Button>:<>{!isShopify?<Button disabled={blocked||incomplete||!preparation||!selectedStore||agentEnabled&&!validTitle} onClick={()=>createPlan(true)}>预览整批上传</Button>:null}<Button variant="outline" disabled={blocked||!selected.size||!selectedStore||!preparation||agentEnabled&&!validTitle||isShopify&&selected.size!==1} onClick={()=>createPlan(false)}>{isShopify?"核对 Shopify 上传资料":`预览所选 ${selected.size||""} 件`}</Button></>}</div></ListingConfigurationStep>
@@ -380,8 +409,8 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
    {needsStore?<Card className="p-5 text-sm" role="status">{canReadStores?"请选择目标店铺后查看此阶段的商品。":"查看此阶段的商品需要店铺查看权限。"}</Card>:<>
    {!readOnly && !amazonStore && <p className="text-sm text-muted-foreground">勾选仅限本页。翻页、筛选或更换店铺会清空选择，首次选店后将重新核对商品。</p>}
    {excluded.length>0 && <p role="status" className="text-sm text-warning-foreground">本页无法核对以下商品的原版本，已从本次选择中排除：{excluded.join("、")}。</p>}
-   <Card className="overflow-hidden"><div className="flex flex-wrap items-center justify-between gap-3 p-4"><p className="text-xs text-muted-foreground">{!loading&&!pageError?<>完整批次 {stagePage?.batchTotal??preparation?.count??total} 件，{amazonStore?`当前页显示 ${visible.length} 件。`:`筛选结果 ${total} 件。`}</>:null}</p><form className="flex gap-2" onSubmit={e=>{e.preventDefault();setKeyword(search.trim());setAfter(undefined);clearChoices()}}><Input aria-label="搜索供应链商品" disabled={!storeId} placeholder={storeId?"商品名称 / SKU / 批次":"请先选择目标店铺"} value={search} onChange={e=>setSearch(e.target.value)}/><label className="sr-only" htmlFor="supply-source-kind">商品来源</label><Select id="supply-source-kind" value={sourceKind} disabled={!storeId||loading} onChange={e=>{setSourceKind(e.target.value as CollectionSourceKind|"");setAfter(undefined);clearChoices()}}><option value="">来源：全部</option><option value="own">自有商品</option><option value="acquisition">采集商品</option><option value="market">供应市场</option><option value="sds_template">SDS 模板（未定制）</option><option value="sds_finished">SDS 定制成品</option></Select><Button type="button" variant="ghost" onClick={()=>{setKeyword("");setSearch("");setSourceKind("");setAfter(undefined);clearChoices()}}>重置</Button><Button type="submit" variant="outline">搜索</Button></form><div className="flex flex-wrap gap-2">{!amazonStore&&tab==="待审核"?<Button disabled={blocked||!context.permissions.includes("listingkit.admin.write")||!selected.size||visible.filter(r=>selected.has(r.summary.source.id)).some(r=>!r.fact?.review)} onClick={()=>setBulkReview(visible.filter(r=>selected.has(r.summary.source.id)).map(r=>r.fact!.review!))}>批量审核通过</Button>:null}{!readOnly&&!amazonStore?(planId?<p className="text-xs text-muted-foreground">保存或应用后，使用“检查进度并继续”推进原计划。</p>:<Button variant="outline" disabled={blocked||!selected.size||!storeId} onClick={()=>setConfiguration(true)}>配置所选商品上传</Button>):null}</div></div>
-    {loading?<p className="p-6 text-sm">正在读取商品资料</p>:<Table><TableHeader><TableRow><TableHead>选择</TableHead><TableHead>商品</TableHead><TableHead>来源 / 批次</TableHead><TableHead>目标</TableHead><TableHead>智能体</TableHead><TableHead>资料状态</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{visible.map(({summary,fact,full,failed})=>{
+   <Card className={styles.products}><div className="flex flex-wrap items-center justify-between gap-3 p-4"><p className="text-xs text-muted-foreground">{!loading&&!pageError?<>完整批次 {stagePage?.batchTotal??preparation?.count??total} 件，{amazonStore?`当前页显示 ${visible.length} 件。`:`筛选结果 ${total} 件。`}</>:null}</p><form className="flex min-w-0 gap-2" onSubmit={e=>{e.preventDefault();setKeyword(search.trim());setAfter(undefined);clearChoices()}}><Input aria-label="搜索供应链商品" disabled={!storeId} placeholder={storeId?"商品名称 / SKU / 批次":"请先选择目标店铺"} value={search} onChange={e=>setSearch(e.target.value)}/><label className="sr-only" htmlFor="supply-source-kind">商品来源</label><Select id="supply-source-kind" value={sourceKind} disabled={!storeId||loading} onChange={e=>{setSourceKind(e.target.value as CollectionSourceKind|"");setAfter(undefined);clearChoices()}}><option value="">来源：全部</option><option value="own">自有商品</option><option value="acquisition">采集商品</option><option value="market">供应市场</option><option value="sds_template">SDS 模板（未定制）</option><option value="sds_finished">SDS 定制成品</option></Select><Button type="button" variant="ghost" onClick={()=>{setKeyword("");setSearch("");setSourceKind("");setAfter(undefined);clearChoices()}}>重置</Button><Button type="submit" variant="outline">搜索</Button></form><div className="flex flex-wrap gap-2">{!amazonStore&&tab==="待审核"?<Button disabled={blocked||!context.permissions.includes("listingkit.admin.write")||!selected.size||visible.filter(r=>selected.has(r.summary.source.id)).some(r=>!r.fact?.review)} onClick={()=>setBulkReview(visible.filter(r=>selected.has(r.summary.source.id)).map(r=>r.fact!.review!))}>批量审核通过</Button>:null}{!readOnly&&!amazonStore?(planId?<p className="text-xs text-muted-foreground">保存或应用后，使用“检查进度并继续”推进原计划。</p>:<Button variant="outline" disabled={blocked||!selected.size||!storeId} onClick={()=>setConfiguration(true)}>配置所选商品上传</Button>):null}</div></div>
+    {loading?<p className="p-6 text-sm">正在读取商品资料</p>:<Table className={styles.productTable}><TableHeader><TableRow><TableHead>选择</TableHead><TableHead>商品</TableHead><TableHead>来源 / 批次</TableHead><TableHead>目标</TableHead><TableHead>智能体</TableHead><TableHead>资料状态</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{visible.map(({summary,fact,full,failed})=>{
      const {source,title,sku,thumbnail}=summary;
      const {target,publication,amazonResult}=full??{};
      const readingThis=reading?.key===rowsKey&&reading.id===source.id;
@@ -395,8 +424,8 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
       } else copy.delete(source.id);
       return copy;
      });
-    }}/></TableCell><TableCell>{!failed&&sourceMaterialsAvailable&&context.permissions.includes("workbench.supply.manage")&&(tab==="待上传"||fact?.stage==="waiting")?<Button size="sm" variant="outline" onClick={()=>setSourceMaterialsID(source.id)}>来源素材</Button>:null}<div className="flex items-center gap-3">{thumbnail?<Image src={thumbnail} alt="" width={48} height={48} unoptimized className="size-12 rounded-md object-cover"/>:<span aria-hidden="true" className="flex size-12 shrink-0 items-center justify-center rounded-md bg-muted text-xs text-muted-foreground">商品</span>}<div><p className="font-medium">{title||"未命名商品"}</p><p className="mt-1 text-xs text-muted-foreground">{sku??source.source.productKey}</p></div></div></TableCell><TableCell><p>{isResearchFixtureProduct(source.source.productKey)?"合成原件":source.source.kind==="own"?"自有商品":"采集商品"}</p><p className="mt-1 text-xs text-muted-foreground">{preparation?.name} · 来源版本 {source.source.version}</p></TableCell><TableCell><p>{platformLabel}</p><p className="mt-1 text-xs text-muted-foreground">{selectedStore?.name??"未选择店铺"}</p></TableCell><TableCell>{fact?.review?"标题优化 · 人工审核":target?.applyReceiptId?"标题优化 · 已应用":!full&&fact&&fact.stage!=="waiting"?"查看详情核对":"未启用"}</TableCell>
-       <TableCell>{amazonStore?(amazonResult?.submission==="accepted"?"Amazon 已受理":amazonResult?.submission==="rejected"?"Amazon 未受理":amazonResult?.submission==="unknown"?"提交结果待确认":"待核对"):fact?fact.stage==="ready"?"待上传":stages.find(s=>stageKeys[s]===fact.stage):"待上传"}
+    }}/></TableCell><TableCell>{!failed&&sourceMaterialsAvailable&&context.permissions.includes("workbench.supply.manage")&&(tab==="待上传"||fact?.stage==="waiting")?<Button size="sm" variant="outline" onClick={()=>setSourceMaterialsID(source.id)}>来源素材</Button>:null}<div className="flex items-center gap-3">{thumbnail?<Image src={thumbnail} alt="" width={48} height={48} unoptimized className="size-12 rounded-md object-cover"/>:<span aria-hidden="true" className="flex size-12 shrink-0 items-center justify-center rounded-md bg-muted text-xs text-muted-foreground">商品</span>}<div><p className="font-medium">{title||"未命名商品"}</p><p className="mt-1 text-xs text-muted-foreground">{sku??source.source.productKey}</p></div></div></TableCell><TableCell data-label="来源 / 批次"><p>{isResearchFixtureProduct(source.source.productKey)?"合成原件":source.source.kind==="own"?"自有商品":"采集商品"}</p><p className="mt-1 text-xs text-muted-foreground">{preparation?.name} · 来源版本 {source.source.version}</p></TableCell><TableCell data-label="目标"><p>{platformLabel}</p><p className="mt-1 text-xs text-muted-foreground">{selectedStore?.name??"未选择店铺"}</p></TableCell><TableCell data-label="智能体">{fact?.review?"标题优化 · 人工审核":target?.applyReceiptId?"标题优化 · 已应用":!full&&fact&&fact.stage!=="waiting"?"查看详情核对":"未启用"}</TableCell>
+       <TableCell data-label="资料状态">{amazonStore?(amazonResult?.submission==="accepted"?"Amazon 已受理":amazonResult?.submission==="rejected"?"Amazon 未受理":amazonResult?.submission==="unknown"?"提交结果待确认":"待核对"):fact?fact.stage==="ready"?"待上传":stages.find(s=>stageKeys[s]===fact.stage):"待上传"}
        {failed?<p role="alert" className="text-destructive">无法读取此商品详情，请重试。</p>:null}
        {readingThis?<p role="status">正在核对商品资料…</p>:null}
        {fact&&full&&!target&&!publication?.receiptId&&!publication?.shopifyAttemptId?<p className="text-xs text-muted-foreground">未查到已保存的平台资料或发布回执。</p>:null}
@@ -422,7 +451,17 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
     {!loading&&unavailable>0?<p role="alert" className="p-4 text-sm">{unavailable===1?"此商品资料暂不可读":unavailable+" 件商品资料暂不可读"}，本页第 {stagePage?.items.flatMap((item,index)=>item.summary?[]:[index+1]).join("、")} 件未列出。请刷新后再操作整批商品。</p>:null}
     {!loading&&!pageError&&!unavailable&&!visible.length?<p className="p-6 text-sm text-muted-foreground">完整批次中没有符合此阶段及搜索条件的商品。</p>:null}<div className="p-4"><Pager next={next} after={after} onNext={()=>{setAfter(next);clearChoices()}} onFirst={()=>{setAfter(undefined);clearChoices()}}/></div></Card>
    </>}
-   {!amazonStore?<Card className="space-y-3 p-5"><h2 className="font-semibold">操作进度</h2>{operations.length?<label className="grid gap-2 text-sm">历史操作<Select value={operationId} onChange={e=>{setOperationId(e.target.value);setItemAfter(undefined)}}><option value="">选择操作</option>{operations.map(o=><option key={o.id} value={o.id}>{operationLabels[o.input.action]} · {new Date(o.createdAt).toLocaleString("zh-CN")} · {operationLabels[o.status]} {o.completed}/{o.count}</option>)}</Select></label>:<p className="text-sm text-muted-foreground">选择目标店铺后，可查看保存的操作历史。</p>}<Pager next={historyNext} after={historyAfter} onNext={()=>setHistoryAfter(historyNext)} onFirst={()=>setHistoryAfter(undefined)}/>
+   {!amazonStore?<Card className="space-y-3 p-5"><h2 className="font-semibold">操作进度</h2>
+    {!storeId?<p className="text-sm text-muted-foreground">选择目标店铺后，可查看保存的操作历史。</p>:
+     currentHistory?.error?<p role="alert" className="text-sm text-destructive">操作历史读取失败。{currentHistory.error}</p>:
+     !currentHistory?.page?<p role="status" className="text-sm text-muted-foreground">正在读取操作历史…</p>:
+     currentHistory.page.items.length?<label className="grid gap-2 text-sm">历史操作
+      <Select value={operationId} onChange={e=>{setOperationId(e.target.value);setItemAfter(undefined)}}>
+       <option value="">选择操作</option>
+       {currentHistory.page.items.map(o=><option key={o.id} value={o.id}>{operationLabels[o.input.action]} · {new Date(o.createdAt).toLocaleString("zh-CN")} · {operationLabels[o.status]} {o.completed}/{o.count}</option>)}
+      </Select>
+     </label>:<p className="text-sm text-muted-foreground">{historyAfter?"本页没有更多操作记录。":"当前批次在这家店铺还没有操作记录。"}</p>}
+    <Pager next={currentHistory?.page?.nextCursor} after={historyAfter} onNext={()=>setHistoryAfter(currentHistory?.page?.nextCursor)} onFirst={()=>setHistoryAfter(undefined)}/>
     {operation?<><p className="text-sm">{operationLabels[operation.input.action]} · {operationLabels[operation.status]} · {operation.completed}/{operation.count}</p><p className="break-all text-xs text-muted-foreground">操作编号：{operation.id}</p>{!readOnly&&operation.status!=="completed"&&operation.status!=="cancelled"?<div className="flex gap-2"><Button variant="outline" disabled={blocked} onClick={()=>void control("ensure")}>确认原执行已启动</Button><Button variant="outline" disabled={blocked} onClick={()=>void control("cancel")}>取消未开始商品</Button></div>:null}<Table><TableHeader><TableRow><TableHead>商品编号</TableHead><TableHead>结果</TableHead><TableHead>说明</TableHead></TableRow></TableHeader><TableBody>{operationItems.map(i=><TableRow key={i.sourceId}><TableCell className="max-w-48 break-all text-xs">{i.sourceId}</TableCell><TableCell>{i.confirmedShopify?"已核实 Shopify 商品":i.confirmedProduct?"原执行 UNKNOWN，已核实成功":i.confirmedTemuProduct?"原执行 UNKNOWN，已保留创建回执":itemLabels[i.status]}</TableCell><TableCell>{i.note}{i.confirmedShopify?<p className="mt-1 break-all text-xs">Shopify 商品编号 {i.confirmedShopify.id.split("/").at(-1)}</p>:null}{i.confirmedProduct?<p className="mt-1 break-all text-xs text-success-foreground">SPU：{i.confirmedProduct.spu_name}</p>:null}{i.confirmedTemuProduct?<TemuCreatedProduct value={i.confirmedTemuProduct}/>:null}{i.confirmedWalmart?<p className="break-all text-xs">已受理 Feed：{i.confirmedWalmart.feedId}；处理结果请在商品中查询。</p>:null}{i.confirmedTikTok?<TikTokCreatedProduct value={i.confirmedTikTok}/>:null}{operation?.input.action==="upload"&&i.status==="unknown"&&selectedStore?.platform!=="shopify"&&!i.confirmedProduct&&!i.confirmedTemuProduct&&!i.confirmedTikTok&&!i.confirmedWalmart&&!i.confirmedShopify&&i.recordId&&i.resultReference?<Button variant="outline" size="sm" disabled={blocked||!canSubmit} onClick={()=>setResolveItem(i)}>查看待核实结果</Button>:null}{!readOnly&&i.status==="review"&&i.recordId&&i.resultReference?<Button variant="outline" size="sm" disabled={blocked} onClick={()=>setReview(i)}>查看 / 审核</Button>:null}</TableCell></TableRow>)}</TableBody></Table><Pager next={itemNext} after={itemAfter} onNext={()=>setItemAfter(itemNext)} onFirst={()=>setItemAfter(undefined)}/></>:null}
    </Card>:null}
   </>:null}
