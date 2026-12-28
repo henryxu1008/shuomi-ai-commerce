@@ -18,7 +18,7 @@ func TestConcurrentWithdrawalReceiptPrecedesVersionCheck(t *testing.T) {
 	owner, runtime := ownedDatabase(t)
 	// The original read-only replay fixture does not write audit events.
 	require.NoError(t, owner.Exec("GRANT USAGE ON SEQUENCE public.referral_earnings_audit_events_id_seq TO referral_runtime").Error)
-	repo, err := New(runtime)
+	repo, err := New(t.Context(), runtime)
 	require.NoError(t, err)
 	const amount = economics.MinimumWithdrawalMinor
 	for _, action := range []economics.WithdrawalStatus{
