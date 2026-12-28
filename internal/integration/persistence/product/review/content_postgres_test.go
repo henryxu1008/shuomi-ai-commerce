@@ -125,6 +125,12 @@ func TestPostgresContentCompletionFailureRollsBackPublicationAndReview(t *testin
 
 func contentPolicyFixture(t *testing.T, repository *Repository, snapshots catalog.VersionedSnapshotReader, mode *agent.ExecutionMode) (*review.PolicyAdoptionService, review.ExecutionPolicyResolver) {
 	t.Helper()
+	scope := review.CandidateExecutionScope{OrganizationID: "org", ActorID: "owner", MemberID: "member"}
+	return contentPolicyWithStore(t, repository, snapshots, mode, repository, &scope)
+}
+
+func contentPolicyWithStore(t *testing.T, repository *Repository, snapshots catalog.VersionedSnapshotReader, mode *agent.ExecutionMode, store review.Store, scope *review.CandidateExecutionScope) (*review.PolicyAdoptionService, review.ExecutionPolicyResolver) {
+	t.Helper()
 	source, err := repository.sourceReaderFactory(repository.db)
 	require.NoError(t, err)
 	auth, err := authz.NewListingKitAuthorizer(nil, nil)
@@ -132,8 +138,8 @@ func contentPolicyFixture(t *testing.T, repository *Repository, snapshots catalo
 	resolve := func(_ context.Context, execution review.ExecutionProvenance, _ reviewproposal.Candidate, _ bool) (review.PolicyProvenance, error) {
 		return review.PolicyProvenance{Execution: execution, Identity: agent.ExecutionIdentity{OrganizationID: "org", ActorID: "owner", MemberID: "member"}, Mode: *mode, ModeRevision: "1", PolicyVersion: agent.ExecutionModePolicyVersion, ActionVersion: review.ContentPolicyAdoptionVersion}, nil
 	}
-	adopter, err := review.NewPolicyAdoptionService(snapshots, source.(review.SourcePublicationGateway), repository, auth, func(context.Context) (review.CandidateExecutionScope, error) {
-		return review.CandidateExecutionScope{OrganizationID: "org", ActorID: "owner", MemberID: "member"}, nil
+	adopter, err := review.NewPolicyAdoptionService(snapshots, source.(review.SourcePublicationGateway), store, auth, func(context.Context) (review.CandidateExecutionScope, error) {
+		return *scope, nil
 	}, resolve)
 	require.NoError(t, err)
 	return adopter, resolve

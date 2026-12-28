@@ -168,14 +168,33 @@ func (p *PolicyAdoptionService) Adopt(ctx context.Context, key string, in Policy
 	if err != nil {
 		return View{}, denied, mapSourceReadError(err)
 	}
-	if v, found, e := p.service.store.Preflight(ctx, op); e != nil || found {
-		return v, agent.ExecutionPolicyDecision{Outcome: agent.PolicyAllow, Reason: "committed_receipt"}, e
+	committed := agent.ExecutionPolicyDecision{Outcome: agent.PolicyAllow, Reason: "committed_receipt"}
+	if v, found, e := p.service.store.Preflight(ctx, op); e != nil {
+		return View{}, denied, e
+	} else if found {
+		return v, committed, nil
 	}
 	record, err := p.service.store.Read(ctx, scope, in.ProposalID)
 	if err != nil {
 		return View{}, denied, err
 	}
 	if record.Execution == nil || *record.Execution != in.Execution || record.Revision != in.ExpectedRevision || !originalNativeCandidate(record) {
+		// Preflight releases the operation lock before Read. The change may
+		// be our own concurrent adoption. Only replay its exact receipt after
+		// checking the current member and source access again.
+		current, err := p.scope(ctx)
+		if err != nil || current != identity {
+			return View{}, denied, ErrForbidden
+		}
+		authorized, err := p.service.sourceReader.AuthorizeRead(ctx)
+		if err != nil {
+			return View{}, denied, mapSourceReadError(err)
+		}
+		if v, found, e := p.service.store.Preflight(authorized, op); e != nil {
+			return View{}, denied, e
+		} else if found {
+			return v, committed, nil
+		}
 		return View{}, denied, ErrConflict
 	}
 	proof, err := p.resolve(ctx, in.Execution, reviewproposal.Candidate{Changes: record.Original.Changes}, false)
