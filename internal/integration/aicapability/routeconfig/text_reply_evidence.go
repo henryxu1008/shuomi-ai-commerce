@@ -17,9 +17,10 @@ import (
 func (s *PlatformChannels) ownedTextEvidence(ctx context.Context, t textTestTarget, known *d.ModelQualification) (ownedTextProof, error) {
 	p := s.TextTests
 	proof, err := p.ownedProof(ctx, t)
-	if !errors.Is(err, d.ErrNotFound) || s.ConfirmChatReply == nil || !t.enterpriseOpenAI || t.ability != "" ||
+	if !errors.Is(err, d.ErrNotFound) || s.ConfirmChatReply == nil || t.ability != "" ||
 		t.meta.OrganizationID != s.OwnedTextOrganization() || !s.OwnedCommerceActionEnabled(t.meta.OrganizationID) ||
-		!p.cfg.OpenAIEnterpriseText || time.Now().Before(p.cfg.From) || !time.Now().Before(p.cfg.Until) {
+		t.enterpriseOpenAI && !p.cfg.OpenAIEnterpriseText || !t.enterpriseOpenAI && boundedCommerceProvider(t.meta.Channel) != t.meta.Provider ||
+		time.Now().Before(p.cfg.From) || !time.Now().Before(p.cfg.Until) {
 		return proof, err
 	}
 	strict := t
@@ -35,7 +36,7 @@ func (s *PlatformChannels) ownedTextEvidence(ctx context.Context, t textTestTarg
 	profile, ok := ownedReplyProfile(ctx, t, *known)
 	if ok {
 		maxInput = known.CommerceConfiguration.PriceMaxInput
-	} else if known.BoundEvidenceVersion != "" && (known.Reason == "MODEL_CAPACITY_MISSING" || known.CommerceConfiguration != nil && known.CommerceConfiguration.SchemaVersion == "") {
+	} else if t.enterpriseOpenAI && known.BoundEvidenceVersion != "" && (known.Reason == "MODEL_CAPACITY_MISSING" || known.CommerceConfiguration != nil && known.CommerceConfiguration.SchemaVersion == "") {
 		// Selection may still prefer v1 while the v2 public terms are cold.
 		// Do not use that selection as evidence. Read the v2 receipt itself.
 		f, id, e := s.currentCommerceReceipt(ctx, strict)
@@ -58,7 +59,11 @@ func (s *PlatformChannels) ownedTextEvidence(ctx context.Context, t textTestTarg
 	if !found {
 		return proof, err
 	}
-	result := p.ordinaryEvidence(t, profile.ModelID, maxInput)
+	snapshot := ""
+	if t.enterpriseOpenAI {
+		snapshot = profile.ModelID
+	}
+	result := p.ordinaryEvidence(t, snapshot, maxInput)
 	result.reused = true
 	return result, nil
 }
@@ -68,9 +73,17 @@ func (s *PlatformChannels) ownedTextEvidence(ctx context.Context, t textTestTarg
 func ownedReplyProfile(ctx context.Context, t textTestTarget, q d.ModelQualification) (ai.ModelProfile, bool) {
 	e, m := q.CommerceConfiguration, t.meta
 	if e == nil || !q.Ready || q.OrganizationID != m.OrganizationID || q.Channel != m.Channel || e.SchemaVersion != ai.CommerceDecisionSchemaV2 ||
-		!m.OwnedTextAccount() || t.source != cred.OfficialMiniTemplate || m.Provider != "openai" || e.ConnectionID != m.ConnectionID ||
+		!m.OwnedTextAccount() || e.ConnectionID != m.ConnectionID ||
 		e.CredentialReference != m.Reference || e.CredentialRevision != m.Revision || e.RegistrationRevision != t.registration ||
 		e.Model != t.model || e.ModelVersion != t.version || ai.TextTestLimit(m.Provider, t.model) != ai.TextTestLimit(m.Provider, e.Capacity.Snapshot) {
+		return ai.ModelProfile{}, false
+	}
+	if c := e.Capacity; c.Bounded() {
+		if t.enterpriseOpenAI || t.source != m.Channel || boundedCommerceProvider(m.Channel) != m.Provider || c.Provider != m.Provider ||
+			c.Channel != m.Channel || c.EndpointDigest != m.EndpointDigest || c.InferenceDigest != ownedInferenceSHA(m) || c.Snapshot != t.model {
+			return ai.ModelProfile{}, false
+		}
+	} else if !t.enterpriseOpenAI || t.source != cred.OfficialMiniTemplate || m.Provider != "openai" {
 		return ai.ModelProfile{}, false
 	}
 	digest, err := q.TextReplyRevision(ctx, nil)
@@ -103,8 +116,12 @@ func protocolReplyProfile(t textTestTarget, receipt *ai.TextTestEvidence, proof 
 }
 
 func replyIdentity(m cred.Metadata, client, snapshot, digest string) ai.ModelProfile {
+	usage := ai.ReferenceTextTotalsV1
+	if m.Provider == "openai" {
+		usage = "openai-text-v1"
+	}
 	return ai.ModelProfile{ClientName: client, ConnectionID: m.ConnectionID, CredentialVersion: m.Reference, ProviderID: m.Provider, ModelID: snapshot,
-		RoutingPolicyVersion: digest, EndpointIdentityDigest: m.EndpointDigest, UsageMappingVersion: "openai-text-v1", BillingMode: ai.ModelUsageOnly,
+		RoutingPolicyVersion: digest, EndpointIdentityDigest: m.EndpointDigest, UsageMappingVersion: usage, BillingMode: ai.ModelUsageOnly,
 		PromptVersion: ai.CommerceDecisionPromptV2, OutputSchemaVersion: ai.CommerceDecisionSchemaV2}
 }
 

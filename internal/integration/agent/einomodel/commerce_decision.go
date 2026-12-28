@@ -163,12 +163,13 @@ func (m *commerceDecisionModel) prepare(in agent.ModelInput) (ai.TextInputIdenti
 			// portion into the next quote. USD micros × frozen FX / 10,000
 			// gives micropoints. Round prior spend up for this bound only;
 			// settlement and the durable claim use actual usage partitions.
-			spent := new(big.Int).Mul(big.NewInt(used.CostMicros), big.NewInt(input.Profile.OfficialTariff.CNYMicrosPerCurrencyUnit))
+			spent := new(big.Int).Mul(big.NewInt(used.CostMicros), big.NewInt(input.Profile.CommerceUSDExchange()))
 			spent.Add(spent, big.NewInt(9999)).Quo(spent, big.NewInt(10000))
 			if !spent.IsInt64() || spent.Int64() >= m.profile.MaxMicropoints || used.CostMicros >= m.profile.Limits.CostMicros {
 				return input, q, upper, ai.ErrTextBudgetInsufficient
 			}
 			input.CommerceTaskBudget.MaxCostMicros = m.profile.Limits.CostMicros
+			input.CommerceTaskBudget.CommerceFXMicros, input.CommerceTaskBudget.CommerceFXVersion = input.Profile.CommerceFXMicros, input.Profile.CommerceFXVersion
 			input.Budget.CostMicrosRemaining = m.profile.Limits.CostMicros - used.CostMicros
 			input.Budget.PointsRemaining = m.profile.MaxMicropoints - spent.Int64()
 		}
@@ -262,6 +263,9 @@ func (m *commerceDecisionModel) Decide(ctx context.Context, in agent.ModelInput)
 		}
 		if i.Profile.CountedCommerceAction() {
 			observed, rates := out.Usage.BillableUsage, i.Profile.OfficialTariff.Rates
+			if i.Profile.BoundedCommerceAction() {
+				rates.InputText, rates.OutputText = i.Profile.InputMicrosPerMillion, i.Profile.OutputMicrosPerMillion
+			}
 			if observed == nil || observed.InputText != int64(out.Usage.PromptTokens) || observed.OutputText != int64(out.Usage.CompletionTokens) {
 				return agent.ModelResult{InvocationID: in.InvocationID}, governed.ErrOutcomeUnknown
 			}

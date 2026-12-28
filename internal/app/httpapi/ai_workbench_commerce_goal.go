@@ -443,7 +443,7 @@ func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiwork
 		return aiworkbench.PlanTerminal{AssistantText: "本次未继续分析，当前无法核对本地资料。可在市场调研中查看你有权访问的资料。", Mode: aiworkbench.PlanClarify}, nil
 	}
 	if profile.Qualified() && commerceTaskLimited(run.State) {
-		if profile.Model.CountedCommerceAction() {
+		if profile.Model.UsesRemoteCommerceCount() {
 			u, e := models.readUsage.ReadCommerceGoalUsage(ctx, c.Scope.OrganizationID, c.Scope.ActorID, c.MemberID, run.State.RunID)
 			if e != nil || u.CountWithoutGenerationRounds > 0 {
 				msg := "任务额度不足，未能完成本轮生成。输入计数状态以原用量记录为准，不会重复发送。"

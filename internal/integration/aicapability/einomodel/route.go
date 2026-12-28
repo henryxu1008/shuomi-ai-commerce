@@ -254,7 +254,7 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 	if policy.Profile.PlatformTextPolicy() && (r.current == nil ||
 		ownedText && (policy.CredentialOwner != "" || policy.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{})) ||
 		!ownedText && policy.CredentialOwner != credential.PlatformOwner ||
-		(platformOpenAI || platformPreset) && policy.TextPurposeSpendLimits != policy.Profile.PlatformTextLimits ||
+		(platformOpenAI || platformPreset || policy.Profile.BoundedCommerceAction()) && policy.TextPurposeSpendLimits != policy.Profile.PlatformTextLimits ||
 		!credential.ValidID(input.OrganizationID) || input.OrganizationID == credential.PlatformOwner || policy.PlatformTextOrganization != input.OrganizationID ||
 		policy.AdmittedCredentialVersion != policy.Profile.CredentialVersion || policy.AdmittedEndpointIdentityDigest != policy.Profile.EndpointIdentityDigest ||
 		!ValidRouteProfile(policy.Profile, input.Operation) || policy.Profile.OutputSchemaVersion == aicapability.PlainReplyOutput ||
@@ -562,7 +562,8 @@ func SupportsProductPlanning(p aicapability.ModelProfile) bool {
 
 func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operation) bool {
 	if operation == aicapability.OperationCommerceGoalDecision || p.CommerceDecisionEvidence != "" {
-		return operation == aicapability.OperationCommerceGoalDecision && p.CommerceDecisionShape() && p.ValidateShape() == nil && credential.IsRegisteredConnection(p.ConnectionID)
+		return operation == aicapability.OperationCommerceGoalDecision && p.CommerceDecisionShape() && p.ValidateShape() == nil && credential.IsRegisteredConnection(p.ConnectionID) &&
+			(p.AdapterPolicyVersion != aicapability.PlatformPresetTextPolicy || validPresetAdapter(AdapterKind(p.AdapterKind), p.ProviderID, p.ModelID))
 	}
 	if p.AdapterPolicyVersion == aicapability.SharedChatVisionPolicy {
 		return operation == aicapability.OperationAIWorkbenchChatImages && p.SharedChatVision()

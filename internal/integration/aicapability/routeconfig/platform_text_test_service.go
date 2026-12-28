@@ -528,7 +528,7 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 		if !owned {
 			return p.eligible(t, now)
 		}
-		if t.meta.OrganizationID != op.Organization || t.meta.ConnectionID != conn || t.model != model || !t.meta.Enabled || !t.meta.KeyPresent || t.meta != t.meta.WithIdentity() || !strictAction && (now.Before(p.cfg.From) || !now.Before(p.cfg.Until)) {
+		if t.meta.OrganizationID != op.Organization || t.meta.ConnectionID != conn || t.model != model || !t.meta.Enabled || !t.meta.KeyPresent || t.meta != t.meta.WithIdentity() || (!strictAction || !t.enterpriseOpenAI) && (now.Before(p.cfg.From) || !now.Before(p.cfg.Until)) {
 			return "not-configured"
 		}
 		return ""
@@ -611,7 +611,7 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 			return v, nil
 		}
 		upper := p.cfg.Until
-		if strictAction && owned {
+		if strictAction && owned && t.enterpriseOpenAI {
 			upper = rate.Until
 		}
 		if !rate.ValidBefore.IsZero() && rate.ValidBefore.Before(upper) {
@@ -676,7 +676,6 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 	} else if strictAction {
 		fact.PolicyVersion = ai.PlatformCommerceActionTestPolicy
 		e.PlatformCommerce = ownedTestEvidence(t, rate)
-		e.PlatformCommerce.InferenceSHA = t.meta.EndpointDigest
 	}
 	// A second tab may already hold its own valid signed offer. Recheck
 	// current proof under the existing payer and channel locks, after the

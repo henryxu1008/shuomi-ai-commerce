@@ -203,6 +203,7 @@ type GuardConfig struct {
 	operation                    aicapability.Operation
 	decisionFormat               string
 	commerceSchema               string
+	boundedCommerceInput         int64
 	explicitNoCache              bool
 	countedCommerceStream        bool
 	longCommerceReply            bool
@@ -542,7 +543,8 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 	diagnostic := g.diagnosticsFor(req.Context())
 	body, err := io.ReadAll(io.LimitReader(req.Body, g.cfg.MaximumRequestBytes+1))
 	_ = req.Body.Close()
-	if err != nil || int64(len(body)) > g.cfg.MaximumRequestBytes || !g.matchesWire(req, body) ||
+	if err != nil || int64(len(body)) > g.cfg.MaximumRequestBytes ||
+		g.cfg.boundedCommerceInput != 0 && int64(len(body))+boundedTextFraming > g.cfg.boundedCommerceInput || !g.matchesWire(req, body) ||
 		g.cfg.approvedResponseWireDigest != "" && responseWireDigest(body) != g.cfg.approvedResponseWireDigest {
 		diagnostic.emit(req.Context(), "wire_guard", "rejected_before_handoff")
 		return nil, ErrNotDispatched

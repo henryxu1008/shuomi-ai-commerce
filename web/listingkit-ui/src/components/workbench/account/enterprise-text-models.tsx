@@ -53,7 +53,7 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
  const availability=useContext(ProviderSelectionAvailability);
  const canChoose=!!member&&canSelect&&!disabled&&!unavailable;
  const canUsePurpose=canChoose&&!!availability?.purposes;
- const textDirectory={scope,member,owner:"enterprise" as const,ability:commerceActionTestEnabled?"commerce-action-v2" as const:undefined,registered:models.map(item=>({
+ const textDirectory={scope,member,owner:"enterprise" as const,ability:commerceActionTestOnly?"commerce-action-v2" as const:undefined,registered:models.map(item=>({
   name:item.model,ready:item.ready,state:item.ready?"已通过测试":"已登记",
  }))};
  const consumeDirectoryRequest=!disabled&&(consumeFreshKey||picker==="load")?()=>{

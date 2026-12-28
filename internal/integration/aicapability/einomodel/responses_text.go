@@ -262,7 +262,7 @@ func explicitCommerceNoCache(p aicapability.ModelProfile) bool {
 }
 
 func countedCommerceStream(p aicapability.ModelProfile) bool {
-	return p.CountedCommerceAction() && p.AdaptiveCommerceExecution()
+	return p.CountedCommerceAction() && p.AdaptiveCommerceExecution() && !p.BoundedCommerceAction()
 }
 
 func commerceWireSchema(input aicapability.TextInputIdentity) string {
@@ -273,7 +273,7 @@ func commerceWireSchema(input aicapability.TextInputIdentity) string {
 }
 
 func dynamicResponsesWire(input aicapability.TextInputIdentity, quote aicapability.TextQuote) ([]byte, error) {
-	if input.Profile.OwnedEnterpriseText() && input.Profile.AdapterPolicyVersion != aicapability.PlatformOpenAITextPolicy {
+	if input.Profile.BoundedCommerceAction() || input.Profile.OwnedEnterpriseText() && input.Profile.AdapterPolicyVersion != aicapability.PlatformOpenAITextPolicy {
 		return nil, nil
 	}
 	platformOpenAI := input.Profile.PlatformOpenAIText() || input.Profile.OwnedEnterpriseText()

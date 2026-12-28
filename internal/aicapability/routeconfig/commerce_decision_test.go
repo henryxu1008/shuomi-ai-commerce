@@ -35,7 +35,7 @@ func (c *commerceReceiptCatalog) QualifyOwnedCommerceAction(_ context.Context, o
 	return q, nil
 }
 
-func (c *commerceReceiptCatalog) RefreshCommerceDocuments(ctx context.Context, model string, allow func(context.Context) bool) {
+func (c *commerceReceiptCatalog) RefreshCommerceDocuments(ctx context.Context, channel, model string, allow func(context.Context) bool) {
 	if allow(ctx) && model == c.receipt.Model {
 		c.pending = false
 		if c.onRefresh != nil {

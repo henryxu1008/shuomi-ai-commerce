@@ -31,7 +31,7 @@ func validOwnedTestIdentity(f ai.InvocationRecord, p *ai.PlatformVerificationEvi
 		return e.Template == credential.OfficialMiniTemplate && e.InferenceSHA == p.EndpointSHA &&
 			ai.ValidRegisteredPlatformTextModel(e.Snapshot) && ai.TextTestLimit(f.ProviderID, e.Snapshot) == ai.TextTestLimit(f.ProviderID, f.ModelID)
 	}
-	if e.Snapshot != "" {
+	if e.Snapshot != "" && q.Ability != ai.CommerceActionTestAbilityV2 {
 		return false
 	}
 	if f.ProviderID == "bailian" {
@@ -50,8 +50,23 @@ func validTestModelEvidence(f ai.InvocationRecord, e *ai.OwnedTextTestEvidence, 
 		return false
 	}
 	c := e.CommerceCapacity
+	if f.ProviderID != "openai" && f.PlatformVerification.TextTest.Ability == ai.CommerceActionTestAbilityV2 {
+		if c.Version != ai.CommerceBoundedCapacityV1 || !c.CurrentAt(f.StartedAt) || c.Provider != f.ProviderID || c.Currency != f.Currency ||
+			c.SourceSHA != e.SourceSHA || c.InputTokens != min(e.MaxInput, 1<<20) || c.Snapshot != e.Snapshot || e.Snapshot != f.ModelID ||
+			c.EndpointDigest != f.PlatformVerification.EndpointSHA || c.InferenceDigest != e.InferenceSHA ||
+			policy == "" || f.PolicyVersion != policy {
+			return false
+		}
+		if f.Operation == ai.OperationOwnedTextVerification {
+			return e.Template == c.Channel
+		}
+		if f.ProviderID == "bailian" {
+			return e.Template == providerpreset.PlatformBailianTextSetup && e.Template == c.Channel
+		}
+		return e.Template == "registered-text"
+	}
 	return c == (ai.CommerceModelCapacity{}) || policy != "" && f.PolicyVersion == policy && f.ProviderID == "openai" &&
-		c.Valid() && c.SourceSHA == e.SourceSHA && c.Snapshot == e.Snapshot && c.ObservedAt <= f.StartedAt.Unix() &&
+		c.Version == ai.CommerceModelCapacityVersion && c.Valid() && c.SourceSHA == e.SourceSHA && c.Snapshot == e.Snapshot && c.ObservedAt <= f.StartedAt.Unix() &&
 		c.ValidUntil > f.StartedAt.Unix() && (c.PublicModel == f.ModelID || c.Snapshot == f.ModelID)
 }
 

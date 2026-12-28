@@ -24,7 +24,7 @@ func (g messageOnlyCommerceDisclosure) AdmitsCommerceGoalDestination(ctx context
 	return ctx != nil && ctx.Err() == nil && id.Valid() && p.Model.CountedCommerceAction() &&
 		p.Model.OwnedCommerceAction.Capacity.CurrentAt(time.Now()) &&
 		(p.CredentialOwner == id.OrganizationID && p.Model.BillingMode == aicapability.ModelUsageOnly && p.MaxMicropoints == 0 ||
-			g.platform && id.OrganizationID != credential.PlatformOwner && p.CredentialOwner == credential.PlatformOwner && p.Model.PlatformOpenAIText() && p.MaxMicropoints > 0)
+			g.platform && id.OrganizationID != credential.PlatformOwner && p.CredentialOwner == credential.PlatformOwner && p.Model.PlatformEnterpriseText() && p.MaxMicropoints > 0)
 }
 
 func (g messageOnlyCommerceDisclosure) AuthorizeCommerceGoalDisclosure(ctx context.Context, id agent.ExecutionIdentity, p CommerceGoalProfile, b agent.Binding, h []agent.Observation) error {

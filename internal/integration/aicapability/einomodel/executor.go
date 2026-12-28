@@ -164,7 +164,7 @@ func (r QualifiedRoute) countedCommerceOwner() bool {
 	case aicapability.ModelUsageOnly:
 		return r.CredentialOwner == "" && r.Profile.OwnedEnterpriseText()
 	case aicapability.ModelPlatformPoints:
-		return r.CredentialOwner == credential.PlatformOwner && r.Profile.PlatformOpenAIText()
+		return r.CredentialOwner == credential.PlatformOwner && (r.Profile.PlatformOpenAIText() || r.Profile.BoundedCommerceAction())
 	}
 	return false
 }
@@ -242,7 +242,7 @@ func (e *Executor) admittedRoute(ctx context.Context, input aicapability.TextInp
 		}
 	} else if input.Profile.PlatformEnterpriseText() {
 		dynamic := input.Budget.AllocationVersion == aicapability.MiniTextAllocationV1
-		bounded := input.Profile.PlatformOpenAIText() || input.Profile.PlatformPresetText()
+		bounded := input.Profile.PlatformOpenAIText() || input.Profile.PlatformPresetText() || input.Profile.BoundedCommerceAction()
 		counted := input.Profile.CountedCommerceAction() && input.Operation == aicapability.OperationCommerceGoalDecision && input.Budget.AllocationVersion == aicapability.CommerceCountedAllocationV1
 		if !dynamic && !counted && (input.ChatPlainReply || input.Budget != (aicapability.TextBudgetRequest{})) ||
 			bounded && (quote.EffectiveBudget.OutputTokens < 16 || input.Profile.PlatformTextLimits != route.TextPurposeSpendLimits) ||
@@ -398,6 +398,9 @@ func admissionMetadata(input aicapability.TextInputIdentity) aicapability.TextIn
 }
 
 func wireSystem(input aicapability.TextInputIdentity) string {
+	if input.Operation == aicapability.OperationCommerceGoalDecision && input.Profile.BoundedCommerceAction() {
+		return aicapability.BoundedCommerceSystem(input.System)
+	}
 	if input.Operation != aicapability.OperationCommerceGoalDecision && input.Profile.UnifiedEnterpriseText() && !input.ChatPlainReply {
 		return input.System + aicapability.PlatformTextJSONInstruction
 	}
@@ -602,6 +605,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	}()
 	p := input.Profile
 	counted := p.CountedCommerceAction()
+	boundedAction := p.BoundedCommerceAction()
 	var route QualifiedRoute
 	if counted {
 		route, err = e.admittedCountedMetadata(ctx, input)
@@ -657,7 +661,10 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		ProviderID:                 p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion, ProductPlanning: p.UsesProductPlanning(), ProjectSellingPoints: p.ProjectSellingPointsOperation(), BillingUsageVersion: usageMapping, UsageOnly: usageOnly,
 		MaximumOutputTokens: int(p.MaximumCompletionTokens), MaximumRequestBytes: int64(p.MaximumInputBytes),
 		MaximumResponseBytes: int64(p.MaximumOutputBytes), Timeout: p.DeadlineBound}
-	if counted {
+	if boundedAction {
+		guardCfg.ResponseModelID = p.OwnedCommerceAction.Capacity.Snapshot
+		guardCfg.boundedCommerceInput = quote.EffectiveBudget.BillableInputTokens
+	} else if counted {
 		guardCfg.ModelID = p.OwnedCommerceAction.Capacity.Snapshot
 		// The exact Responses Count/Create protocol can return the request's
 		// schema and metadata in its response envelope. Use the existing
@@ -712,6 +719,10 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		guardCfg.visionText = &boundVisionText{System: input.System, Prompt: input.Prompt}
 	}
 	baseTransport := e.BaseTransport
+	if boundedAction && p.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy &&
+		(guardCfg.ownedText && e.OwnedPresetTransport == nil || !guardCfg.ownedText && e.PresetTransport == nil) {
+		return TextOutput{}, ErrNotDispatched
+	}
 	if guardCfg.ownedText && p.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy {
 		baseTransport = e.OwnedPresetTransport
 	} else if p.PlatformPresetText() && e.PresetTransport != nil {
@@ -724,10 +735,10 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	// claim. The transport must later match this very digest, not a recreated
 	// prompt or a provider-chosen alias. No count is sent here.
 	var countWire OpenAISolCountWire
-	if counted {
-		if !commerce || !usageOnly && !commerceDirect || baseTransport == nil || !p.OwnedCommerceAction.Capacity.CurrentAt(time.Now()) {
-			return TextOutput{}, ErrNotDispatched
-		}
+	if counted && (!commerce || !usageOnly && !commerceDirect || baseTransport == nil || !p.OwnedCommerceAction.Capacity.CurrentAt(time.Now())) {
+		return TextOutput{}, ErrNotDispatched
+	}
+	if counted && !boundedAction {
 		raw, err := dynamicResponsesWire(input, quote)
 		if err != nil {
 			return TextOutput{}, ErrNotDispatched
@@ -998,7 +1009,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	if admissionErr == nil {
 		func() {
 			defer release()
-			if counted {
+			if counted && !boundedAction {
 				// Claim won, and this very task authorized the exact source and
 				// destination. Counting itself discloses the whole input: it
 				// must pass the owner checks, never happen during Quote, and

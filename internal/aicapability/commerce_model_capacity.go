@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// CommerceModelCapacity is a supplier's documented capability, not an
-// execution budget, price tier, estimated tokenizer or task authorization.
+// CommerceModelCapacity binds either an official capacity or a local request
+// envelope. Only the former describes the supplier's documented limits.
 // The Responses API includes reasoning/formatting in its output token limit.
 type CommerceModelCapacity struct {
 	Version          string `json:"version"`
@@ -21,6 +21,11 @@ type CommerceModelCapacity struct {
 	SourceSHA        string `json:"sourceSha"`
 	ObservedAt       int64  `json:"observedAt"`
 	ValidUntil       int64  `json:"validUntil"`
+	Provider         string `json:"provider,omitempty"`
+	Channel          string `json:"channel,omitempty"`
+	EndpointDigest   string `json:"endpointDigest,omitempty"`
+	InferenceDigest  string `json:"inferenceDigest,omitempty"`
+	Currency         string `json:"currency,omitempty"`
 }
 
 const CommerceModelCapacityVersion = "openai-responses-capacity-v1"
@@ -34,7 +39,7 @@ const CommerceExecutionExplicitCacheV3 = "commerce-counted-explicit-no-cache-v3"
 // These are frozen execution-policy versions, not model-specific adapters or
 // new provider qualifications.
 func (p ModelProfile) AdaptiveCommerceExecution() bool {
-	return p.CommerceExecutionVersion == CommerceExecutionCountedStreamV1 || p.CommerceExecutionVersion == CommerceExecutionLongReplyV2 || p.CommerceExecutionVersion == CommerceExecutionExplicitCacheV3
+	return p.CommerceExecutionVersion == CommerceExecutionBoundedV1 || p.CommerceExecutionVersion == CommerceExecutionCountedStreamV1 || p.CommerceExecutionVersion == CommerceExecutionLongReplyV2 || p.CommerceExecutionVersion == CommerceExecutionExplicitCacheV3
 }
 
 func (p ModelProfile) LongCommerceReplies() bool {
@@ -44,7 +49,10 @@ func (p ModelProfile) LongCommerceReplies() bool {
 const CommerceModelCapacityLifetime = 24 * time.Hour
 
 func (c CommerceModelCapacity) Valid() bool {
-	return c.Version == CommerceModelCapacityVersion && ValidRegisteredPlatformTextModel(c.PublicModel) && ValidRegisteredPlatformTextModel(c.Snapshot) &&
+	if c.Version == CommerceBoundedCapacityV1 {
+		return c.Bounded()
+	}
+	return c.Provider == "" && c.Channel == "" && c.EndpointDigest == "" && c.InferenceDigest == "" && c.Currency == "" && c.Version == CommerceModelCapacityVersion && ValidRegisteredPlatformTextModel(c.PublicModel) && ValidRegisteredPlatformTextModel(c.Snapshot) &&
 		c.ContextTokens > 0 && c.ContextTokens <= 1<<30 && c.InputTokens > 0 && c.InputTokens <= c.ContextTokens && c.OutputTokens > 0 && c.OutputTokens <= c.ContextTokens &&
 		validTextDigest(c.PriceDocumentSHA) && validTextDigest(c.ModelCardSHA) && validTextDigest(c.SourceSHA) && c.ObservedAt > 0 && c.ValidUntil > c.ObservedAt && c.ValidUntil-c.ObservedAt <= int64(CommerceModelCapacityLifetime/time.Second)
 }
@@ -73,7 +81,7 @@ type OwnedCommerceActionEvidence struct {
 
 func (e OwnedCommerceActionEvidence) Valid() bool {
 	_, protocolOK := CommerceProtocolForSchema(CommerceEvidenceSchema(e.SchemaVersion))
-	return protocolOK && e.Capacity.Valid() && IsScopedCommandID("ability-", e.ReceiptProof) &&
+	return protocolOK && (!e.Capacity.Bounded() || e.SchemaVersion == CommerceDecisionSchemaV2 && e.CachedMicros == 0 && e.CacheGuideSHA == "" && e.Capacity.InputTokens <= e.PriceMaxInput) && e.Capacity.Valid() && IsScopedCommandID("ability-", e.ReceiptProof) &&
 		(e.RegisteredModel == e.Capacity.PublicModel || e.RegisteredModel == e.Capacity.Snapshot) &&
 		validTextFact(e.ModelVersion, 79) && e.CredentialRevision > 0 && e.RegistrationRevision > 0 &&
 		e.PriceMaxInput >= CommerceActionTestInput && e.PriceMaxInput <= 1_000_000_000 &&
@@ -84,6 +92,9 @@ func (e OwnedCommerceActionEvidence) Valid() bool {
 // This checks the protocol, not the caller’s authority to use the credential.
 func (p ModelProfile) countedCommerceShape() bool {
 	e := p.OwnedCommerceAction
+	if p.CommerceExecutionVersion == CommerceExecutionBoundedV1 || e.Capacity.Bounded() {
+		return p.boundedCommerceShape()
+	}
 	endpoint := sha256.Sum256([]byte(OfficialOpenAITextEndpoint))
 	cacheProofOK := e.CacheGuideSHA == ""
 	if p.CommerceExecutionVersion == CommerceExecutionExplicitCacheV3 {
@@ -117,6 +128,12 @@ func (p ModelProfile) countedCommerceShape() bool {
 		p.MaximumCompletionTokens <= e.Capacity.OutputTokens &&
 		(p.AdaptiveCommerceExecution() && p.MaximumPromptTokens <= e.Capacity.ContextTokens-16 && p.MaximumCompletionTokens < e.Capacity.ContextTokens ||
 			p.CommerceExecutionVersion == "" && p.MaximumPromptTokens <= e.Capacity.ContextTokens-p.MaximumCompletionTokens)
+}
+
+// UsesRemoteCommerceCount is limited to protocols that can leave the
+// input-count request pending independently of the generation.
+func (p ModelProfile) UsesRemoteCommerceCount() bool {
+	return p.CommerceExecutionVersion != CommerceExecutionBoundedV1 && p.CountedCommerceAction()
 }
 
 // CountedCommerceAction describes the structural route for either payer. The current

@@ -34,6 +34,7 @@ func (r *GormInvocationRecorder) ClaimCommerceGoalInvocation(ctx context.Context
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	platformAction := f.BillingMode == aicapability.ModelPlatformPoints && f.PromptKey == aicapability.CommerceDecisionSchemaV2
+	payer := commercePayer(f)
 	if platformAction && !r.CommercePlatformReady(ctx) {
 		return false, aicapability.ErrSharedPlatformSendStopped
 	}
@@ -44,7 +45,7 @@ func (r *GormInvocationRecorder) ClaimCommerceGoalInvocation(ctx context.Context
 				return err
 			}
 			if platformAction {
-				if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", "model-shared-dispatch:"+commercePayer).Error; err != nil {
+				if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", "model-shared-dispatch:"+payer).Error; err != nil {
 					return err
 				}
 			}
@@ -103,7 +104,7 @@ func (r *GormInvocationRecorder) ClaimCommerceGoalInvocation(ctx context.Context
 			}
 			remaining -= min(remaining, actual)
 			if platformAction {
-				cost, ok := commerceReferenceCost(old, true)
+				cost, ok := commerceReferenceCost(old, grant, true)
 				if !ok {
 					return aicapability.ErrInvalidInvocationUsage
 				}
@@ -122,11 +123,11 @@ func (r *GormInvocationRecorder) ClaimCommerceGoalInvocation(ctx context.Context
 				return aicapability.NewError(aicapability.ErrorBudgetExceeded, "commerce_goal_task", aicapability.ErrTextBudgetInsufficient)
 			}
 			if platformAction {
-				cost, ok := commerceReferenceCost(f, false)
+				cost, ok := commerceReferenceCost(f, grant, false)
 				if !ok || cost > remainingCost {
 					return aicapability.NewError(aicapability.ErrorBudgetExceeded, "commerce_goal_task", aicapability.ErrTextBudgetInsufficient)
 				}
-				if err := checkCommercePayer(tx, grant, maximum); err != nil {
+				if err := checkCommercePayer(tx, payer, grant, maximum); err != nil {
 					return err
 				}
 			}
@@ -140,7 +141,7 @@ func (r *GormInvocationRecorder) ClaimCommerceGoalInvocation(ctx context.Context
 		acquired, err = bound.claimWithPrivateGrant(ctx, f, &grant)
 		if err == nil && acquired && platformAction {
 			result := tx.Model(&invocationRow{}).Where("tenant_id=? AND invocation_id=? AND shared_dispatch_account IS NULL", f.TenantID, f.InvocationID).
-				UpdateColumn(SharedDispatchAccountColumn, commercePayer)
+				UpdateColumn(SharedDispatchAccountColumn, payer)
 			if result.Error != nil {
 				return result.Error
 			}
@@ -274,7 +275,7 @@ func validStoredCommerceGrant(grant aicapability.InvocationTaskBudget, f aicapab
 		return true
 	}
 	if f.PromptKey == aicapability.CommerceDecisionSchemaV2 {
-		cost, ok := commerceReferenceCost(f, false)
+		cost, ok := commerceReferenceCost(f, grant, false)
 		if !ok || cost > grant.MaxCostMicros {
 			return false
 		}

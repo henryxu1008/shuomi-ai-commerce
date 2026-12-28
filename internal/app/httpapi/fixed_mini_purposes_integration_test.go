@@ -136,9 +136,20 @@ func verifyPlatformCommerceFixture(t *testing.T, f responsesFixture, cfg qualifi
 	t.Helper()
 	ctx, op := t.Context(), cfg.Operator
 	auth := func(context.Context) bool { return true }
+	answer := `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture bin","description":"","brand":null,"attributes":[],"questions":[],"variants":[{"attributes":[{"name":"Color","value":"Red"}],"evidence":"Red R stock 0","sku":"R","priceSuggestion":null,"stockSuggestion":{"quantity":0,"evidence":"stock 0"}},{"attributes":[{"name":"Color","value":"Blue"}],"evidence":"Blue B","sku":"B","priceSuggestion":null,"stockSuggestion":null}]}}}`
+	channel, expectedReads, expectedCost := cred.OfficialOpenAIChannel, 1, 35
+	if cfg.Accounts[0].Provider == "bailian" {
+		channel, expectedReads, expectedCost = providerpreset.PlatformBailianTextSetup, 0, 36
+	}
 	reads, generated := 0, 0
 	probe := platformProbeRoundTrip(func(req *http.Request) (*http.Response, error) {
 		require.Equal(t, "Bearer "+token, req.Header.Get("Authorization"))
+		if channel == providerpreset.PlatformBailianTextSetup {
+			require.Equal(t, "/compatible-mode/v1/chat/completions", req.URL.Path)
+			generated++
+			body := fmt.Sprintf(`{"object":"chat.completion","model":%q,"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":%q}}],"usage":{"prompt_tokens":24,"completion_tokens":6,"total_tokens":30}}`, model, answer)
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+		}
 		require.Equal(t, "api.openai.com", req.URL.Host)
 		var wire map[string]json.RawMessage
 		require.NoError(t, json.NewDecoder(req.Body).Decode(&wire))
@@ -159,7 +170,7 @@ func verifyPlatformCommerceFixture(t *testing.T, f responsesFixture, cfg qualifi
 			require.EqualValues(t, 24, pending.PlatformVerification.TextTest.InputCount)
 			require.Nil(t, pending.PlatformVerification.TextTest.Owned)
 			require.NotNil(t, pending.PlatformVerification.TextTest.PlatformCommerce)
-			answer := `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture bin","description":"","brand":null,"attributes":[],"questions":[],"variants":[{"attributes":[{"name":"Color","value":"Red"}],"evidence":"Red R stock 0","sku":"R","priceSuggestion":null,"stockSuggestion":{"quantity":0,"evidence":"stock 0"}},{"attributes":[{"name":"Color","value":"Blue"}],"evidence":"Blue B","sku":"B","priceSuggestion":null,"stockSuggestion":null}]}}}`
+
 			body = fmt.Sprintf(`{"id":"resp_fixture","object":"response","model":%q,"status":"completed","service_tier":"default","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":24,"input_tokens_details":{"cached_tokens":2},"output_tokens":6,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":30}}`, snapshot, answer)
 		default:
 			t.Fatalf("unexpected test destination %s", req.URL.Path)
@@ -167,6 +178,10 @@ func verifyPlatformCommerceFixture(t *testing.T, f responsesFixture, cfg qualifi
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
 	public := platformProbeRoundTrip(func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() == "https://help.aliyun.com/zh/model-studio/text-generation-model.md" {
+			require.Empty(t, req.Header.Get("Authorization"))
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/markdown"}}, Body: io.NopCloser(strings.NewReader("## 文本生成\n"))}, nil
+		}
 		response, err := docs.RoundTrip(req)
 		require.NoError(t, err)
 		raw, err := io.ReadAll(response.Body)
@@ -207,7 +222,7 @@ func verifyPlatformCommerceFixture(t *testing.T, f responsesFixture, cfg qualifi
 	v, err := f.platform.TestAccountAbility(ctx, op, conn, model, key1, action, false, cmd, auth, false)
 	require.NoError(t, err)
 	require.Equal(t, "verified", v.Status, "%+v", v)
-	require.EqualValues(t, 35, v.CostMicros)
+	require.EqualValues(t, expectedCost, v.CostMicros)
 	skipped, err := f.platform.TestAccountAbility(ctx, op, conn, model, key2, action, false, duplicate, auth, false)
 	require.NoError(t, err)
 	require.Equal(t, "already-verified", skipped.Reason)
@@ -222,9 +237,9 @@ func verifyPlatformCommerceFixture(t *testing.T, f responsesFixture, cfg qualifi
 	require.NoError(t, err)
 	require.True(t, detail.TextVerified)
 	require.True(t, detail.CommerceActionCurrent)
-	require.Equal(t, 1, reads)
+	require.Equal(t, expectedReads, reads)
 	require.Equal(t, 1, generated)
-	f.platform.Catalog.RefreshCommerceDocuments(ctx, model, auth)
+	f.platform.Catalog.RefreshCommerceDocuments(ctx, channel, model, auth)
 }
 
 func TestFixedMiniEnterprisePurposes(t *testing.T) {
@@ -754,6 +769,24 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 			nowReady, err := resolver.Resolve(ctx, plainReplyRoute(org))
 			require.NoError(t, err)
 			require.NotEqual(t, fresh.Profile.CredentialVersion, nowReady.Profile.CredentialVersion)
+			original := f.platform.TextTests
+			defer func() { f.platform.TextTests = original }()
+			verifyPlatformCommerceFixture(t, f, cfg, ledger, model, "", bid, "synthetic-rotated-bailian", docs)
+			choose(string(ai.OperationCommerceGoalDecision))
+			purpose := string(ai.OperationCommerceGoalDecision)
+			route, _, err := f.service.CommerceDecisionRoute(ctx, org)
+			require.NoError(t, err, "%+v", route)
+			require.True(t, route.Text.BoundedCommerceAction())
+			require.Equal(t, nowReady.Profile.OfficialTariff, route.Text.OfficialTariff)
+			require.EqualValues(t, 7000000, route.Text.CommerceUSDExchange())
+			require.EqualValues(t, 142858, route.Text.InputMicrosPerMillion)
+			policy, err := (qualified.SharedTextReader{Service: f.service}).ReadPolicy(ctx, governed.RouteKey{OrganizationID: org, Operation: ai.OperationCommerceGoalDecision})
+			require.NoError(t, err)
+			require.Equal(t, *route.Text, policy.Profile)
+			view, err := f.service.ModelPurposes(ctx, org, purpose)
+			require.NoError(t, err)
+			_, err = f.service.ChooseModelPurpose(ctx, org, "admin", uuid.NewString(), d.ModelPurposeInput{Purpose: purpose, ExpectedRevision: view.Revision, Clear: true}, allow)
+			require.NoError(t, err)
 		})
 		catalog.Now = func() time.Time { return now.Add(2 * time.Hour) }
 		_, e = resolver.Resolve(ctx, plainReplyRoute(org))

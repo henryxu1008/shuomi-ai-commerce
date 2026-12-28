@@ -96,7 +96,9 @@ func textReplyTarget(m cred.Metadata, org, model, version string, p ai.ModelProf
 		return false
 	}
 	if op == ai.OperationCommerceGoalDecision {
-		return m.OrganizationID == org && p.BillingMode == ai.ModelUsageOnly && p.ProviderID == "openai" && p.OutputSchemaVersion == ai.CommerceDecisionSchemaV2 && p.PromptVersion == ai.CommerceDecisionPromptV2 &&
+		exact := p.ProviderID == "openai" && p.UsageMappingVersion == "openai-text-v1" ||
+			p.ProviderID != "openai" && m.OwnedTextAccount() && p.ModelID == model && p.UsageMappingVersion == ai.ReferenceTextTotalsV1
+		return m.OrganizationID == org && p.BillingMode == ai.ModelUsageOnly && exact && p.OutputSchemaVersion == ai.CommerceDecisionSchemaV2 && p.PromptVersion == ai.CommerceDecisionPromptV2 &&
 			p.ClientName == d.CommerceActionReference(org, m.ConnectionID, model, version, m.Reference, p.ModelID).ID
 	}
 	if op != ai.OperationAIWorkbenchChatPlan && op != ai.OperationProductContentDecision || p.ModelID != model || ai.IsCommerceProtocolClaim(p.OutputSchemaVersion, p.PromptVersion) {

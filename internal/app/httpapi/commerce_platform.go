@@ -12,7 +12,7 @@ import (
 // The existing Chat purpose and runtime ceilings both apply to the entire
 // run. Convert down, never up. One micropoint is 10^-8 CNY.
 func commercePlatformLimits(l agent.Limits, p ai.ModelProfile) (agent.Limits, int64) {
-	fx, cap := p.OfficialTariff.CNYMicrosPerCurrencyUnit, p.PlatformTextLimits
+	fx, cap := p.CommerceUSDExchange(), p.PlatformTextLimits
 	if fx <= 0 || !l.Valid() || cap.MaximumCostMicros <= 0 || cap.MaximumMicropoints < 0 {
 		return l, 0
 	}
@@ -49,7 +49,7 @@ type retainedCommerceRisk struct{ ledger platformActionLedger }
 
 func (r retainedCommerceRisk) AllowCommerceGoalRoute(ctx context.Context, id agent.ExecutionIdentity, p CommerceGoalProfile) error {
 	if r.ledger == nil || !id.Valid() || id.OrganizationID == credential.PlatformOwner || !p.Valid() || p.CredentialOwner != credential.PlatformOwner ||
-		!p.Model.CountedCommerceAction() || !p.Model.PlatformOpenAIText() || !r.ledger.CommercePlatformReady(ctx) {
+		!p.Model.CountedCommerceAction() || !p.Model.PlatformEnterpriseText() || !r.ledger.CommercePlatformReady(ctx) {
 		return agent.ErrUnavailable
 	}
 	limits, points := commercePlatformLimits(p.Limits, p.Model)
@@ -63,7 +63,7 @@ func (r retainedCommerceRisk) AdmitCommerceGoalSend(ctx context.Context, id agen
 	if err := r.AllowCommerceGoalRoute(ctx, id, p); err != nil {
 		return nil, err
 	}
-	grant := ai.InvocationTaskBudget{Qualification: p.Qualification, MaxMicropoints: p.MaxMicropoints, MaxCostMicros: p.Limits.CostMicros}
+	grant := ai.InvocationTaskBudget{Qualification: p.Qualification, MaxMicropoints: p.MaxMicropoints, MaxCostMicros: p.Limits.CostMicros, CommerceFXMicros: p.Model.CommerceFXMicros, CommerceFXVersion: p.Model.CommerceFXVersion}
 	if err := r.ledger.AdmitCommerceGoalSend(ctx, id.OrganizationID, id.ActorID, id.MemberID, run, invocation, grant); err != nil {
 		return nil, err
 	}

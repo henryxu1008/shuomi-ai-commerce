@@ -5,6 +5,7 @@ import (
 	"time"
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	aistore "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/store"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -42,6 +43,140 @@ func TestPlatformCommerceRequiresOriginalBindingAndPreparedLedger(t *testing.T) 
 	ok, err := rec.ClaimCommerceGoalInvocation(t.Context(), f, grant)
 	require.Error(t, err)
 	require.False(t, ok)
+}
+
+func TestCommerceBoundedUsageAndPlatformBindings(t *testing.T) {
+	_, f, grant := platformCommerceFixture(t, openSQLiteStore(t), openSQLiteStore(t))
+	f.ProviderID = "anthropic"
+	f.OfficialTariff.Channel = "anthropic-official-messages-v1"
+	f.OfficialTariff.Model, f.OfficialTariff.WireModel = f.ModelID, ""
+	f.OfficialTariff.UsageVersion = ai.ReferenceTextTotalsV1
+	require.True(t, grant.ValidForCommerceGoal(f))
+	for _, mutate := range []func(*ai.InvocationRecord){
+		func(x *ai.InvocationRecord) { x.ProviderID = "openai" },
+		func(x *ai.InvocationRecord) { x.OfficialTariff.Channel = "openai-direct" },
+		func(x *ai.InvocationRecord) { x.OfficialTariff.Rates.CachedInputText = 1 },
+		func(x *ai.InvocationRecord) { x.OfficialTariff.UsageVersion = "openai-text-v1" },
+		func(x *ai.InvocationRecord) { x.OfficialTariff.WireModel = x.ModelID },
+		func(x *ai.InvocationRecord) { x.OfficialTariff.Currency = "CNY" },
+		func(x *ai.InvocationRecord) {
+			x.PromptKey, x.PromptVersion = ai.CommerceDecisionSchema, ai.CommerceDecisionPrompt
+		},
+	} {
+		x := f
+		mutate(&x)
+		require.False(t, x.ValidCommerceGoalBinding())
+	}
+	f.Outcome, f.ErrorCode, f.FinishedAt = ai.InvocationFailed, ai.CommerceCountWithoutGenerationCode, f.StartedAt.Add(time.Second)
+	f.UsageKnown, f.EstimatedCostKnown = true, true
+	require.False(t, f.CommerceCountWithoutGeneration(), "bounded text never sends a remote count")
+	f.Outcome, f.ErrorCode, f.FinishedAt = ai.InvocationDispatched, "", time.Time{}
+	f.UsageKnown, f.EstimatedCostKnown = false, false
+	f.BillingMode, f.Currency, f.SettlementVersion = ai.ModelUsageOnly, "", ""
+	f.OfficialTariff, f.PolicyVersion = ai.OfficialModelTariff{}, ai.ReferenceTextTotalsV1
+	f.RoutingKey = ai.ScopedCommandID("um-commerce-", "k", "org", "actor", "test")
+	grant.MaxMicropoints, grant.MaxCostMicros = 0, 0
+	require.True(t, grant.ValidForCommerceGoal(f))
+	f.ProviderID = "openai-compatible"
+	require.False(t, grant.ValidForCommerceGoal(f))
+}
+
+func TestBoundedCommercePayerAndFrozenFXPostgres(t *testing.T) {
+	resource, native := rejectionPostgresDatabases(t)
+	auth, original, grant := platformCommerceFixture(t, resource, native)
+	ctx := t.Context()
+	require.NoError(t, native.Exec("ALTER TABLE ai_invocations ADD COLUMN shared_dispatch_account text, ADD COLUMN shared_usage_observed_at timestamptz").Error)
+	require.NoError(t, native.Exec("CREATE INDEX idx_ai_invocations_shared_dispatch_account ON ai_invocations (shared_dispatch_account, shared_usage_observed_at) WHERE shared_dispatch_account IS NOT NULL").Error)
+	rec, err := aistore.NewStartupInvocationRecorder(ctx, prepareCommerceDirect(t, native))
+	require.NoError(t, err)
+	repo, err := NewGormModelInvocationRepository(resource, TransactionConfig{}, rec, auth)
+	require.NoError(t, err)
+	rec.SetUsageSettler(repo)
+	// The prior OpenAI account stays protected; a different supplier is not a
+	// second alias for this payer.
+	ok, err := rec.ClaimCommerceGoalInvocation(ctx, original, grant)
+	require.NoError(t, err)
+	require.True(t, ok)
+	var payer string
+	require.NoError(t, native.Raw("SELECT shared_dispatch_account FROM ai_invocations WHERE invocation_id=?", original.InvocationID).Scan(&payer).Error)
+	require.Equal(t, "openai-platform-commerce-v2", payer)
+	f := original
+	f.ProviderID, f.AgentRunID, f.InvocationID = "bailian", "bounded-run", "bounded-first"
+	f.OfficialTariff.Channel = providerpreset.PlatformBailianTextSetup
+	f.OfficialTariff.Currency = "CNY"
+	f.OfficialTariff.Model, f.OfficialTariff.WireModel = f.ModelID, ""
+	f.OfficialTariff.UsageVersion = ai.ReferenceTextTotalsV1
+	grant.CommerceFXMicros, grant.CommerceFXVersion = 7_000_000, "usd-fixture"
+	f.PolicyVersion = ai.CommerceCostVersion(f.ProviderID, ai.PlatformTextConnection(f.RoutingKey), f.OfficialTariff.PriceVersion, grant.CommerceFXVersion)
+	changed := grant
+	changed.CommerceFXVersion = "altered"
+	require.False(t, changed.ValidForCommerceGoal(f))
+	changed = grant
+	changed.CommerceFXMicros = 0
+	require.False(t, changed.ValidForCommerceGoal(f))
+	// The USD grant must cover the converted upper rate, rounded up, while
+	// the point debit below uses the original CNY tariff exactly once.
+	large, largeGrant := f, grant
+	large.ProviderID, large.OfficialTariff.Channel = "deepseek", "deepseek-official-chat-v1"
+	large.PolicyVersion = ai.CommerceCostVersion(large.ProviderID, ai.PlatformTextConnection(large.RoutingKey), large.OfficialTariff.PriceVersion, grant.CommerceFXVersion)
+	large.AgentRunID, large.InvocationID = "large-run", "large-claim"
+	large.OfficialTariff.Rates = ai.OfficialModelRates{InputText: 1_000_000, OutputText: 1_100_000}
+	largeGrant.MaxMicropoints, largeGrant.MaxCostMicros = 3000, 3
+	ok, err = rec.ClaimCommerceGoalInvocation(ctx, large, largeGrant)
+	require.ErrorIs(t, err, ai.ErrTextBudgetInsufficient)
+	require.False(t, ok)
+	largeGrant.MaxCostMicros = 4
+	ok, err = rec.ClaimCommerceGoalInvocation(ctx, large, largeGrant)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NoError(t, rec.CheckCommerceGoalSpend(ctx, large), "positive balance permits a bounded call without reservation")
+	ok, err = rec.ClaimCommerceGoalInvocation(ctx, f, grant)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NoError(t, rec.CheckCommerceGoalSpend(ctx, f))
+	require.NoError(t, rec.AdmitCommerceGoalSend(ctx, f.TenantID, f.UserID, f.MemberID, f.AgentRunID, f.InvocationID, grant))
+	changed = grant
+	changed.CommerceFXMicros++
+	require.Error(t, rec.AdmitCommerceGoalSend(ctx, f.TenantID, f.UserID, f.MemberID, f.AgentRunID, f.InvocationID, changed))
+	alias := f
+	alias.TenantID, alias.AgentRunID, alias.InvocationID = "second-org", "alias-run", "alias-invocation"
+	conn := ai.ScopedCommandID("uc-", "channel", "platform", "admin", "another")
+	alias.RoutingKey = ai.PlatformTextBindingID(conn, f.ModelID)
+	alias.PolicyVersion = ai.CommerceCostVersion(alias.ProviderID, conn, alias.OfficialTariff.PriceVersion, grant.CommerceFXVersion)
+	ok, err = rec.ClaimCommerceGoalInvocation(ctx, alias, grant)
+	require.ErrorIs(t, err, ai.ErrSharedPlatformSendPending)
+	require.False(t, ok)
+	final := f
+	final.Outcome, final.OutputHash, final.UsageKnown = ai.InvocationSucceeded, "output", true
+	final.FinishedAt = f.StartedAt.Add(time.Second)
+	final.PromptTokens, final.CompletionTokens, final.TotalTokens = 3, 3, 6
+	final.BillableUsage = &ai.BillableModelUsage{MappingVersion: "openai-text-v1", Complete: true, InputText: 3, OutputText: 3}
+	require.Error(t, rec.RecordInvocation(ctx, final))
+	final.BillableUsage.MappingVersion = ai.ReferenceTextTotalsV1
+	require.NoError(t, rec.RecordInvocation(ctx, final))
+	require.NoError(t, rec.RecordInvocation(ctx, final))
+	usage, err := repo.ReadCommerceGoalUsage(ctx, f.TenantID, f.UserID, f.MemberID, f.AgentRunID)
+	require.NoError(t, err)
+	require.EqualValues(t, 9, usage.SettledMicropoints)
+	require.Zero(t, usage.PendingRounds)
+	next := f
+	next.InvocationID = "bounded-next"
+	_, err = rec.ClaimCommerceGoalInvocation(ctx, next, changed)
+	require.Error(t, err)
+	ok, err = rec.ClaimCommerceGoalInvocation(ctx, next, grant)
+	require.NoError(t, err)
+	require.True(t, ok)
+	// Existing direct settlement absorbs the portion beyond the remaining
+	// balance, without turning that shortfall into a debt or a new allowance.
+	large.Outcome, large.OutputHash, large.UsageKnown, large.FinishedAt = final.Outcome, final.OutputHash, true, final.FinishedAt
+	large.PromptTokens, large.CompletionTokens, large.TotalTokens, large.BillableUsage = 3, 3, 6, final.BillableUsage
+	require.NoError(t, rec.RecordInvocation(ctx, large))
+	usage, err = repo.ReadCommerceGoalUsage(ctx, large.TenantID, large.UserID, large.MemberID, large.AgentRunID)
+	require.NoError(t, err)
+	require.EqualValues(t, 630, usage.ActualMicropoints)
+	require.EqualValues(t, 91, usage.SettledMicropoints)
+	require.EqualValues(t, 539, usage.PlatformMicropoints)
+	require.Error(t, rec.CheckCommerceGoalSpend(ctx, next))
 }
 
 func TestPlatformCommercePayerAndRunProtectionPostgres(t *testing.T) {

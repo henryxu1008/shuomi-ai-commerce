@@ -189,7 +189,7 @@ func (a *aiWorkbenchApplication) retainedCommerceBlocksLegacy(ctx context.Contex
 
 // Only the counted purpose selected for the message can enter this route.
 func configuredCommerceProfile(p CommerceGoalProfile) bool {
-	return p.Qualified() && p.TextOnly && p.Model.CountedCommerceAction() && (p.Model.BillingMode == aicapability.ModelUsageOnly || p.CredentialOwner == credential.PlatformOwner && p.Model.PlatformOpenAIText() && p.MaxMicropoints > 0)
+	return p.Qualified() && p.TextOnly && p.Model.CountedCommerceAction() && (p.Model.BillingMode == aicapability.ModelUsageOnly || p.CredentialOwner == credential.PlatformOwner && p.Model.PlatformEnterpriseText() && p.MaxMicropoints > 0)
 }
 
 func dynamicCommerceCommand(c aiworkbench.PlanningCommand) bool {

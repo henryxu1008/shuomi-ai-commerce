@@ -217,13 +217,20 @@ func (c *Catalog) CommerceDocumentsCurrent(model string, price, card [sha256.Siz
 // CommerceObservation reads the last verified public terms, never a manual
 // test offer. The execution check also requires the applicable cache guide.
 func (c *Catalog) CommerceObservation(model string, at time.Time) (Observation, bool) {
-	if c == nil || c.books["openai"] == nil {
+	return c.ProviderCommerceObservation("openai", model, at)
+}
+
+// Only completed text price checks in the same provider book can authorize
+// business use. Directory hints and unverified broker offers are insufficient.
+func (c *Catalog) ProviderCommerceObservation(provider, model string, at time.Time) (Observation, bool) {
+	if c == nil || c.books[provider] == nil {
 		return Observation{}, false
 	}
-	b := c.books["openai"]
+	b := c.books[provider]
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	return b.commerceObservation(model, at)
+	r, ok := b.commerceObservation(model, at)
+	return r, ok && r.Provider == provider
 }
 
 // The current timestamps are part of frozen business requests. Preserve them
@@ -244,7 +251,7 @@ func (w commerceWindow) current(at time.Time) (Observation, bool) {
 
 func (b *book) commerceObservation(model string, at time.Time) (Observation, bool) {
 	r, ok := b.commerceRows[model].current(at)
-	if !ok || r.Model != model || b.digest != r.Document || b.openAICards[r.PublicModel].digest != r.Detail {
+	if !ok || r.Model != model || b.digest != r.Document || r.Provider == "openai" && b.openAICards[r.PublicModel].digest != r.Detail {
 		return Observation{}, false
 	}
 	return r, true
@@ -320,7 +327,12 @@ func (c *Catalog) CommerceExecutionDocumentsCurrent(model string, capacity ai.Co
 
 func commerceObservationCurrent(r Observation, at time.Time) bool {
 	observed := r.Until.Add(-time.Minute)
-	return r.ConfirmedSnapshot != "" && r.EnterpriseMaxInput > 0 && r.CommerceLimits != (OpenAIModelLimits{}) &&
+	verified := r.ConfirmedSnapshot != "" && r.CommerceLimits != (OpenAIModelLimits{})
+	if r.Provider != "" && r.Provider != "openai" {
+		verified = r.Input > 0 && r.Output > 0 && r.Cached >= 0 && r.Cached <= r.Input &&
+			!r.ImageCandidate && r.Snapshot == "" && r.EnterpriseMaxInput >= ai.CommerceActionTestInput
+	}
+	return verified && r.EnterpriseMaxInput > 0 &&
 		!at.Before(observed) && at.Unix() < observed.Add(ai.CommerceModelCapacityLifetime).Unix() &&
 		(r.ValidBefore.IsZero() || at.Unix() < r.ValidBefore.Unix())
 }
@@ -493,7 +505,17 @@ func (c *Catalog) resolveAbility(ctx context.Context, provider, model, ability s
 		b.openAIModalities[r.PublicModel] = scope.modalities
 	}
 	b.rows[rateKey(model, ability)] = r
-	if now := c.now(); provider == "openai" && !image && !vision && commerceObservationCurrent(r, now) {
+	if !image && !vision {
+		b.rememberCommerce(r, c.now())
+	}
+	return r, ""
+}
+
+// Callers hold b.mu and have validated the complete text tariff, including
+// any auxiliary identity documents or broker endpoints.
+func (b *book) rememberCommerce(r Observation, now time.Time) {
+	if commerceObservationCurrent(r, now) {
+		model := r.Model
 		if b.commerceRows == nil {
 			b.commerceRows = make(map[string]commerceWindow)
 		}
@@ -512,5 +534,4 @@ func (c *Catalog) resolveAbility(ctx context.Context, provider, model, ability s
 			b.commerceRows[model] = w
 		}
 	}
-	return r, ""
 }
