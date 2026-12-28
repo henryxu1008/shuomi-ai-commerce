@@ -816,7 +816,7 @@ const firstOperation="44444444-4444-4444-8444-444444444444",secondOperation="555
 function operationFixture(id:string){
  return {id,input:{preparationId:prep,storeId:store,action:"upload"},count:2,completed:0,status:"running",execution:"started",createdAt:"2026-10-08T00:00:00Z"};
 }
-async function renderHistory(initialPlan?:string){
+async function renderHistory(initialPlan?:string,initialOperation=firstOperation){
  const user=userEvent.setup();
  state.history.mockResolvedValue({items:[operationFixture(firstOperation),operationFixture(secondOperation)],total:2});
  state.operation.mockReset().mockImplementation(async(_,id)=>operationFixture(id));
@@ -825,20 +825,20 @@ async function renderHistory(initialPlan?:string){
    {sourceId:store,recordId:source,status:"review",resultReference:prep}],nextCursor:source
  }:{items:[{sourceId:prep,status:"pending",note:"第二条明细"}]});
  state.control.mockReset();
- render(<ListingPage initialPreparation={prep} initialStore={store} initialStage="review" initialOperation={firstOperation} initialPlan={initialPlan}/>);
- await screen.findByText("第一条待核实");
+ const {unmount}=render(<ListingPage initialPreparation={prep} initialStore={store} initialStage="review" initialOperation={initialOperation} initialPlan={initialPlan}/>);
+ await screen.findByText(initialOperation===firstOperation?"第一条待核实":"第二条明细");
  const progress=within(screen.getByRole("heading",{name:"操作进度"}).parentElement!);
- return {user,progress,choose:(id:string)=>user.selectOptions(progress.getByRole("combobox",{name:"历史操作"}),id)};
+ return {user,progress,unmount,choose:(id:string)=>user.selectOptions(progress.getByRole("combobox",{name:"历史操作"}),id)};
 }
 function expectFirstHidden(progress:ReturnType<typeof within>){
  expect(progress.queryByText("操作编号："+firstOperation)).toBeNull();
  expect(progress.queryByText("第一条待核实")).toBeNull();
  expect(progress.queryByRole("button",{name:/取消未开始商品|确认原执行已启动|查看待核实结果|查看 \/ 审核|下一页/})).toBeNull();
 }
-it("removes all previous operation actions immediately on switching, failed read and clearing",async()=>{
+it.each(["operation","items"] as const)("removes previous actions immediately on switching, failed %s read and clearing",async reader=>{
  const {progress,choose}=await renderHistory();
  const pending=Promise.withResolvers<never>();
- state.operation.mockReturnValueOnce(pending.promise);
+ state[reader].mockReturnValueOnce(pending.promise);
  await choose(secondOperation);
  expectFirstHidden(progress);
  expect(progress.getByText("正在读取操作详情…")).toBeVisible();
@@ -925,25 +925,34 @@ it("retains the selected operation on a linked page refresh and removes it when 
  const previous=window.location.href;
  try{
   window.history.replaceState(null,"","/workbench/listing/review?preparation="+prep+"&store="+store+"&operation="+firstOperation);
-  const {progress,choose}=await renderHistory();
-  await choose(secondOperation);
-  await progress.findByText("第二条明细");
-  expect(new URL(window.location.href).searchParams.get("operation")).toBe(secondOperation);
-  await choose("");
+  const view=await renderHistory();
+  await view.choose(secondOperation);
+  await view.progress.findByText("第二条明细");
+  const linked=new URL(window.location.href).searchParams.get("operation");
+  expect(linked).toBe(secondOperation);
+  view.unmount();
+  const reopened=await renderHistory(undefined,linked!);
+  expect(reopened.progress.getByText("操作编号："+secondOperation)).toBeVisible();
+  await reopened.choose("");
   expect(Object.fromEntries(new URL(window.location.href).searchParams)).toEqual({preparation:prep,store});
  }finally{
   window.history.replaceState(null,"",previous);
  }
 });
-it("keeps an off-page operation explicit and cannot control it on the uploaded page",async()=>{
+it.each(["uploaded","review"] as const)("shows an off-page operation without allowing controls on %s",async stage=>{
+ if(stage==="review")state.context.permissions=["workbench.supply.read","workbench.store.read"];
  state.history.mockResolvedValue({items:[operationFixture(secondOperation)],total:2});
  state.operation.mockReset().mockResolvedValue(operationFixture(firstOperation));
  state.items.mockReset().mockResolvedValue({items:[]});
  state.control.mockReset();
- render(<ListingPage initialPreparation={prep} initialStore={store} initialStage="uploaded" initialOperation={firstOperation}/>);
+ render(<ListingPage initialPreparation={prep} initialStore={store} initialStage={stage} initialOperation={firstOperation}/>);
  await screen.findByText("操作编号："+firstOperation);
  expect(screen.getByRole("combobox",{name:"历史操作"})).toHaveValue(firstOperation);
- expect(screen.queryByRole("button",{name:/取消未开始商品|确认原执行已启动/})).toBeNull();
+ for(const name of ["取消未开始商品","确认原执行已启动"]){
+  const button=screen.queryByRole("button",{name});
+  if(stage==="uploaded")expect(button).toBeNull();
+  else expect(button).toBeDisabled();
+ }
  expect(state.control).not.toHaveBeenCalled();
 });
 it("keeps the selected saved operation when changing a dedicated stage",async()=>{
