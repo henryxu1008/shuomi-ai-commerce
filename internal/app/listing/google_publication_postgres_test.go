@@ -37,6 +37,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	google "github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter/googlemerchant"
 	storehttp "github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter/httpapi"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/stretchr/testify/require"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	"gorm.io/driver/postgres"
@@ -85,7 +86,7 @@ func TestGoogleMockAuthorizationPublicationAndSavedResult(t *testing.T) {
 	var failPreflight, loseResponse atomic.Bool
 	var replaceImageDuringPreflight, imageReplaced atomic.Bool
 	var challenge atomic.Value
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path != "/token" {
 			merchantRequests.Add(1)
@@ -201,7 +202,7 @@ func TestGoogleMockAuthorizationPublicationAndSavedResult(t *testing.T) {
 	require.NoError(t, err)
 	planRepo, err := persistence.NewGooglePlanStore(ctx, productDB)
 	require.NoError(t, err)
-	effects, err := persistence.NewOfficialEffectsRepository(productDB)
+	effects, err := persistence.NewOfficialEffectsRepository(t.Context(), productDB)
 	require.NoError(t, err)
 	kernel, err := submission.NewExecutionKernel(effects)
 	require.NoError(t, err)
@@ -315,7 +316,7 @@ func TestGoogleMockAuthorizationPublicationAndSavedResult(t *testing.T) {
 	waiting := make(chan struct{})
 	secondConnections, err := storeapp.NewGoogleConnections(&googleCredentialWaitProbe{GoogleConnectionStore: secondRepo, entered: waiting}, registration)
 	require.NoError(t, err)
-	secondEffects, err := persistence.NewOfficialEffectsRepository(productDB.Session(&gorm.Session{NewDB: true}))
+	secondEffects, err := persistence.NewOfficialEffectsRepository(t.Context(), productDB.Session(&gorm.Session{NewDB: true}))
 	require.NoError(t, err)
 	secondKernel, err := submission.NewExecutionKernel(secondEffects)
 	require.NoError(t, err)

@@ -21,8 +21,8 @@ import (
 	imagetemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/temporal"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/temporal/temporaltest"
 	assetpersistence "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/temporal"
 	productasset "github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/temporal"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -64,7 +64,8 @@ func TestAcquisitionCompletedApprovalHTTPReplaysFromExactOwnerFact(t *testing.T)
 	identity := imageagent.ExecutionIdentity{ScopeProtocol: imageagent.OrganizationScopeProtocol, TenantID: tenantID, UserID: actorID, MemberID: memberID, BusinessTaskID: operationID, RunID: runID}
 	workflowClient := imagetemporal.NewOrganizationClient(client)
 	const digest = "completed-digest"
-	require.Error(t, workflowClient.ApproveResults(ctx, imageagent.ApproveResultsCommand{RunID: runID, PlanRevision: 1, ResultDigest: digest, ActorID: actorID, ActionID: actionID, Identity: identity}), "the real Temporal execution is closed")
+	err = workflowClient.ApproveResults(ctx, imageagent.ApproveResultsCommand{RunID: runID, PlanRevision: 1, ResultDigest: digest, ActorID: actorID, ActionID: actionID, Identity: identity})
+	require.True(t, approvalMayHaveCompleted(err), "closed Temporal should trigger a receipt check, got %v", err)
 	repository := imagestore.NewOrganizationRepository(db)
 	catalog, err := imageagent.NormalizeAssetCatalog(imageagent.AssetCatalog{ProductContext: imageagent.ProductContextRef{ProductID: "product-1", Title: "Controlled", SourceSnapshotVersion: 1}, Assets: []imageagent.AuthorizedAsset{{ID: "catalog-image-1", Type: imageagent.AuthorizedAssetSource, URL: "https://source.example.test/source.png", Width: 2, Height: 2}}})
 	require.NoError(t, err)
@@ -76,7 +77,7 @@ func TestAcquisitionCompletedApprovalHTTPReplaysFromExactOwnerFact(t *testing.T)
 	acceptedSlot := plan.Slots[0]
 	acceptedSlot.Status = imageagent.SlotStatusAccepted
 	slots := []imageagent.SlotProjection{{Slot: acceptedSlot, Attempt: 1, Candidates: []imageagent.AssetCandidate{candidate}}}
-	run := imageagent.Run{ID: runID, ScopeProtocol: imageagent.OrganizationScopeProtocol, BusinessTaskID: operationID, TenantID: tenantID, UserID: actorID, MemberID: memberID, Mode: imageagent.RunModeManual, TargetPlatform: "product", ImagePolicyContext: imageagent.ImagePolicyContext{Country: "zz", Family: "default", SceneCategory: "general"}, IdempotencyKey: "start-1", Status: imageagent.RunStatusCompleted, ActivePlanRevision: 1, Version: 1, StartedAt: time.Now().UTC()}
+	run := imageagent.Run{ID: runID, ScopeProtocol: imageagent.OrganizationScopeProtocol, BusinessTaskID: operationID, TenantID: tenantID, UserID: actorID, MemberID: memberID, Mode: imageagent.RunModeManual, TargetPlatform: "product", ImagePolicyContext: imageagent.ImagePolicyContext{Country: "zz", Family: "default", SceneCategory: "general"}, IdempotencyKey: "start-1", Status: imageagent.RunStatusCompleted, CurrentNode: "complete", ActivePlanRevision: 1, Version: 1, StartedAt: time.Now().UTC()}
 	_, err = repository.InitializeRun(ctx, imageagent.ProjectionInitialization{Scope: imageagent.ScopeForRun(run), Run: run, Plan: plan, Catalog: catalog, Snapshot: imageagent.RunProjection{Run: run, Plan: plan, Slots: slots, ResultDigest: digest, AssetCatalog: catalog}, CommitID: "start:" + run.IdempotencyKey, EventType: "run.initialized", EventPayload: json.RawMessage(`{}`)})
 	require.NoError(t, err)
 	assetWriter, err := assetpersistence.NewRepository(db)

@@ -85,9 +85,14 @@ func TestProductExecutionUsesOnlyOriginalApplicationProtectionAndMode(t *testing
 		require.NoError(t, err)
 		require.Equal(t, mode, handle.Binding().ApplicationType)
 		require.Equal(t, string(mode), handle.Binding().ApplicationID)
+		stage := subject
+		stage.Purpose = storecenter.ProductPurposeListingTarget
+		require.True(t, access.SavedTargetMerchantCurrent(ctx, stage, handle.Binding()))
+		require.Zero(t, providers[index].calls)
 		other := (index + 1) % len(modes)
 		reader.material.Attempt.AppID = string(modes[other])
 		reader.material.Attempt.AppVersion = providers[other].appVersion
+		require.False(t, access.SavedTargetMerchantCurrent(ctx, stage, handle.Binding()))
 		_, err = handle.Publish(ctx, model.PublishProduct{})
 		require.ErrorIs(t, err, ErrProductAccessChanged)
 		_, err = access.Authorize(ctx, subject, "store-a", nil)

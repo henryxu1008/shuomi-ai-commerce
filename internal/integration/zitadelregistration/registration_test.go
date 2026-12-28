@@ -7,6 +7,7 @@ import (
 	"errors"
 	app "github.com/henryxu1008/shuomi-ai-commerce/internal/app/referralregistration"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/referral"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -44,7 +45,7 @@ func (s *adapterIntentStore) PermitCreate(context.Context, string, time.Time) (t
 func TestPinnedFixedIDConflictReachesApplicationAfterFixedReadback(t *testing.T) {
 	var mu sync.Mutex
 	var paths []string
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		paths = append(paths, r.Method+" "+r.URL.Path)
 		mu.Unlock()
@@ -77,7 +78,7 @@ func TestPinnedFixedIDConflictReachesApplicationAfterFixedReadback(t *testing.T)
 }
 func TestCreateUsesPinnedCreateOnlyWire(t *testing.T) {
 	calls := 0
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		if r.Method != "POST" || r.URL.Path != "/v2/users/human" || r.Header.Get("Authorization") != "Bearer controlled-service-token" {
 			t.Error("unexpected endpoint or credential")
@@ -154,7 +155,7 @@ func TestOfficialLoginOriginRejectsRedirectsAndOversizeTemplate(t *testing.T) {
 }
 
 func TestPinnedAlreadyExistsStatusIsConflict(t *testing.T) {
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusConflict)
 		_, _ = w.Write([]byte(`{"code":6,"message":"controlled existing account"}`))
 	}))
@@ -186,7 +187,7 @@ func TestPinnedFixedIDPreconditionUsesStructuredErrorIdentity(t *testing.T) {
 		{"oversize", strings.ReplaceAll(fixed, "localized text is not an identity", strings.Repeat("x", 65536)), 400, referral.ErrUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewTLSServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(tc.status)
 				_, _ = w.Write([]byte(tc.body))
 			}))

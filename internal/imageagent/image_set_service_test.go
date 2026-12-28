@@ -1646,6 +1646,12 @@ func checkGalleryStages(t *testing.T, expanded bool) {
 	contexts.revalidationErr = nil
 	remainder, _ := closeImageFixture(t, ctx, repo, accepted, imageagent.RunStatusAwaitingFinalApproval)
 	require.True(t, imageagent.GalleryFirstMatches(remainder, closed))
+	completed := remainder
+	completed.Run.Status = imageagent.RunStatusCompleted
+	require.True(t, imageagent.GalleryStageHasCompleteResults(completed))
+	require.False(t, imageagent.CompleteGalleryStage(completed), "replay evidence never authorizes another selection")
+	completed.PendingCommand = &imageagent.PendingCommandReceipt{Kind: "approve_results"}
+	require.False(t, imageagent.GalleryStageHasCompleteResults(completed))
 	if expanded {
 		partial := remainder
 		partial.Slots = append([]imageagent.SlotProjection{}, remainder.Slots...)

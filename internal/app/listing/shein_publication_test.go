@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
+	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shein/model"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
@@ -321,6 +322,105 @@ func (m *shelfMerchantFixture) PublicationMerchant(_ context.Context, _ collecti
 	}
 	return m, nil
 }
+
+type shelfMissKernel struct {
+	UploadKernel
+	afterMiss func()
+	acquires  int
+}
+
+func (k *shelfMissKernel) Acquire(ctx context.Context, cmd submission.AcquireExecutionCommand) (submission.ExecutionAcquisition, error) {
+	k.acquires++
+	return k.UploadKernel.Acquire(ctx, cmd)
+}
+
+func (k *shelfMissKernel) ReadIntent(ctx context.Context, scope submission.ExecutionScope, key string) (submission.ExecutionAttempt, error) {
+	attempt, err := k.UploadKernel.ReadIntent(ctx, scope, key)
+	if errors.Is(err, submission.ErrExecutionNotFound) && k.afterMiss != nil {
+		// Deliver the original miss only after the other confirmation commits.
+		after := k.afterMiss
+		k.afterMiss = nil
+		after()
+	}
+	return attempt, err
+}
+
+func TestSheinShelfConcurrentConfirmationAfterMiss(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		wantErr error
+	}{
+		{"success", nil},
+		{"response lost", nil},
+		{"expired before preflight", nil},
+		{"different key", record.ErrNotReady},
+		{"different target", record.ErrConflict},
+		{"different payload", record.ErrConflict},
+		{"submit revoked", preparation.ErrForbidden},
+		{"merchant revoked", record.ErrForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, ctx, in, merchant, kernel, _, _, auth := shelfFixture(t)
+			key := uuid.NewString()
+			confirmation, err := svc.Prepare(ctx, key, in)
+			require.NoError(t, err)
+			in.Token = confirmation.Token
+			winnerKey, winnerInput := key, in
+			if tc.name == "different key" {
+				winnerKey = uuid.NewString()
+				other, err := svc.Prepare(ctx, winnerKey, in)
+				require.NoError(t, err)
+				winnerInput.Token = other.Token
+			}
+			merchant.lose = tc.name == "response lost"
+			var winner SheinShelfActionResult
+			delayed := *svc
+			miss := &shelfMissKernel{UploadKernel: kernel, afterMiss: func() {
+				var err error
+				winner, err = svc.Confirm(ctx, winnerKey, winnerInput)
+				require.NoError(t, err)
+				require.Equal(t, 1, merchant.state)
+				switch tc.name {
+				case "expired before preflight":
+					delayed.now = func() time.Time { return confirmation.ExpiresAt }
+				case "different target":
+					attempt := kernel.attempts[key]
+					attempt.Target.SubjectID = uuid.NewString()
+					kernel.attempts[key] = attempt
+				case "different payload":
+					attempt := kernel.attempts[key]
+					attempt.PayloadFingerprint = collection.Digest("other payload")
+					kernel.attempts[key] = attempt
+				case "submit revoked":
+					auth.denied = true
+				case "merchant revoked":
+					merchant.forbid = true
+				}
+			}}
+			delayed.d.Kernel = miss
+			got, err := delayed.Confirm(ctx, key, in)
+			require.NotEmpty(t, winner.AttemptID)
+			require.Zero(t, miss.acquires)
+			require.Equal(t, 1, merchant.calls)
+			require.Len(t, kernel.attempts, 5) // Four publish attempts and one shelf action.
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				require.Zero(t, got)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, key, got.Key)
+			require.Equal(t, winner.AttemptID, got.AttemptID)
+			require.Equal(t, winner.Status, got.Status)
+			if merchant.lose {
+				require.Equal(t, submission.ExecutionOutcomeUnknown, got.Status)
+			} else {
+				require.Equal(t, submission.ExecutionSucceeded, got.Status)
+			}
+		})
+	}
+}
+
 func TestSheinShelfConfirmationReadsBackWithoutResolvingUnknown(t *testing.T) {
 	for _, lost := range []bool{false, true} {
 		t.Run(map[bool]string{false: "success", true: "response lost"}[lost], func(t *testing.T) {

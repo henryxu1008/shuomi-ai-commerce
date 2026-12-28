@@ -1,4 +1,4 @@
-import type { AIWorkbenchEntryCapabilities } from "@/lib/workbench/ai-workbench-entry";
+import { canReadBusinessTasks, type AIWorkbenchEntryCapabilities } from "@/lib/workbench/ai-workbench-entry";
 import { canDiscoverNativeRuns } from "../ai-workbench/native-run-records";
 
 type AIWorkbenchAccess = AIWorkbenchEntryCapabilities & {
@@ -12,7 +12,7 @@ export function availableAIWorkbenchEntries(access: AIWorkbenchAccess) {
   return {
     "/workbench/ai/chat": access.aiWorkbenchAvailable && has("workbench.chat.read"),
     "/workbench/ai/tasks":
-      ((access.aiWorkbenchAvailable || access.imageDeliveryTasksAvailable) && has("workbench.task.read")) ||
+      canReadBusinessTasks(access, access.permissions) ||
       (access.nativeRunsAvailable && canDiscoverNativeRuns(access.permissions)) ||
       (access.productReviewAvailable && has("local_agent.write")) ||
       (access.sheinRecordsAvailable && has("listingkit.admin.read")),

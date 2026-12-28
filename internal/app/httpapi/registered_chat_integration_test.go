@@ -26,6 +26,7 @@ import (
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 )
@@ -55,7 +56,7 @@ func exerciseRegisteredChatAccounts(t *testing.T, compatible bool) {
 	var mu sync.Mutex
 	var rejectB atomic.Bool
 	stub := func(host, key string) *httptest.Server {
-		return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		return httptest.NewTLSServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 			var wire struct {
 				Model               string                           `json:"model"`
 				Messages            []aicapability.PlainReplyMessage `json:"messages"`

@@ -375,11 +375,11 @@ func (s *Service) RecoverEffect(ctx context.Context, runID, slotID string, attem
 }
 
 func (s *Service) ApproveResults(ctx context.Context, runID string, planRevision int64, resultDigest, actionID string) error {
-	identity, err := s.commandIdentity(ctx, runID, planRevision, actionID)
+	identity, current, err := s.commandProjection(ctx, runID, planRevision, actionID)
 	if err != nil {
 		return err
 	}
-	if resultDigest == "" || resultDigest != strings.TrimSpace(resultDigest) {
+	if current.Run.Status == RunStatusCompleted || resultDigest == "" || resultDigest != strings.TrimSpace(resultDigest) {
 		return ErrCommandBlocked
 	}
 	return s.workflows.ApproveResults(ctx, ApproveResultsCommand{RunID: strings.TrimSpace(runID), PlanRevision: planRevision, ResultDigest: resultDigest, ActorID: identity.UserID, ActionID: strings.TrimSpace(actionID), Identity: identity})
@@ -471,22 +471,31 @@ func (s *Service) ListEvents(ctx context.Context, runID string, afterCursor int6
 }
 
 func (s *Service) commandIdentity(ctx context.Context, runID string, revision int64, actionID string) (ExecutionIdentity, error) {
+	identity, _, err := s.commandProjection(ctx, runID, revision, actionID)
+	return identity, err
+}
+
+func (s *Service) commandProjection(ctx context.Context, runID string, revision int64, actionID string) (ExecutionIdentity, RunProjection, error) {
 	identity, err := s.executionIdentity(ctx)
 	if err != nil {
-		return ExecutionIdentity{}, err
+		return ExecutionIdentity{}, RunProjection{}, err
 	}
 	runID = strings.TrimSpace(runID)
 	if runID == "" || ValidateActionID(actionID) != nil {
-		return ExecutionIdentity{}, fmt.Errorf("%w: run ID and action ID are required", ErrValidation)
+		return ExecutionIdentity{}, RunProjection{}, fmt.Errorf("%w: run ID and action ID are required", ErrValidation)
 	}
 	if revision <= 0 || revision > MaxJSONSafePlanRevision {
-		return ExecutionIdentity{}, fmt.Errorf("%w: positive JSON-safe plan revision is required", ErrValidation)
+		return ExecutionIdentity{}, RunProjection{}, fmt.Errorf("%w: positive JSON-safe plan revision is required", ErrValidation)
 	}
 	projection, err := s.repository.GetProjection(ctx, RunScope{TenantID: identity.TenantID, OwnerUserID: identity.UserID, RunID: runID})
 	if err != nil {
-		return ExecutionIdentity{}, err
+		return ExecutionIdentity{}, RunProjection{}, err
 	}
-	return s.identityForRun(identity, projection.Run)
+	identity, err = s.identityForRun(identity, projection.Run)
+	if err != nil {
+		return ExecutionIdentity{}, RunProjection{}, err
+	}
+	return identity, projection, nil
 }
 
 func verifiedExecutionIdentity(ctx context.Context) (ExecutionIdentity, error) {

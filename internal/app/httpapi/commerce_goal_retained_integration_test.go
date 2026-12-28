@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent/goalresult"
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
@@ -57,8 +59,13 @@ func (g retainedRouteAdmissionGap) Admit(ctx context.Context, scope aiworkbench.
 // statements in this disposable PostgreSQL fixture are synthetic.
 func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
 	startIsolatedChatPostgres(t)
-	for _, version := range []string{ai.CommerceDecisionSchema, ai.CommerceDecisionSchemaV2} {
-		t.Run(version, func(t *testing.T) {
+	for _, scenario := range []string{ai.CommerceDecisionSchema, ai.CommerceDecisionSchemaV2, "v2-no-original-capacity", "v2-followups"} {
+		t.Run(scenario, func(t *testing.T) {
+			version := scenario
+			protocolOnly := scenario == "v2-no-original-capacity"
+			if protocolOnly || scenario == "v2-followups" {
+				version = ai.CommerceDecisionSchemaV2
+			}
 			var oldCalls, counts, creates atomic.Int32
 			var multi, localTool, unknown atomic.Bool
 			var frozen map[string]json.RawMessage
@@ -132,9 +139,13 @@ func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
 					tenant := dynamicGoalTenant{org: "B", actor: "admin", member: "member-B-admin", model: "future-openai-retained"}
 					if version == ai.CommerceDecisionSchemaV2 {
 						tenant.protocolAbility = ai.CommerceActionTestAbilityV2
+						tenant.withTextTests = true
 					}
 					docs := new(dynamicDocumentWitness)
-					qualified, keys, resetDocuments, _ := dynamicGoalConfiguredModels(t, f, []dynamicGoalTenant{tenant}, docs)
+					docs.protocolOnly.Store(protocolOnly)
+					tenants := []dynamicGoalTenant{tenant}
+					qualified, keys, resetDocuments, _ := dynamicGoalConfiguredModels(t, f, tenants, docs)
+					tenant = tenants[0]
 					oldCatalog.Platform = qualified.Catalog.(*q.SharedCatalog).Platform
 					a.config.ChannelCredentials = keys
 
@@ -314,7 +325,207 @@ func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
 						require.JSONEq(t, string(raw), string(must("POST", base+"/messages", key, string(body))))
 						return ack, key, string(body)
 					}
-					_, _, _ = send("Retained business question")
+					checkAnswer := func(message string, expected bool) {
+						t.Helper()
+						if version != ai.CommerceDecisionSchemaV2 {
+							return
+						}
+						require.NotNil(t, oldCatalog.Platform.ConfirmChatReply)
+						record, found, e := run.LookupContext(ctx, agent.Scope{OrganizationID: tenant.org, ActorID: tenant.actor}, agent.MessageGoalContextKind, message, message)
+						require.NoError(t, e)
+						require.True(t, found)
+						fact, e := ledger.ReadModelInvocation(ctx, tenant.org, agent.StepCallID(record.State.RunID, 1))
+						require.NoError(t, e)
+						valid, e := oldCatalog.Platform.ConfirmChatReply(ctx, fact)
+						require.NoError(t, e)
+						require.Equal(t, expected, valid)
+						if expected {
+							// The agent is complete. If the original message was not
+							// delivered or its owner cannot be read, do not buy a retry.
+							missing, err := workstore.New(chat.DB.Where("1=0"))
+							require.NoError(t, err)
+							unavailable := &aiWorkbenchApplication{store: missing}
+							require.ErrorIs(t, unavailable.verifyDeliveredReply(ctx, record, fact), aiworkbench.ErrUnavailable)
+							hint, ok := goalresult.FromRecord(record)
+							require.True(t, ok)
+							hint.RevisionHint = "point-11"
+							payload, err := json.Marshal(hint)
+							require.NoError(t, err)
+							record.State.DomainProposal = &agent.DomainProposal{Kind: goalresult.Kind, Payload: payload}
+							proposal, err := json.Marshal(record.State.DomainProposal)
+							require.NoError(t, err)
+							record.State.Validation.CandidateHash = fmt.Sprintf("%x", sha256.Sum256(proposal))
+							_, ok = goalresult.FromRecord(record)
+							require.True(t, ok, "the agent alone accepts a hint unknown to Chat")
+							require.ErrorIs(t, app.verifyDeliveredReply(ctx, record, fact), aiworkbench.ErrUnavailable)
+							for _, change := range []func(*ai.InvocationRecord){
+								func(f *ai.InvocationRecord) { f.AgentRunID = uuid.NewString() },
+								func(f *ai.InvocationRecord) { f.MemberID = "other-member" },
+								func(f *ai.InvocationRecord) { f.UserID = "other-actor" },
+							} {
+								unbound := fact
+								change(&unbound)
+								verified, err := oldCatalog.Platform.ConfirmChatReply(ctx, unbound)
+								require.ErrorIs(t, err, aiworkbench.ErrUnavailable, "missing original run cannot authorize a replacement paid test")
+								require.False(t, verified)
+							}
+						}
+					}
+					checkReuse := func(expected, documentsPending bool) {
+						t.Helper()
+						if !tenant.withTextTests {
+							return
+						}
+						s := oldCatalog.Platform
+						client := newOwnedTextHTTPClient(t, responsesFixture{service: service, management: s.Management, platform: s}, q.PlatformOpenAITextProbeOperator{Organization: tenant.org, Actor: tenant.actor, Member: tenant.member, Project: s.ProjectID}, true)
+						before := keys.reads.Load()
+						var view struct {
+							TextProviders map[string]q.OwnedTextProvider
+						}
+						require.NoError(t, json.Unmarshal([]byte(client(200, tenant.org, "GET", "", "", nil)), &view))
+						models := view.TextProviders[tenant.connection].Models
+						require.Len(t, models, 1)
+						require.Equal(t, tenant.model, models[0].Model)
+						require.True(t, models[0].CommerceActionCurrent, "the strict v2 test survives a cold or expired document cache")
+						require.Equal(t, documentsPending, models[0].CommerceDocumentsPending)
+						require.Equal(t, expected, models[0].TextReplyReused, "only a real Chat answer is reusable")
+						require.Equal(t, expected, models[0].Ready)
+						if expected && !documentsPending {
+							quote := client(200, tenant.org, "GET", "/"+tenant.connection+"/text-test?model="+tenant.model+"&offerKey="+uuid.NewString(), "", nil)
+							require.Contains(t, quote, "already-verified", quote)
+							require.NotContains(t, quote, "quoteToken")
+						}
+						require.Equal(t, before, keys.reads.Load())
+					}
+					checkReuse(false, false)
+					answer, _, _ := send("Retained business question")
+					checkAnswer(answer.UserMessageID, true)
+					checkReuse(true, false)
+					if scenario == "v2-followups" {
+						// The provider fixture checks Count/Create byte inputs, while send
+						// replays each original key and checkAnswer verifies delivery.
+						checkInput := func(goal string, prior []string) {
+							t.Helper()
+							var raw string
+							require.NoError(t, json.Unmarshal(frozen["input"], &raw))
+							var data struct {
+								Goal    string                             `json:"goal"`
+								History []struct{ User, Assistant string } `json:"ordinaryHistory"`
+							}
+							require.NoError(t, json.Unmarshal([]byte(raw), &data))
+							require.Equal(t, goal, data.Goal)
+							require.Len(t, data.History, len(prior))
+							for i, user := range prior {
+								require.Equal(t, user, data.History[i].User)
+								require.Equal(t, "Configured commerce answer.", data.History[i].Assistant)
+							}
+						}
+						prior := []string{"Retained business question"}
+						checkInput(prior[0], nil)
+						for i := 1; i <= 7; i++ {
+							next := fmt.Sprintf("把第二个方案改成英文 %d", i)
+							ack, key, _ := send(next)
+							if i == 2 {
+								scope := aiworkbench.Scope{OrganizationID: tenant.org, ActorID: tenant.actor}
+								h, cmd, e := app.store.HistoryForCommand(ctx, scope, key)
+								require.NoError(t, e)
+								require.Len(t, h, 5)
+								require.NotEmpty(t, cmd.DirectReplyBinding())
+								profile, ok := aiworkbench.DecodeCommerceGoalProfile(cmd.ModelProfile)
+								require.True(t, ok)
+								id := agent.ExecutionIdentity{OrganizationID: tenant.org, ActorID: tenant.actor, MemberID: tenant.member}
+								single := cmd.WorkScope
+								single.CommerceGoalApproval = profile.OfferRevision(id, cmd.ConversationID)
+								single.CommerceGoalRouteRevision = ""
+								require.True(t, profile.MatchesMessageRoute(single, id, cmd.ConversationID))
+								require.False(t, profile.AllowsOrdinaryHistory(single, id, cmd.ConversationID))
+								// A lost middle turn must stop reconstruction of the frozen input.
+								// It must never bridge to the earlier valid pair.
+								for name, change := range map[string]struct {
+									sql string
+									id  string
+								}{
+									"other member":                       {"UPDATE ai_workbench.commands SET member_id='different-member' WHERE user_message_id=?", h[2].ID},
+									"damaged receipt":                    {"UPDATE ai_workbench.commands SET terminal_digest=repeat('f',64) WHERE user_message_id=?", h[2].ID},
+									"different account":                  {`UPDATE ai_workbench.commands SET planner_model_profile=jsonb_set(planner_model_profile,'{profile,credentialOwner}','"other-owner"',false) WHERE user_message_id=?`, h[2].ID},
+									"same enterprise rotated credential": {`UPDATE ai_workbench.commands SET planner_model_profile=jsonb_set(planner_model_profile,'{profile,model,CredentialVersion}','"another-version"',false) WHERE user_message_id=?`, h[2].ID},
+									"first reply still missing when current question arrived": {"UPDATE ai_workbench.messages SET sequence=sequence+100 WHERE id=?", h[1].ID},
+								} {
+									t.Run(name, func(t *testing.T) {
+										tx := f.owner.Begin()
+										require.NoError(t, tx.Error)
+										defer tx.Rollback()
+										res := tx.Exec(change.sql, change.id)
+										require.NoError(t, res.Error)
+										require.EqualValues(t, 1, res.RowsAffected)
+
+										reader, e := workstore.New(tx)
+										require.NoError(t, e)
+										candidate, _, e := reader.HistoryForCommand(ctx, scope, key)
+										require.ErrorIs(t, e, aiworkbench.ErrUnavailable)
+										require.Empty(t, candidate)
+									})
+								}
+							}
+							checkInput(next, prior)
+							checkAnswer(ack.UserMessageID, true)
+							require.EqualValues(t, i+1, counts.Load())
+							require.EqualValues(t, i+1, creates.Load())
+							prior = append(prior, next)
+							if len(prior) > aiworkbench.PlainReplyPairs {
+								prior = prior[1:]
+							}
+						}
+						localTool.Store(true)
+						tool, _, _ := send("Consult my existing local research projects")
+						checkAnswer(tool.UserMessageID, false)
+						localTool.Store(false)
+						post, _, _ := send("Which part is in English?")
+						checkInput("Which part is in English?", nil)
+						checkAnswer(post.UserMessageID, true)
+						require.EqualValues(t, 10, counts.Load())
+						require.EqualValues(t, 10, creates.Load())
+						return
+					}
+					if tenant.withTextTests {
+						// Simulate the next day for the saved proof and public document gate.
+						// Never touch the original message, test receipt, or invocation ledger.
+						qualified, original, err := service.ReadModelPurpose(ctx, tenant.org, ai.OperationCommerceGoalDecision, "")
+						require.NoError(t, err)
+						require.Equal(t, protocolOnly, qualified.CommerceConfiguration.OriginWithoutCapacity)
+						tomorrow := time.Now().Add(ai.CommerceModelCapacityLifetime + time.Minute)
+						clock := func() time.Time { return tomorrow }
+						oldCatalog.Now, oldCatalog.Platform.Catalog.Now = clock, clock
+						checkReuse(true, true)
+						saved, current, err := service.ReadModelPurpose(ctx, tenant.org, ai.OperationCommerceGoalDecision, "")
+						if protocolOnly {
+							require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+							require.Nil(t, saved.CommerceConfiguration)
+							require.Equal(t, "MODEL_CAPACITY_MISSING", saved.Reason)
+							require.Empty(t, current)
+						} else {
+							require.NoError(t, err)
+							require.Equal(t, original, current)
+							require.False(t, saved.CommerceConfiguration.Capacity.CurrentAt(tomorrow))
+						}
+						_, _, err = service.CommerceDecisionRoute(ctx, tenant.org)
+						require.ErrorIs(t, err, d.ErrCommerceDocumentsRefresh)
+						oldCatalog.Now, oldCatalog.Platform.Catalog.Now = nil, nil
+						resetDocuments()
+						beforeKeys, beforeDocs := keys.reads.Load(), docs.reads.Load()
+						checkReuse(true, true)
+						require.True(t, read("").NeedsModelRefresh)
+						require.Equal(t, beforeDocs, docs.reads.Load(), "opening configuration or Chat never refreshes public data")
+						require.NotNil(t, read("?prepare=send").Offer)
+						_, restored, err := service.ReadModelPurpose(ctx, tenant.org, ai.OperationCommerceGoalDecision, "")
+						require.NoError(t, err)
+						require.Equal(t, original, restored)
+						_, route, err := service.CommerceDecisionRoute(ctx, tenant.org)
+						require.NoError(t, err)
+						require.Equal(t, original, route)
+						require.Equal(t, beforeKeys, keys.reads.Load())
+						checkReuse(true, false)
+					}
 					require.EqualValues(t, 1, counts.Load())
 					require.EqualValues(t, 1, creates.Load())
 					require.EqualValues(t, 1, oldCalls.Load())
@@ -325,12 +536,17 @@ func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
 					require.EqualValues(t, 1, view.Messages[2].Usage.ModelCalls)
 					require.Equal(t, ai.ModelUsageOnly, view.Messages[2].Usage.BillingMode)
 					require.Equal(t, "0", view.Messages[2].Usage.SettledMicropoints)
+					if protocolOnly {
+						return
+					}
 					if version == ai.CommerceDecisionSchemaV2 {
 						multi.Store(true)
 						var before, after int64
 						ownItems := f.owner.Table("product_collection_items").Where("organization_id=? AND actor_id=? AND source_kind=?", "B", "admin", "own")
 						require.NoError(t, ownItems.Count(&before).Error)
 						ack, _, _ := send("Fixture own desk tray; Black M SKU BM USD 10 stock 0; White M SKU WM EUR 12 stock 3")
+						checkAnswer(ack.UserMessageID, false)
+						checkReuse(true, false) // A newer business draft cannot erase the completed Chat answer.
 						path := base + "/own-product-intakes/" + ack.AssistantMessageID
 						var card ownIntakeView
 						require.NoError(t, json.Unmarshal(must("GET", path, "", ""), &card))
@@ -394,6 +610,7 @@ func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
 					rec, found, e := run.LookupContext(ctx, agent.Scope{OrganizationID: "B", ActorID: "admin"}, agent.MessageGoalContextKind, ack.UserMessageID, ack.UserMessageID)
 					require.NoError(t, e)
 					require.True(t, found)
+					checkAnswer(ack.UserMessageID, false)
 					require.True(t, hasGoalReads(rec.State.History))
 					require.Equal(t, agent.StopReason("message_goal_local_only"), rec.State.StopReason)
 					require.Equal(t, beforeCount+1, counts.Load())
@@ -416,6 +633,7 @@ func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
 					var failed goalReceipt
 					require.NoError(t, json.Unmarshal(failedRaw, &failed))
 					require.NotEmpty(t, failed.UserMessageID)
+					checkAnswer(failed.UserMessageID, false)
 					result := read("")
 					var observed bool
 					for _, m := range result.Messages {

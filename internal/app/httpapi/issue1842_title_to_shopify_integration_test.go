@@ -286,7 +286,7 @@ func newTitleListingApplication(t *testing.T, ctx context.Context, ownerDB, db *
 	require.NoError(t, err)
 	targets, err := recordstore.NewRepository(ctx, db)
 	require.NoError(t, err)
-	effects, err := effectsstore.NewOfficialEffectsRepository(db)
+	effects, err := effectsstore.NewOfficialEffectsRepository(t.Context(), db)
 	require.NoError(t, err)
 	kernel, err := submission.NewExecutionKernel(effects)
 	require.NoError(t, err)
@@ -319,7 +319,7 @@ func newTitleListingApplication(t *testing.T, ctx context.Context, ownerDB, db *
 	require.NoError(t, err)
 	plansRepo, err := prepstore.NewUploadPlanRepository(ctx, db)
 	require.NoError(t, err)
-	listing := &listingapp.Application{ShopifyChannel: service, Preparations: preparations, Sources: sources, Operations: operations, Authorization: requestAuthority,
+	listing := &listingapp.Application{ShopifyChannel: service, ReadShopifyDraftContent: effective.AdoptedContent, Preparations: preparations, Sources: sources, Operations: operations, Authorization: requestAuthority,
 		Products: effective, Records: targets, TargetMerchants: shop, Uploader: uploader, PublicationReceipts: official, Assets: inventory, Approvals: approvals}
 	if shop.firstDraft != nil {
 		listing.ShopifyStatus = &listingapp.ShopifyStatusService{Store: shop.firstDraft.access, Attempts: effects,
@@ -801,6 +801,20 @@ func (f *titleToShopifyFixture) saveAndReopen(t *testing.T, server *httptest.Ser
 		require.Equal(t, submission.ExecutionNotSent, interrupted.Channel.Publication)
 		require.False(t, interrupted.Channel.CanContinue, "the original confirmation cannot repeat the stopped attempt")
 		require.Equal(t, []int{1, 1, 0}, []int{f.shop.drafts, f.shop.activates, f.shop.publishes})
+		// A merchant may have published in Shopify after the original local preflight stopped.
+		f.shop.published, f.shop.revealPublication = true, true
+		manual := read().Channel
+		require.True(t, manual.Observed)
+		require.True(t, manual.Published)
+		require.Equal(t, submission.ExecutionNotSent, manual.Publication)
+		require.False(t, manual.CanContinue || manual.RecoveryAvailable)
+		require.Nil(t, manual.RecoveryContinuation)
+		require.Zero(t, f.shop.publishes)
+		f.shop.published, f.shop.revealPublication = false, false
+		removed := read().Channel
+		require.True(t, removed.Observed)
+		require.False(t, removed.Published)
+		require.Equal(t, submission.ExecutionNotSent, removed.Publication)
 		f.shop.rejectPublicationPreflight = false
 		require.Eventually(t, func() bool { return time.Now().After(confirmation.ExpiresAt) }, 9*time.Second, 50*time.Millisecond)
 		f.shop.window.ClosesAt = time.Now().UTC().Add(time.Minute)
@@ -1020,6 +1034,10 @@ func (a titleListingAuth) AuthorizeOperationExecution(_ context.Context, op prep
 		return preparation.ErrForbidden
 	}
 	return nil
+}
+func (s *titleListingStore) StageMerchantCurrent(ctx context.Context, scope collection.Scope, expected storecenter.ProductMerchantBinding) bool {
+	got, err := s.ReadTargetMerchant(ctx, scope, expected.StoreID)
+	return err == nil && expected == got
 }
 func (s *titleListingStore) ReadTargetMerchant(ctx context.Context, scope collection.Scope, store string) (storecenter.ProductMerchantBinding, error) {
 	if s.firstDraft != nil {

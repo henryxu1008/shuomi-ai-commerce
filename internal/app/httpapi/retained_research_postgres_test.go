@@ -36,6 +36,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research"
 	rh "github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
@@ -104,7 +105,7 @@ func TestRetainedResearchHTTP(t *testing.T) {
 
 	id := authidentity.AuthenticatedIdentity{UserID: "admin", TenantID: "B", EffectiveOrganizationID: "B", EffectiveMemberID: "member-B-admin", TokenExpiresAt: time.Now().Add(time.Hour), Roles: []string{"listingkit_admin"}}
 	var inactive, wrongMember atomic.Bool
-	iam := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	iam := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/zitadel.authorization.v2.AuthorizationService/ListAuthorizations":

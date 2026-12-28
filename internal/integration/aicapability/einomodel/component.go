@@ -203,6 +203,7 @@ type GuardConfig struct {
 	operation                    aicapability.Operation
 	decisionFormat               string
 	commerceSchema               string
+	boundedCommerceInput         int64
 	explicitNoCache              bool
 	countedCommerceStream        bool
 	longCommerceReply            bool
@@ -542,7 +543,8 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 	diagnostic := g.diagnosticsFor(req.Context())
 	body, err := io.ReadAll(io.LimitReader(req.Body, g.cfg.MaximumRequestBytes+1))
 	_ = req.Body.Close()
-	if err != nil || int64(len(body)) > g.cfg.MaximumRequestBytes || !g.matchesWire(req, body) ||
+	if err != nil || int64(len(body)) > g.cfg.MaximumRequestBytes ||
+		g.cfg.boundedCommerceInput != 0 && int64(len(body))+boundedTextFraming > g.cfg.boundedCommerceInput || !g.matchesWire(req, body) ||
 		g.cfg.approvedResponseWireDigest != "" && responseWireDigest(body) != g.cfg.approvedResponseWireDigest {
 		diagnostic.emit(req.Context(), "wire_guard", "rejected_before_handoff")
 		return nil, ErrNotDispatched
@@ -556,8 +558,7 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 	if countedStream {
 		// The stream option is already part of the exact SDK Create digest;
 		// unlike ordinary preview, never append fields after Count/claim.
-		if g.cfg.operation != aicapability.OperationCommerceGoalDecision || !g.cfg.ownedText || !g.cfg.UsageOnly || g.cfg.Adapter != AdapterOpenAIResponses ||
-			g.cfg.AdapterPolicyVersion != aicapability.PlatformOpenAITextPolicy || g.cfg.approvedResponseWireDigest == "" || g.endpoint.String() != aicapability.OfficialOpenAITextEndpoint {
+		if !g.cfg.countedCommerceRoute() || g.cfg.approvedResponseWireDigest == "" || g.endpoint.String() != aicapability.OfficialOpenAITextEndpoint {
 			return nil, ErrNotDispatched
 		}
 		req = req.Clone(req.Context())

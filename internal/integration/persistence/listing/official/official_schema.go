@@ -40,26 +40,32 @@ func VerifyOfficialSchema(ctx context.Context, db *gorm.DB) error {
 }
 
 func VerifyShopifyChannelSchema(ctx context.Context, db *gorm.DB) error {
-	if submissionstore.VerifyShopifyChannelSchema(ctx, db) != nil {
-		return submission.ErrExecutionUnavailable
+	if err := submissionstore.VerifyShopifyChannelSchema(ctx, db); err != nil {
+		return submissionstore.SchemaFailure(err)
 	}
 	enabled, err := shopifyguard.ChannelSchemaReady(ctx, db)
 	if err != nil || !enabled {
-		return submission.ErrExecutionUnavailable
+		return submissionstore.SchemaFailure(err)
 	}
 	return verifyOfficialSchema(ctx, db, true)
 }
 
 func verifyOfficialSchema(ctx context.Context, db *gorm.DB, requireChannel bool) error {
-	if ctx == nil || db == nil || db.Dialector.Name() != "postgres" || submissionstore.VerifySchema(ctx, db) != nil || recordstore.VerifySchema(ctx, db) != nil {
+	if ctx == nil || db == nil || db.Dialector.Name() != "postgres" {
 		return submission.ErrExecutionUnavailable
+	}
+	if err := submissionstore.VerifySchema(ctx, db); err != nil {
+		return submissionstore.SchemaFailure(err)
+	}
+	if err := recordstore.VerifySchema(ctx, db); err != nil {
+		return submissionstore.SchemaFailure(err)
 	}
 	for _, query := range []string{
 		"SELECT organization_id,actor_id,member_id,intent_key,record_id,kind,input_hash,body_hash,body_json FROM listing_submission_official_intents LIMIT 0",
 		"SELECT organization_id,actor_id,member_id,attempt_id,intent_key,store_id,subject_id,kind,body_hash,body_json FROM listing_submission_official_receipts LIMIT 0",
 	} {
-		if db.WithContext(ctx).Exec(query).Error != nil {
-			return submission.ErrExecutionUnavailable
+		if err := db.WithContext(ctx).Exec(query).Error; err != nil {
+			return submissionstore.SchemaFailure(err)
 		}
 	}
 	var kinds []struct {
@@ -68,16 +74,16 @@ func verifyOfficialSchema(ctx context.Context, db *gorm.DB, requireChannel bool)
 		Relation   string
 		Definition string
 	}
-	if db.WithContext(ctx).Raw(`SELECT c.conrelid::regclass::text AS relation,c.conname AS name,c.convalidated AND NOT c.condeferrable AS valid, pg_get_constraintdef(c.oid) AS definition FROM pg_constraint c
+	if err := db.WithContext(ctx).Raw(`SELECT c.conrelid::regclass::text AS relation,c.conname AS name,c.convalidated AND NOT c.condeferrable AS valid, pg_get_constraintdef(c.oid) AS definition FROM pg_constraint c
  WHERE c.conrelid IN (to_regclass('listing_submission_official_intents'),to_regclass('listing_submission_official_receipts'))
- AND c.contype='c' AND EXISTS(SELECT FROM pg_attribute a WHERE a.attrelid=c.conrelid AND a.attnum=ANY(c.conkey) AND a.attname='kind')`).Scan(&kinds).Error != nil {
-		return submission.ErrExecutionUnavailable
+ AND c.contype='c' AND EXISTS(SELECT FROM pg_attribute a WHERE a.attrelid=c.conrelid AND a.attnum=ANY(c.conkey) AND a.attname='kind')`).Scan(&kinds).Error; err != nil {
+		return submissionstore.SchemaFailure(err)
 	}
 	const legacyKindCheck = `CHECK (((kind)::text = ANY ((ARRAY['publish'::character varying, 'image'::character varying, 'global_create'::character varying, 'shelf_on'::character varying])::text[])))`
 	channelKindCheck := `CHECK (((kind)::text = ANY ((ARRAY['publish'::character varying, 'image'::character varying, 'global_create'::character varying, 'shelf_on'::character varying, 'shopify_release'::character varying, 'shopify_request'::character varying, 'shopify_activate'::character varying, 'shopify_channel'::character varying])::text[])))`
 	delivery, err := shopifyguard.DeliveryInstalled(db.WithContext(ctx))
 	if err != nil {
-		return submission.ErrExecutionUnavailable
+		return submissionstore.SchemaFailure(err)
 	}
 	if delivery {
 		channelKindCheck = strings.Replace(channelKindCheck, "'shopify_channel'::character varying", "'shopify_channel'::character varying, 'shopify_repair'::character varying", 1)
@@ -116,7 +122,7 @@ func verifyOfficialSchema(ctx context.Context, db *gorm.DB, requireChannel bool)
  AND ARRAY(SELECT a.attname::text FROM unnest(c.confkey) WITH ORDINALITY AS k(id,position)
  JOIN pg_attribute a ON a.attrelid=c.confrelid AND a.attnum=k.id ORDER BY k.position)=e.reference_columns))))`).Scan(&ready).Error
 	if err != nil || !ready {
-		return submission.ErrExecutionUnavailable
+		return submissionstore.SchemaFailure(err)
 	}
 	// Only native local image receipts may have multiple generations. A fresh
 	// schema must retain the exact permanent-effect index and reject the old
@@ -130,7 +136,7 @@ func verifyOfficialSchema(ctx context.Context, db *gorm.DB, requireChannel bool)
  AND ARRAY(SELECT a.attname::text FROM unnest(c.conkey) WITH ORDINALITY AS k(id,position)
  JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attnum=k.id ORDER BY k.position)=ARRAY['organization_id','store_id','subject_id'])`, `(((subject_id)::text !~~ 'temu-local-image-v2-%'::text) AND ((subject_id)::text !~~ 'walmart-offer-us-%'::text))`).Scan(&ready).Error
 	if err != nil || !ready {
-		return submission.ErrExecutionUnavailable
+		return submissionstore.SchemaFailure(err)
 	}
 	return verifyWalmartSchema(ctx, db)
 }

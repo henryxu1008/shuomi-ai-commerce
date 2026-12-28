@@ -42,7 +42,7 @@ it.each(["pending", "unknown"])("reads a retained %s role receipt without offeri
   const calls=vi.fn((url:string,_init?:RequestInit)=>Promise.resolve(Response.json(url.endsWith(key) ? receipt : url.includes("member-operations") ? {schemaVersion:"membership-operations-v1",userId:"actor",organizationId:"org",items:[],next:""} : {...result,canManage:true})));
   vi.stubGlobal("fetch",calls);render(page());
   const read=await screen.findByRole("button",{name:"读取原回执"});
-  expect(screen.queryByRole("button",{name:"继续原操作"})).not.toBeInTheDocument();
+  expect(screen.queryByRole("button",{name:/^继续(原邀请|调整角色|移除成员)$/})).not.toBeInTheDocument();
   await userEvent.click(read);
   await waitFor(()=>expect(read).toBeEnabled());
   expect(calls.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(0);
@@ -221,12 +221,24 @@ it.each(["acknowledged", "rejected", "unknown", "unreadable"])("previews a role 
 it("recovers durable pending in a new tab and keeps unrelated invitation available", async () => {
   const id = "ea0390e6-6fd0-4834-8e9c-277caf59c122";
   const receipt = {schemaVersion:"membership-operation-v1",userId:"actor",organizationId:"org",id,kind:"invite",step:"create_user",status:"unknown",targetUserId:"original-target",authorizationId:"",userEvidence:"",userAcknowledgment:null,acknowledgment:null,observation:"unavailable",observed:null};
-  const calls = vi.fn().mockImplementation((url) => Promise.resolve(Response.json(String(url).endsWith(id) ? receipt : String(url).includes("member-operations") ? {schemaVersion:"membership-operations-v1",userId:"actor",organizationId:"org",items:[receipt],next:""} : {...result,canManage:true,assignableRoles:["sumi_role_e87cb45c05ad389dff6dea6e7bf581ee_01"]})));
+  const calls = vi.fn().mockImplementation((url) => Promise.resolve(Response.json(String(url).endsWith(id) || String(url).endsWith("/verify") ? receipt : String(url).includes("member-operations") ? {schemaVersion:"membership-operations-v1",userId:"actor",organizationId:"org",items:[receipt],next:""} : {...result,canManage:true,assignableRoles:["sumi_role_e87cb45c05ad389dff6dea6e7bf581ee_01"]})));
   vi.stubGlobal("fetch", withAdditionalReads(calls));
   render(page());
   expect((await screen.findAllByText(id))[0]).toBeVisible();
   await waitFor(()=>expect(screen.getByRole("button",{name:"邀请成员"})).toBeEnabled());
+  const user = userEvent.setup();
+  const read = await screen.findByRole("button", { name: "查看原结果" });
+  const url = `/api/account/member-operations/${id}`;
+  await waitFor(() => expect(calls.mock.calls.filter(([path]) => path === url)).toHaveLength(1));
+  await waitFor(() => expect(screen.getByRole("button",{name:"继续原邀请"})).toBeEnabled());
+  await user.click(read);
+  await waitFor(() => expect(calls.mock.calls.filter(([path]) => path === url)).toHaveLength(2));
   expect(calls.mock.calls.every(([,init])=>init.method === "GET")).toBe(true);
+  const resume = screen.getByRole("button", { name: "继续原邀请" });
+  expect(resume).toHaveAccessibleDescription(/original-target.*尚未发送/);
+  await waitFor(() => expect(resume).toBeEnabled());
+  await user.click(resume);
+  expect(calls.mock.calls.filter(([,init]) => init.method === "POST").map(([path]) => path)).toEqual([url + "/verify"]);
 });
 it("retains an advanced GET receipt across selection and stale pending refetches, closing only its own record",async()=>{
   const first="4841d296-ef14-4c16-8d25-a7667e534feb", second="ea0390e6-6fd0-4834-8e9c-277caf59c122";
@@ -246,7 +258,7 @@ it("retains an advanced GET receipt across selection and stale pending refetches
   await user.click(screen.getByRole("button",{name:"刷新待处理操作"}));
   await waitFor(()=>expect(screen.queryByRole("button",{name:new RegExp(second)})).not.toBeInTheDocument());
   expect(sessionStorage.getItem('membership.pending:["actor","org"]')).toContain(first);
-  expect(screen.getByRole("button",{name:"继续原操作"})).toBeEnabled();
+  expect(screen.getByRole("button",{name:/^继续(原邀请|调整角色|移除成员)$/})).toBeEnabled();
 });
 it("does not send a new invitation when its local recovery record cannot be saved",async()=>{
   const calls=vi.fn().mockImplementation(url=>Promise.resolve(Response.json(String(url).includes("member-operations") ? {schemaVersion:"membership-operations-v1",userId:"actor",organizationId:"org",items:[],next:""} : {...result,canManage:true,assignableRoles:["sumi_role_e87cb45c05ad389dff6dea6e7bf581ee_01"]})));
@@ -256,7 +268,7 @@ it("does not send a new invitation when its local recovery record cannot be save
   vi.spyOn(Storage.prototype,"setItem").mockImplementation(()=>{throw new Error("storage unavailable");});
   await user.click(screen.getByRole("button",{name:"发送邀请邮件"}));
   expect(calls.mock.calls.every(([,init])=>init.method === "GET")).toBe(true);
-  expect(screen.queryByRole("button",{name:"继续原操作"})).not.toBeInTheDocument();
+  expect(screen.queryByRole("button",{name:/^继续(原邀请|调整角色|移除成员)$/})).not.toBeInTheDocument();
 });
 it("blocks a fresh invitation when its retained create key cannot be read", async () => {
   sessionStorage.setItem('invitation.create:["actor","org"]', "broken-json");
@@ -465,14 +477,23 @@ it.each([
   } else {
     await act(async()=>{
       deny=route==="receipt";
-      sessionStorage.setItem('membership.pending:["actor","org"]',JSON.stringify({key,kind:"role",target:"grant",input:{role:"sumi_role_e87cb45c05ad389dff6dea6e7bf581ee_02",expectedVersion:"a".repeat(64)}}));
+      const retained = route === "verify"
+        ? {key,kind:"invite",input:{email:"retained@example.test",firstName:"A",lastName:"B",role:roleDefinitions[2].id}}
+        : {key,kind:"role",target:"grant",input:{role:roleDefinitions[2].id,expectedVersion:"a".repeat(64)}};
+      sessionStorage.setItem('membership.pending:["actor","org"]', JSON.stringify(retained));
       window.dispatchEvent(new Event("membership-pending"));
     });
-    if(route==="verify") {deny=true;await user.click(await screen.findByRole("button",{name:"核实原操作"}));}
+    if (route === "verify") {
+      const resume = await screen.findByRole("button",{name:"继续原邀请"});
+      await waitFor(() => expect(resume).toBeEnabled());
+      deny = true;
+      await user.click(resume);
+      expect(calls.mock.calls.some(([url, init]) => String(url).endsWith(`/${key}/verify`) && init.method === "POST")).toBe(true);
+    }
   }
   await waitFor(()=>expect(screen.queryByText("成员甲")).not.toBeInTheDocument());
   expect(screen.queryByRole("button",{name:"邀请成员"})).not.toBeInTheDocument();
-  expect(screen.getByRole("button",{name:"继续原操作"})).toBeDisabled();
+  expect(screen.getByRole("button",{name:/^继续(原邀请|调整角色|移除成员)$/})).toBeDisabled();
   const retained=sessionStorage.getItem('membership.pending:["actor","org"]');expect(retained).not.toBeNull();
   const sends=calls.mock.calls.filter(([,init])=>init.method==="POST").length;
   deny=false;await user.click(screen.getByRole("button",{name:"刷新成员"}));
@@ -484,17 +505,26 @@ it("keeps a missing receipt pending until the original key yields a durable reje
   const key = "ea0390e6-6fd0-4834-8e9c-277caf59c122";
   sessionStorage.setItem('membership.pending:["actor","org"]',JSON.stringify({key,kind:"role",target:"grant",input:{role:"sumi_role_e87cb45c05ad389dff6dea6e7bf581ee_02",expectedVersion:"a".repeat(64)}}));
   const calls = vi.fn().mockImplementation((url) => Promise.resolve(
-    String(url).endsWith("/verify") ? Response.json({schemaVersion:"membership-operation-v1",userId:"actor",organizationId:"org",id:key,kind:"role",step:"update_authorization",status:"rejected",targetUserId:"member",authorizationId:"grant",userEvidence:"",userAcknowledgment:null,acknowledgment:null,observation:"unavailable",observed:null}) :
+    String(url).endsWith("/members/grant/role") ? Response.json({schemaVersion:"membership-operation-v1",userId:"actor",organizationId:"org",id:key,kind:"role",step:"update_authorization",status:"rejected",targetUserId:"member",authorizationId:"grant",userEvidence:"",userAcknowledgment:null,acknowledgment:null,observation:"unavailable",observed:null}) :
     String(url).includes("member-operations") ? Response.json({code:"MEMBER_NOT_FOUND",message:"",requestId:"",fieldErrors:[]},{status:404}) : Response.json({...result,canManage:true,assignableRoles:["sumi_role_e87cb45c05ad389dff6dea6e7bf581ee_01","sumi_role_e87cb45c05ad389dff6dea6e7bf581ee_02"]})
   ));
   vi.stubGlobal("fetch", withAdditionalReads(calls)); render(page());
-  await waitFor(()=>expect(screen.getByRole("button",{name:"核实原操作"})).toBeEnabled());
+  await waitFor(()=>expect(screen.getByRole("button",{name:"查看原结果"})).toBeEnabled());
+  const reads = () => calls.mock.calls.filter(([path]) => String(path).endsWith(key));
+  await waitFor(() => expect(reads()).toHaveLength(1));
+  await waitFor(() => expect(screen.getByRole("button",{name:"继续调整角色"})).toBeEnabled());
+  await userEvent.click(screen.getByRole("button",{name:"查看原结果"}));
+  await waitFor(() => expect(reads()).toHaveLength(2));
+  expect(calls.mock.calls.every(([,init])=>init.method === "GET")).toBe(true);
   expect(screen.queryByRole("button",{name:"关闭回执"})).not.toBeInTheDocument();
   await waitFor(()=>expect(screen.getByRole("button",{name:"邀请成员"})).toBeEnabled());
-  await userEvent.setup().click(screen.getByRole("button",{name:"核实原操作"}));
+  await userEvent.setup().click(screen.getByRole("button",{name:"继续调整角色"}));
   await userEvent.setup().click(await screen.findByRole("button",{name:"关闭回执"}));
   await waitFor(()=>expect(screen.getByRole("button",{name:"邀请成员"})).toBeEnabled());
-  expect(calls.mock.calls.filter(([,init])=>init.method==="POST").map(([url])=>String(url))).toEqual([`/api/account/member-operations/${key}/verify`]);
+  const writes = calls.mock.calls.filter(([,init])=>init.method==="POST");
+  expect(writes.map(([url])=>String(url))).toEqual(["/api/account/members/grant/role"]);
+  expect(writes[0][1].headers.get("Idempotency-Key")).toBe(key);
+  expect(JSON.parse(writes[0][1].body)).toEqual({role:roleDefinitions[2].id, expectedVersion:"a".repeat(64)});
 });
 it.each([[401,"AUTHENTICATION_REQUIRED"],[403,"PERMISSION_DENIED"],[409,"ORGANIZATION_CONTEXT_CHANGED"]])("hides cached directory when detail authority fails %s", async(status,code)=> {
   vi.stubGlobal("fetch",vi.fn().mockImplementation(url=>Promise.resolve(String(url).endsWith("/grant") ? Response.json({code,message:"",requestId:"",fieldErrors:[]},{status:Number(status)}) : Response.json({...result,canManage:true,assignableRoles:["sumi_role_e87cb45c05ad389dff6dea6e7bf581ee_01"]}))));
@@ -522,7 +552,7 @@ it("does not let a directory refresh started before authority failure restore st
   await act(async()=>finishReceipt(Response.json({code:"PERMISSION_DENIED",message:"",requestId:"",fieldErrors:[]},{status:403})));
   await act(async()=>finishDirectory(Response.json(directory)));
   expect(screen.queryByText("成员甲")).not.toBeInTheDocument();
-  expect(screen.getByRole("button",{name:"继续原操作"})).toBeDisabled();
+  expect(screen.getByRole("button",{name:/^继续(原邀请|调整角色|移除成员)$/})).toBeDisabled();
   await user.click(screen.getByRole("button",{name:"刷新成员"}));
   expect(await screen.findByText("成员甲")).toBeVisible();
 });
@@ -643,7 +673,7 @@ it("sends an invitation after StrictMode effect replay and keeps original-key re
 
   await user.click(screen.getByRole("button",{name:"发送邀请邮件"}));
   await waitFor(() => expect(calls.mock.calls.some(([,init]) => init.method === "POST")).toBe(true));
-  expect(await screen.findByRole("button",{name:"核实原邀请"})).toBeEnabled();
+  expect(await screen.findByRole("button",{name:"按原请求发送邀请"})).toBeEnabled();
 });
 it.each([[409,"MEMBER_OPERATION_CONFLICT"],[400,"INVALID_REQUEST"]])("allows another invitation after a fresh explicit refusal %s without replaying the rejected request",async(status,code)=>{
   const role="sumi_role_e87cb45c05ad389dff6dea6e7bf581ee_01";
@@ -660,7 +690,7 @@ it.each([[409,"MEMBER_OPERATION_CONFLICT"],[400,"INVALID_REQUEST"]])("allows ano
   await waitFor(()=>expect(screen.getByRole("button",{name:"邀请成员"})).toBeEnabled());
   expect(screen.getByText(/本次邀请已被拒绝，未创建新邀请/)).toHaveAttribute("role","alert");
   expect(sessionStorage.getItem('invitation.create:["actor","org"]')).toBeNull();
-  expect(screen.queryByRole("button",{name:"核实原邀请"})).not.toBeInTheDocument();
+  expect(screen.queryByRole("button",{name:"按原请求发送邀请"})).not.toBeInTheDocument();
   const original=calls.mock.calls.find(([,init])=>init?.method==="POST")![1]!;
   await user.click(screen.getByRole("button",{name:"邀请成员"}));
   await user.type(screen.getByRole("textbox",{name:"受邀邮箱"}),"other@example.test");
@@ -671,7 +701,7 @@ it.each([[409,"MEMBER_OPERATION_CONFLICT"],[400,"INVALID_REQUEST"]])("allows ano
   expect(new Headers(next.headers).get("Idempotency-Key")).not.toBe(new Headers(original.headers).get("Idempotency-Key"));
   expect(calls.mock.calls.filter(([,init])=>init?.method==="POST").map(([url])=>String(url))).toEqual(["/api/account/member-invitations","/api/account/member-invitations"]);
   await waitFor(()=>expect(sessionStorage.getItem('invitation.create:["actor","org"]')).toBeNull());
-  expect(screen.queryByRole("button",{name:"核实原邀请"})).not.toBeInTheDocument();
+  expect(screen.queryByRole("button",{name:"按原请求发送邀请"})).not.toBeInTheDocument();
 });
 it.each([[400,"INVALID_REQUEST"],[409,"MEMBER_OPERATION_CONFLICT"],[404,"MEMBER_NOT_FOUND"]])("keeps a restored UNKNOWN invitation when its original-key replay returns %s",async(status,code)=>{
   const calls=vi.fn((url:RequestInfo|URL,init?:RequestInit)=>Promise.resolve(init?.method==="POST" ? Response.json({code,message:"",requestId:"",fieldErrors:[]},{status}) : Response.json(String(url).includes("member-operations") ? {schemaVersion:"membership-operations-v1",userId:"actor",organizationId:"org",items:[],next:""} : {...result,canManage:true,assignableRoles:[roleDefinitions[1].id]})));
@@ -681,7 +711,7 @@ it.each([[400,"INVALID_REQUEST"],[409,"MEMBER_OPERATION_CONFLICT"],[404,"MEMBER_
   vi.stubGlobal("fetch",withAdditionalReads(calls));
   const view=render(<QueryProvider><MembersPage expectedUserId="actor"/></QueryProvider>);
   const user=userEvent.setup();
-  await user.click(await screen.findByRole("button",{name:"核实原邀请"}));
+  await user.click(await screen.findByRole("button",{name:"按原请求发送邀请"}));
   await waitFor(()=>expect(screen.getByText(/本次结果未确认/)).toBeVisible());
   expect(sessionStorage.getItem(key)).toBe(original);
   expect(screen.getByRole("button",{name:"邀请成员"})).toBeDisabled();
@@ -690,7 +720,7 @@ it.each([[400,"INVALID_REQUEST"],[409,"MEMBER_OPERATION_CONFLICT"],[404,"MEMBER_
   expect(new Headers(sent.headers).get("Idempotency-Key")).toBe(JSON.parse(original).key);
   expect(JSON.parse(sent.body as string)).toEqual(JSON.parse(original).input);
   view.unmount();render(<QueryProvider><MembersPage expectedUserId="actor"/></QueryProvider>);
-  expect(await screen.findByRole("button",{name:"核实原邀请"})).toBeEnabled();
+  expect(await screen.findByRole("button",{name:"按原请求发送邀请"})).toBeEnabled();
   expect(sessionStorage.getItem(key)).toBe(original);
   expect(calls.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(1);
 });
@@ -714,7 +744,7 @@ it("keeps the first UNKNOWN key and payload when manual recovery later returns a
   const calls=vi.fn((url:RequestInfo|URL,init?:RequestInit)=>Promise.resolve(init?.method==="POST" ? ++writes===1 ? Response.json({code:"DEPENDENCY_UNAVAILABLE",message:"",requestId:"",fieldErrors:[]},{status:503}) : Response.json({code:"MEMBER_OPERATION_CONFLICT",message:"",requestId:"",fieldErrors:[]},{status:409}) : Response.json(String(url).includes("member-operations") ? {schemaVersion:"membership-operations-v1",userId:"actor",organizationId:"org",items:[],next:""} : {...result,canManage:true,assignableRoles:[roleDefinitions[1].id]})));
   vi.stubGlobal("fetch",withAdditionalReads(calls));render(<QueryProvider><MembersPage expectedUserId="actor"/></QueryProvider>);
   const user=userEvent.setup();await waitFor(()=>expect(screen.getByRole("button",{name:"邀请成员"})).toBeEnabled());await user.click(screen.getByRole("button",{name:"邀请成员"}));await user.type(screen.getByRole("textbox",{name:"受邀邮箱"}),"unknown@example.test");await user.click(screen.getByRole("button",{name:"发送邀请邮件"}));
-  const recover=await screen.findByRole("button",{name:"核实原邀请"});await waitFor(()=>expect(recover).toBeEnabled());
+  const recover=await screen.findByRole("button",{name:"按原请求发送邀请"});await waitFor(()=>expect(recover).toBeEnabled());
   const key='invitation.create:["actor","org"]',original=sessionStorage.getItem(key);
   expect(original).not.toBeNull();expect(writes).toBe(1);
   await user.click(recover);await waitFor(()=>expect(writes).toBe(2));await waitFor(()=>expect(recover).toBeEnabled());
@@ -733,7 +763,7 @@ it("does not clear either enterprise's retained invitation after an old enterpri
   const oldKey='invitation.create:["actor","org"]',old=sessionStorage.getItem(oldKey),otherKey='invitation.create:["actor","other-org"]';
   const other=JSON.stringify({key:"4841d296-ef14-4c16-8d25-a7667e534feb",input:{email:"other@example.test",role:roleDefinitions[1].id}});
   sessionStorage.setItem(otherKey,other);state.org="other-org";view.rerender(<QueryProvider><MembersPage expectedUserId="actor"/></QueryProvider>);
-  await screen.findByRole("button",{name:"核实原邀请"});
+  await screen.findByRole("button",{name:"按原请求发送邀请"});
   await act(async()=>finish(Response.json({code:"MEMBER_OPERATION_CONFLICT",message:"",requestId:"",fieldErrors:[]},{status:409})));
   expect(sessionStorage.getItem(oldKey)).toBe(old);expect(sessionStorage.getItem(otherKey)).toBe(other);
   expect(screen.getByRole("button",{name:"邀请成员"})).toBeDisabled();
@@ -748,7 +778,7 @@ it("retains a first rejected invitation when browser storage cannot remove its r
   expect(await screen.findByText(/本次结果未确认/)).toBeVisible();
   expect(sessionStorage.getItem('invitation.create:["actor","org"]')).not.toBeNull();
   expect(screen.getByRole("button",{name:"邀请成员"})).toBeDisabled();
-  expect(screen.getByRole("button",{name:"核实原邀请"})).toBeEnabled();
+  expect(screen.getByRole("button",{name:"按原请求发送邀请"})).toBeEnabled();
 });
 it("cancels and isolates an old response on the same query client across organizations", async () => {
   let finish!: (value: Response) => void;

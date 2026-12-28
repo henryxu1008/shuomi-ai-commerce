@@ -227,7 +227,7 @@ func TestChatAndContentUseOneEnterpriseTextBindingAndPrice(t *testing.T) {
 		c.Catalog, err = NewCatalog(append(defs, title))
 		require.NoError(t, err)
 		bindTestChannel(c.Catalog, &metadata.credential)
-		c.ExplicitTitleOrganization = "org"
+		c.ExplicitTitleOrganizations = []string{"org"}
 		c.TitleCurrency, c.TitleMaximumTokens, c.TitleMaximumCostMicros = "CNY", 200, 100
 		c.PurposeEnabled = func(org string, op aicapability.Operation) bool { return org == "org" }
 		same, err := c.QualifyModel(t.Context(), "org", d.ModelCategoryText, ref)

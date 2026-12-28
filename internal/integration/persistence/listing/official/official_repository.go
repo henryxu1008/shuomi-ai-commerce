@@ -21,10 +21,10 @@ type OfficialRepository struct {
 }
 
 func NewOfficialRepository(ctx context.Context, db *gorm.DB) (*OfficialRepository, error) {
-	if VerifyOfficialSchema(ctx, db) != nil {
-		return nil, submission.ErrExecutionUnavailable
+	if err := VerifyOfficialSchema(ctx, db); err != nil {
+		return nil, err
 	}
-	core, err := submissionstore.NewOfficialEffectsRepository(db)
+	core, err := submissionstore.NewOfficialEffectsRepository(ctx, db)
 	if err != nil {
 		return nil, err
 	}

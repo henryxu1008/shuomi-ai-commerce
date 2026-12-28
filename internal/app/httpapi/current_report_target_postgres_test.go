@@ -82,17 +82,17 @@ func TestReportTargetMountedNativeReaderAndOriginalRecovery(t *testing.T) {
 	require.NoError(t, err)
 	bound, err := (productReviewCapabilityBinder{}).Bind(authidentity.WithAuthenticatedIdentity(ctx, identity), "Bearer operator")
 	require.NoError(t, err)
-	_, options, err := collectionAcquisitionOptions([]bool{true})
-	require.NoError(t, err)
+	capability := acquisitionstore.RuntimeCapabilities{Collections: true}
+	options := collectionPublicationOptions(capability)
 	acquisition, err := productsourcing.NewPublicAcquisition(ctx, f.db, &productReviewLiveOrganizationAccess{resolver: resolver, now: time.Now}, permissions, f.provider, testHTTPResourceCharges{db: f.db}, options...)
 	require.NoError(t, err)
 	saved, err := acquisition.Acquire(bound, uuid.NewString(), "981645030344")
 	require.NoError(t, err)
 	require.NotNil(t, saved.Publication)
-	collections, err := buildProductCollectionService(ctx, f.db, deps, permissions)
+	collections, err := buildProductCollectionService(ctx, f.db, deps, permissions, capability)
 	require.NoError(t, err)
 	// Only this disposable fixture grants native Preparation/record read access.
-	require.NoError(t, f.owner.Exec(`GRANT SELECT,INSERT,UPDATE ON listing_preparations,listing_preparation_sources TO source_acquisition_runtime; GRANT SELECT ON listing_target_records,listing_preparation_targets,listing_target_record_commands TO source_acquisition_runtime`).Error)
+	require.NoError(t, f.owner.Exec(`GRANT SELECT,INSERT,UPDATE ON listing_preparations,listing_preparation_sources TO source_acquisition_runtime; GRANT SELECT ON listing_target_records,listing_preparation_targets,listing_target_record_commands,listing_target_split_commands TO source_acquisition_runtime`).Error)
 	core, err := composePreparationCore(ctx, f.db, deps, permissions, collections)
 	require.NoError(t, err)
 	var item struct {

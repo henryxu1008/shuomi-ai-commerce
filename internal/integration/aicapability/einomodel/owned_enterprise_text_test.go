@@ -75,6 +75,34 @@ func ownedTextFixture(t *testing.T, template string) (*OrganizationRouteResolver
 	return resolver.WithPlainReplyMetadata(reader), live, reader
 }
 
+func TestProductModelPreviewReadsMetadataWithoutOpeningOwnedCredentials(t *testing.T) {
+	resolver, live, reader := ownedTextFixture(t, "openai")
+	live.policy.Profile.PromptVersion = "product-content-agent-v1"
+	live.policy.Profile.OutputSchemaVersion = "product-content-action-v1"
+	for _, p := range ai.OperationPurposes(ai.OperationProductContentDecision) {
+		profile, err := resolver.ProductContentProfile(t.Context(), "tenant", p)
+		require.NoError(t, err)
+		require.Equal(t, live.policy.Profile, profile)
+		require.Equal(t, ai.ModelUsageOnly, profile.BillingMode)
+	}
+	for _, p := range []string{"", "product.content.default", string(ai.OperationAIWorkbenchChatPlan)} {
+		_, err := resolver.ProductContentProfile(t.Context(), "tenant", p)
+		require.ErrorIs(t, err, ErrNotDispatched)
+	}
+	_, err := resolver.ProductContentProfile(t.Context(), "other", ai.ContentDescription)
+	require.ErrorIs(t, err, ErrNotDispatched)
+	live.policy.Profile.PromptVersion = ai.ProductTitleProfilePrompt
+	live.policy.Profile.OutputSchemaVersion = ai.ProductTitleProfileOutput
+	profile, err := resolver.ProductTitleProfile(t.Context(), "tenant")
+	require.NoError(t, err)
+	require.Equal(t, live.policy.Profile, profile)
+	reader.secret.Metadata.Enabled = false
+	_, err = resolver.ProductTitleProfile(t.Context(), "tenant")
+	require.ErrorIs(t, err, ErrNotDispatched)
+	require.Zero(t, reader.owned)
+	require.Zero(t, reader.reads)
+}
+
 func TestOwnedEnterpriseTextRouting(t *testing.T) {
 	for _, template := range []string{"openai", "bailian", "deepseek-official-chat-v1"} {
 		resolver, live, reader := ownedTextFixture(t, template)
@@ -230,6 +258,19 @@ func TestOwnedEnterpriseTextExecution(t *testing.T) {
 				ex := Executor{Ledger: ledger, Admission: NewBoundedAdmission(), Resolve: scopedContentResolver(resolver),
 					Authorize:           func(context.Context, ai.TextInputIdentity) error { return nil },
 					AuthorizeInvocation: func(context.Context, ai.InvocationRecord) error { return nil }, BaseTransport: tr, PresetTransport: refuse}
+				resolve := ex.Resolve
+				rechecked := false
+				ex.Resolve = func(ctx context.Context, input ai.TextInputIdentity) (QualifiedRoute, error) {
+					claim, ok := ai.OwnedTextClaim(ctx)
+					if len(ledger.records) == 0 || in.Operation != ai.OperationAIWorkbenchChatPlan && in.Operation != ai.OperationProductContentDecision {
+						require.False(t, ok)
+					} else {
+						require.True(t, ok)
+						require.Equal(t, ledger.records[0], claim)
+						rechecked = true
+					}
+					return resolve(ctx, input)
+				}
 				if in.Profile.AdapterPolicyVersion == ai.PlatformPresetTextPolicy {
 					ex.BaseTransport, ex.OwnedPresetTransport = refuse, tr
 				}
@@ -256,6 +297,9 @@ func TestOwnedEnterpriseTextExecution(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, 1, sends)
 				require.Len(t, ledger.records, 2)
+				if mode == "plain" || mode == "content" {
+					require.True(t, rechecked)
+				}
 				fact := ledger.records[1]
 				require.Equal(t, ai.ModelUsageOnly, fact.BillingMode)
 				require.Equal(t, ai.InvocationSucceeded, fact.Outcome)

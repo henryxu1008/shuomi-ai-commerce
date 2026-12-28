@@ -3,7 +3,7 @@ import { findConsoleRoute, purchaseManagementHref } from "@/lib/workbench/consol
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import {
@@ -104,7 +104,7 @@ export function FulfillmentPage() {
     return <ConsoleState kind="unavailable" title="当前成员没有办理订单履约的权限" />;
   return (
     <ScopedPage
-      key={JSON.stringify([org, user, initial(params, "storeId"), initial(params, "sourceId"), params?.get("kind")])}
+      key={JSON.stringify([org, user, context.effectiveMemberId, context.permissions, initial(params, "storeId"), initial(params, "sourceId"), params?.get("kind")])}
       scope={scope}
       permissions={context.permissions}
       initialStep={initialStep}
@@ -288,6 +288,8 @@ function ScopedPage({
   });
   const catalog = useQuery({
     queryKey: [...prefix, "catalog", ...identity, pages.catalog, permissions],
+    // ScopedPage remounts on order or authority changes. Only page changes can reuse these options.
+    placeholderData: keepPreviousData,
     enabled: selected,
     queryFn: ({ signal }) =>
       read("catalog", { page: pages.catalog }, fulfillmentCatalog, signal),
@@ -299,7 +301,7 @@ function ScopedPage({
       "details",
       ...identity,
       found.data?.demand,
-      pages,
+      pages.purchase, pages.delivery, pages.operation, pages.receipt,
       permissions,
     ],
     enabled: selected && !!found.data?.demand,
@@ -708,10 +710,10 @@ function ScopedPage({
               source.data?.eligible &&
               catalog.data ? (
                 <MappingForm
-                  key={identity.join(":")}
+                  key={JSON.stringify([source.data.version, catalog.data.source_warehouse])}
                   source={source.data}
                   catalog={catalog.data}
-                  disabled={disabled || !can("purchase")}
+                  disabled={disabled || !can("purchase") || catalog.isPlaceholderData}
                   write={write}
                 />
               ) : null}
@@ -719,18 +721,18 @@ function ScopedPage({
                 <div className={styles.pagination}>
                   <Button
                     variant="ghost"
-                    disabled={pages.catalog === 1 || working}
+                    disabled={pages.catalog === 1 || working || catalog.isPlaceholderData}
                     onClick={() =>
                       setPages({ ...pages, catalog: pages.catalog - 1 })
                     }
                   >
                     上一页商品 / 供应商
                   </Button>
-                  <span>第 {pages.catalog} 页，每页最多 20 项</span>
+                  <span role="status">{catalog.isPlaceholderData ? "正在读取商品和供应商…" : `第 ${pages.catalog} 页，每页最多 20 项`}</span>
                   <Button
                     variant="ghost"
                     disabled={
-                      working ||
+                      working || catalog.isPlaceholderData ||
                       (catalog.data.items.length < 20 &&
                         catalog.data.suppliers.length < 20)
                     }
@@ -752,7 +754,7 @@ function ScopedPage({
                       key={detail.data.name}
                       detail={detail.data}
                       catalog={catalog.data}
-                      disabled={disabled}
+                      disabled={disabled || catalog.isPlaceholderData}
                       canPurchase={can("purchase")}
                       canStock={can("stock")}
                       write={write}

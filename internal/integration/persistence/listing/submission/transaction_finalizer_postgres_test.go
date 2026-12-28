@@ -14,7 +14,7 @@ func TestTransactionFinalizerParticipatesInOuterCommitAndCannotIssueSendPermit(t
 	defer cancel()
 	db := openExecutionTestDatabase(t, ctx)
 	require.NoError(t, InstallSchema(db))
-	repository, err := NewRepository(db)
+	repository, err := NewRepository(t.Context(), db)
 	require.NoError(t, err)
 	kernel, err := submission.NewExecutionKernel(repository)
 	require.NoError(t, err)

@@ -146,10 +146,13 @@ func dollars(value string) (int64, bool) {
 }
 
 func (r *priceScope) verifyOpenAI(p Price, detail []byte, model string) (Price, bool) {
+	return r.verifyOpenAICard(p, parseOpenAI(detail), model)
+}
+
+func (r *priceScope) verifyOpenAICard(p Price, md openAIDoc, model string) (Price, bool) {
 	if p.Provider != "openai" || !openAISlug.MatchString(p.Model) {
 		return Price{}, false
 	}
-	md := parseOpenAI(detail)
 	snapshot, explicit, ok := md.modelSnapshotEvidence(p.Model, r.vision, "text")
 	if !ok || (model != p.Model && model != snapshot) || !md.responses() || !md.sameRates(p, r) {
 		return Price{}, false
@@ -330,25 +333,25 @@ func (md openAIDoc) modelSnapshot(slug string, vision bool, output string) (stri
 	return snapshot, ok
 }
 
-func (md openAIDoc) modelSnapshotEvidence(slug string, vision bool, output string) (string, bool, bool) {
+func (md openAIDoc) modelDetails(slug string) map[string]string {
 	found := false
 	for n := md.root.FirstChild(); n != nil; n = n.NextSibling() {
 		if n.Kind() == ast.KindParagraph && strings.HasPrefix(md.raw(n), "Status:") {
 			status, _, _ := strings.Cut(md.raw(n), "\n")
 			if strings.TrimSpace(status) != "Status: Deprecated" {
-				return "", false, false
+				return nil
 			}
 		}
 		if n.Kind() == ast.KindParagraph && strings.HasPrefix(md.raw(n), "Model ID:") {
 			if found || md.raw(n) != "Model ID: `"+slug+"`" {
-				return "", false, false
+				return nil
 			}
 			found = true
 		}
 	}
 	h := md.heading(2, "Model details")
 	if !found || h == nil || h.NextSibling() == nil || h.NextSibling().Kind() != ast.KindList {
-		return "", false, false
+		return nil
 	}
 	details := map[string]string{}
 	for item := h.NextSibling().FirstChild(); item != nil; item = item.NextSibling() {
@@ -358,10 +361,15 @@ func (md openAIDoc) modelSnapshotEvidence(slug string, vision bool, output strin
 		}
 		value, ok := strings.CutPrefix(tail, " ")
 		if _, dup := details[key]; dup || !ok || value == "" || item.ChildCount() != 1 {
-			return "", false, false
+			return nil
 		}
 		details[key] = value
 	}
+	return details
+}
+
+func (md openAIDoc) modelSnapshotEvidence(slug string, vision bool, output string) (string, bool, bool) {
+	details := md.modelDetails(slug)
 	if !slices.Contains(strings.Split(details["Input modalities"], ", "), "text") || details["Output modalities"] != output {
 		return "", false, false
 	}
@@ -388,22 +396,26 @@ func (md openAIDoc) responses() bool {
 }
 
 func (md openAIDoc) endpoint(name, route string) bool {
+	return md.endpointSupport(name, route) == "Supported"
+}
+
+func (md openAIDoc) endpointSupport(name, route string) string {
 	h := md.heading(2, "Endpoints")
-	if h == nil {
-		return false
+	if h == nil || h.NextSibling() == nil || extraTable(h.NextSibling().NextSibling()) {
+		return ""
 	}
-	supported := false
+	var support string
 	for _, row := range md.rows(h.NextSibling(), "Endpoint", "Route", "Support") {
 		byName := row["Endpoint"] == name
 		byRoute := row["Route"] == route
 		if byName || byRoute {
-			if supported || !byName || !byRoute || row["Support"] != "Supported" {
-				return false
+			if support != "" || !byName || !byRoute {
+				return ""
 			}
-			supported = true
+			support = row["Support"]
 		}
 	}
-	return supported && !extraTable(h.NextSibling().NextSibling())
+	return support
 }
 
 func (md openAIDoc) sameRates(p Price, scope *priceScope) bool {

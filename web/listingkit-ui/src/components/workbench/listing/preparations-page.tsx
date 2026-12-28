@@ -80,11 +80,8 @@ function ScopedPreparations({ scope, initialPreparation,completionAvailable,sour
         <Button variant="outline" disabled>选择目标店铺</Button>
         <CardDescription>本页为本地资料模式，店铺适配与上传尚未开放。</CardDescription>
       </ListingConfigurationStep>
-      <ListingConfigurationStep step={3} description="适配规则必选；智能体及执行模板按需使用。">
-        <Select aria-label="适配规则" disabled><option>标准适配规则（待配置店铺）</option></Select>
-        <Button variant="outline" disabled>适配规则设置</Button>
-        <Button variant="outline" disabled>选择智能体（可选）</Button>
-        <CardDescription>需先开放店铺适配；智能体按实际能力启用。</CardDescription>
+      <ListingConfigurationStep step={3} description="本地资料无需配置适配规则。">
+        <CardDescription>店铺适配与智能体优化尚未开放。</CardDescription>
       </ListingConfigurationStep>
       <ListingConfigurationStep step={4} description="核对所选商品、准确版本、目标、预算与发布方式。">
         <Select aria-label="提交方式" disabled><option>提交到平台（未开放）</option></Select>

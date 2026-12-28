@@ -19,6 +19,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/grsai"
 	openai "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/openai"
 	productimage "github.com/henryxu1008/shuomi-ai-commerce/internal/product/image"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 
 	"github.com/stretchr/testify/require"
 )
@@ -42,7 +43,7 @@ func TestSynchronousImageSetOutputCanBeSelectedWithDistinctOrMissingRequestID(t 
 			fact, _, err = fact.BeginDispatch()
 			require.NoError(t, err)
 			submits := 0
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				submits++
 				require.Equal(t, http.MethodPost, r.Method)
 				w.Header().Set("X-Request-Id", requestID)

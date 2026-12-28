@@ -201,7 +201,7 @@ func (r *Repository) RecordSettledPayment(ctx context.Context, payment money.Pay
 		}
 		relation := relations[0]
 		var existing earningClaim
-		if err := tx.Where("payment_id=?", payment.PaymentID).Take(&existing).Error; err == nil {
+		validateReplay := func() error {
 			// The canonical payment (including SettledAt) was verified above.
 			// AvailableAt is fixed when the claim is created, not recalculated
 			// from the current settlement policy during an exact replay.
@@ -209,13 +209,25 @@ func (r *Repository) RecordSettledPayment(ctx context.Context, payment money.Pay
 				return economics.ErrConflict
 			}
 			return nil
+		}
+		if err := tx.Where("payment_id=?", payment.PaymentID).Take(&existing).Error; err == nil {
+			return validateReplay()
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return economics.ErrUnavailable
 		}
 		now := time.Now().UTC()
 		claim := earningClaim{PaymentID: payment.PaymentID, Issuer: relation.Issuer, Subject: payment.PayerUserID, Referrer: relation.Referrer, Currency: payment.Currency, NetCashMinor: payment.CommissionableAmountMinor, CommissionMinor: commission, AvailableAt: payment.SettledAt.UTC().AddDate(0, 0, economics.SettlementPeriodDays), State: "PENDING", CreatedAt: now, UpdatedAt: now}
-		if err := tx.Create(&claim).Error; err != nil {
+		insert := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "payment_id"}}, DoNothing: true}).Create(&claim)
+		if insert.Error != nil {
 			return economics.ErrUnavailable
+		}
+		if insert.RowsAffected == 0 {
+			// A concurrent notification committed after the lookup. Read its
+			// claim in a fresh snapshot before deciding whether this is a replay.
+			if err := tx.Where("payment_id=?", payment.PaymentID).Take(&existing).Error; err != nil {
+				return economics.ErrUnavailable
+			}
+			return validateReplay()
 		}
 		if err := tx.Create(&earningLedgerEntry{EntryID: uuid.NewString(), Referrer: relation.Referrer, Currency: payment.Currency, PaymentID: payment.PaymentID, EntryType: "COMMISSION", AmountMinor: commission, ReferenceID: payment.PaymentID, OccurredAt: payment.SettledAt.UTC()}).Error; err != nil {
 			return economics.ErrUnavailable
@@ -231,7 +243,7 @@ func (r *Repository) RecordSettledPayment(ctx context.Context, payment money.Pay
 			return economics.ErrUnavailable
 		}
 		return tx.Create(&economicsAuditRow{Referrer: relation.Referrer, Actor: "commercial_owner", ObjectType: "earning", ObjectReference: payment.PaymentID, Operation: "commission_pending", AmountMinor: commission, IdempotencyKey: "payment:" + payment.PaymentID, CreatedAt: now}).Error
-	})
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 }
 
 func (r *Repository) ObservePaymentSettlement(ctx context.Context, payment money.PaymentSettlement) error {
@@ -584,12 +596,25 @@ func committedWithdrawalReplay(input economics.WithdrawalReplayRequest, op withd
 	return withdrawalFromRow(row), nil
 }
 
+// Requests and transitions share the same operation key. Serialize before the
+// receipt lookup so a waiter sees the committed result before checking the
+// version of either the balance or the withdrawal. The lock statement needs
+// its own READ COMMITTED snapshot, separate from the following lookup.
+func (r *Repository) withdrawalTransaction(ctx context.Context, key string, apply func(*gorm.DB) error) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", "referral:withdrawal:"+key).Error; err != nil {
+			return economics.ErrUnavailable
+		}
+		return apply(tx)
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+}
+
 func (r *Repository) RequestWithdrawal(ctx context.Context, input economics.RequestWithdrawal) (economics.Withdrawal, error) {
 	if r == nil || r.db == nil || input.Referrer == "" || input.PayoutMethodID == "" || input.Currency != economics.CurrencyCNY || input.AmountMinor < economics.MinimumWithdrawalMinor || input.IdempotencyKey == "" || (input.Method != economics.MethodAlipay && input.Method != economics.MethodBankTransfer) || input.ExpectedVersion < 0 {
 		return economics.Withdrawal{}, economics.ErrInvalid
 	}
 	var out economics.Withdrawal
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.withdrawalTransaction(ctx, input.IdempotencyKey, func(tx *gorm.DB) error {
 		var op withdrawalOperationRow
 		if err := tx.Where("idempotency_key=?", input.IdempotencyKey).Take(&op).Error; err == nil {
 			if op.Fingerprint != withdrawalFingerprint(input) {
@@ -656,7 +681,7 @@ func (r *Repository) transitionWithdrawal(ctx context.Context, input economics.R
 		return economics.Withdrawal{}, economics.ErrInvalid
 	}
 	var out economics.Withdrawal
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.withdrawalTransaction(ctx, input.IdempotencyKey, func(tx *gorm.DB) error {
 		fingerprint := transitionFingerprint(input)
 		var op withdrawalOperationRow
 		if err := tx.Where("idempotency_key=?", input.IdempotencyKey).Take(&op).Error; err == nil {
@@ -752,13 +777,21 @@ func (r *Repository) transitionWithdrawal(ctx context.Context, input economics.R
 
 func lockProjection(tx *gorm.DB, referrer, currency string) (earningProjection, error) {
 	var p earningProjection
-	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("referrer=? AND currency=?", referrer, currency).Take(&p).Error
+	lock := func() error {
+		return tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("referrer=? AND currency=?", referrer, currency).Take(&p).Error
+	}
+	err := lock()
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		p = earningProjection{Referrer: referrer, Currency: currency, UpdatedAt: time.Now().UTC()}
-		if err := tx.Create(&p).Error; err != nil {
-			return p, economics.ErrUnavailable
+		insert := tx.Clauses(clause.OnConflict{
+			Columns: []clause.Column{{Name: "referrer"}, {Name: "currency"}}, DoNothing: true,
+		}).Create(&p)
+		err = insert.Error
+		if err == nil && insert.RowsAffected == 0 {
+			// Different payments can both be the referrer's first. Apply our
+			// credit to the locked, committed balance, never to the empty seed.
+			err = lock()
 		}
-		return p, nil
 	}
 	if err != nil {
 		return p, economics.ErrUnavailable

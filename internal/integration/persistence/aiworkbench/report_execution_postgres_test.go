@@ -4,6 +4,7 @@ package aiworkbenchpersistence
 
 import (
 	"context"
+	"database/sql"
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	reportstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/reportcenter"
@@ -19,6 +20,16 @@ import (
 	"testing"
 	"time"
 )
+
+// A missing optional extension must leave the caller's transaction usable.
+// Checking ErrUnavailable alone would also accept a swallowed PostgreSQL error.
+func requireDailyUnavailable(t *testing.T, ctx context.Context, db *gorm.DB, verify func(context.Context, *gorm.DB) error, want error) {
+	t.Helper()
+	require.NoError(t, db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		require.ErrorIs(t, verify(ctx, tx), want)
+		return tx.Exec("SELECT 1").Error
+	}, &sql.TxOptions{ReadOnly: true}))
+}
 
 func TestScheduledReportTwoDatabaseProtocol(t *testing.T) {
 	owner := workbenchDB(t)
@@ -40,11 +51,22 @@ func TestScheduledReportTwoDatabaseProtocol(t *testing.T) {
 	u.Path = "/reports"
 	reportOwner := open(u.String())
 	require.NoError(t, reportstore.InstallSchema(reportOwner))
-	require.NoError(t, reportstore.InstallDailyReportSchema(reportOwner))
 	require.NoError(t, reportOwner.Exec(`RESET ROLE; REVOKE CREATE ON DATABASE reports FROM PUBLIC;REVOKE CREATE ON SCHEMA public FROM PUBLIC;CREATE ROLE report_center_runtime LOGIN PASSWORD 'daily-report-test' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`).Error)
 	require.NoError(t, reportstore.GrantRuntime(reportOwner, "report_center_runtime"))
 	u.User = url.UserPassword("report_center_runtime", "daily-report-test")
 	reportDB := open(u.String())
+	t.Run("base reports without daily origin", func(t *testing.T) {
+		require.NoError(t, reportstore.VerifySchema(ctx, reportDB))
+		requireDailyUnavailable(t, ctx, reportDB, reportstore.VerifyDailyReportSchema, rc.ErrUnavailable)
+	})
+	t.Run("origin column alone does not enable daily reports", func(t *testing.T) {
+		require.NoError(t, reportOwner.Exec("ALTER TABLE report_center.saved_reports ADD COLUMN scheduled_origin jsonb").Error)
+		t.Cleanup(func() {
+			require.NoError(t, reportOwner.Exec("ALTER TABLE report_center.saved_reports DROP COLUMN scheduled_origin").Error)
+		})
+		requireDailyUnavailable(t, ctx, reportDB, reportstore.VerifyDailyReportSchema, rc.ErrUnavailable)
+	})
+	require.NoError(t, reportstore.InstallDailyReportSchema(reportOwner))
 	require.NoError(t, reportstore.VerifyDailyReportSchema(ctx, reportDB))
 	reports, e := reportstore.New(reportDB)
 	require.NoError(t, e)
@@ -71,6 +93,23 @@ func TestScheduledReportTwoDatabaseProtocol(t *testing.T) {
 		require.NoError(t, owner.Raw("SELECT (to_jsonb(p)-'report_spec')::text FROM ai_workbench.scheduled_plans p WHERE id=?", p.ID).Scan(&raw).Error)
 		oldBefore[p.ID] = raw
 	}
+	require.NoError(t, owner.Exec(`REVOKE CREATE ON SCHEMA public FROM PUBLIC;CREATE ROLE ai_workbench_runtime LOGIN PASSWORD 'daily-report-test' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`).Error)
+	require.NoError(t, GrantRuntime(owner, "ai_workbench_runtime"))
+	u, e = url.Parse(dsn)
+	require.NoError(t, e)
+	u.User = url.UserPassword("ai_workbench_runtime", "daily-report-test")
+	db := open(u.String())
+	t.Run("reports ready but workbench has no daily extension", func(t *testing.T) {
+		require.NoError(t, VerifySchema(ctx, db))
+		requireDailyUnavailable(t, ctx, db, VerifyDailyReportSchema, aiworkbench.ErrUnavailable)
+	})
+	t.Run("report spec without execution table", func(t *testing.T) {
+		require.NoError(t, owner.Exec("ALTER TABLE ai_workbench.scheduled_plans ADD COLUMN report_spec jsonb").Error)
+		t.Cleanup(func() {
+			require.NoError(t, owner.Exec("ALTER TABLE ai_workbench.scheduled_plans DROP COLUMN report_spec").Error)
+		})
+		requireDailyUnavailable(t, ctx, db, VerifyDailyReportSchema, aiworkbench.ErrUnavailable)
+	})
 	require.NoError(t, InstallDailyReportSchema(owner))
 	for _, id := range oldIDs {
 		var raw string
@@ -78,13 +117,7 @@ func TestScheduledReportTwoDatabaseProtocol(t *testing.T) {
 		require.Equal(t, oldBefore[id], raw, "existing plan columns must not be rewritten")
 	}
 
-	require.NoError(t, owner.Exec(`REVOKE CREATE ON SCHEMA public FROM PUBLIC;CREATE ROLE ai_workbench_runtime LOGIN PASSWORD 'daily-report-test' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`).Error)
-	require.NoError(t, GrantRuntime(owner, "ai_workbench_runtime"))
 	require.NoError(t, GrantDailyReportRuntime(owner, "ai_workbench_runtime"))
-	u, e = url.Parse(dsn)
-	require.NoError(t, e)
-	u.User = url.UserPassword("ai_workbench_runtime", "daily-report-test")
-	db := open(u.String())
 	require.NoError(t, VerifyDailyReportSchema(ctx, db))
 	store, e := New(db)
 	require.NoError(t, e)

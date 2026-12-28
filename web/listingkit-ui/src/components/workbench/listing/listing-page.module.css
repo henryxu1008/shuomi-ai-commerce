@@ -1,0 +1,44 @@
+.products {
+  container: listing-products / inline-size;
+  overflow: hidden;
+}
+
+@container listing-products (max-width: 56rem) {
+  .products > div > form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    width: 100%;
+  }
+  .products > div > form > input { grid-column: 1 / -1; }
+
+  .productTable, .productTable > tbody { display: block; }
+  .productTable > thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .productTable > tbody > tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 10px 12px;
+    padding: 16px;
+    overflow-wrap: anywhere;
+  }
+  .productTable > tbody > tr > td { min-width: 0; padding: 0; }
+  .productTable > tbody > tr > td:first-child { align-self: center; }
+  .productTable > tbody > tr > td[data-label] { grid-column: 1 / -1; }
+  .productTable > tbody > tr > td[data-label]::before {
+    content: attr(data-label);
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    display: block;
+  }
+  .productTable > tbody > tr > td:last-child {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}

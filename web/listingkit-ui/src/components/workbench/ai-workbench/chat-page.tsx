@@ -3,6 +3,7 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {Archive, ArrowUp, MoreHorizontal, ChartNoAxesCombined, History, Package, Pencil, RefreshCw, SquarePen, Star} from "lucide-react";
 import Link from "next/link";
+import {executionBillingText} from "../agents/execution-model-summary";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Table } from "@/components/ui/table";
@@ -141,7 +142,7 @@ function readLocalDraft(raw:string | null): LocalDraft | null {
     ...("skillRevision" in value ? {skillRevision:aiChatSkillRevision.parse(value.skillRevision)} : {}),
   };
 }
-type ConfirmationReceipt = { key: string; taskId?: string; pending?:true; pointsRejected?:true };
+type ConfirmationReceipt = { key: string; taskId?: string; pending?:true; pointsRejected?:true; member?:string; digest?:string };
 const pendingMessageLegacyKey = (scope: AIScope, id: string) => `ai-workbench:pending-message:${scope.userId}:${scope.organizationId}:${id}`;
 const pendingMessageStorageKey = (scope: AIScope, id: string) => `ai-workbench:pending-message-v2:${JSON.stringify([scope.userId,scope.organizationId,id])}`;
 type PendingCreate = {key:string; member?:string; generalTextDraft?:true; goalReviewMember?:string; firstPlain?:{key:string;member:string;configuredSend?:true;requireCommerceRoute?:true}; imageDraft?:string; imageMember?:string; planGeneration?:{key:string;member:string}; turnKey?:string; choiceIntent?:true; creatorOnly?:true; body: {scopeSelection:WorkScopeSelection; scopeConfirmation:string} | {favorite?:boolean}; draft?:string; context?:string; conversationId?:string; owner?:AIScope; storeChoice?:ChatStoreChoice; projectTask?:true; authoring?:Pick<AISkillAuthoringChoice,"version"|"digest">};
@@ -383,6 +384,11 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
   const visibleSkill = projectSaveLocked || creation.projectId ? "create-project" : skill;
   const ordinaryEntry=mode==="new"&&directCompose&&scopeContext==="general"&&!planningProject&&!selectedOperationId&&
     !visibleSkill&&!creatorSelected&&!library.launch&&!prepareDescriptionPilot;
+  const explicitStore = context.aiWorkbenchStoreChoiceSelected && storeState.choice?.kind === "store" && !creatorSelected;
+  const canTurn = !generalOnly && context.aiWorkbenchChatTurnsReady && context.aiWorkbenchChatIntentReadiness==="AVAILABLE";
+  const startTurn = !explicitStore && !planningProject && !projectLaunch && canTurn;
+  const storeDraft = ordinaryEntry && storeState.choice?.kind==="store" && !startTurn && !createIntent && !hasProductPhotos && !composeImages.pictures.length;
+  const startLabel = storeDraft ? "进入对话，保留草稿" : "开始对话";
   const recoveringEmpty=!!createIntent&&createIntent.context==="general"&&typeof createIntent.draft==="string"&&!createIntent.draft.trim()&&!createIntent.turnKey&&
     !createIntent.imageDraft&&!createIntent.authoring&&!createIntent.projectTask&&!createIntent.planGeneration;
   async function create(textAuthoring?:AISkillAuthoringChoice,productStart=false,organize=false,resume=false) {
@@ -409,8 +415,6 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
       setError("请取消所选技能或店铺，再发送图片提问。");return;
     }
     if(!createIntent&&imageDraft&&!composeImages.available){setError("当前企业的看图模型暂不可用，图片和需求已保留。");return;}
-    const canTurn=!generalOnly&&context.aiWorkbenchChatTurnsReady&&context.aiWorkbenchChatIntentReadiness==="AVAILABLE";
-    const explicitStore = context.aiWorkbenchStoreChoiceSelected && storeState.choice?.kind === "store" && !creatorSelected;
     const preferRetainedPlain = retainedCommercePreferred && contentCompose && !prepareDescriptionPilot &&
       selected?.scope.kind==="general" && scopeContext==="general" && !projectLaunch && !planningProject &&
       !productStart && !selectedOperationId && !storeId && !recheckStore && !textAuthoring && !creatorSelected &&
@@ -424,7 +428,7 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
       !visibleSkill&&!imageDraft&&!hasProductPhotos&&!explicitStore&&storeState.choice?.kind!=="store"&&!choiceIntent&&(!canTurn||preferRetainedPlain)
       ?context.effectiveMemberId:undefined;
     const intent:PendingCreate=createIntent??{key:crypto.randomUUID(),member:context.effectiveMemberId??undefined,body:selected?{scopeSelection:scopeSelection(selected),scopeConfirmation:selected.confirmation}:{},...(prepareDescriptionPilot ? {owner:scope} : directCompose?{draft:compose,context:scopeContext,owner:scope,...(generalOnly?{generalTextDraft:true as const}:{}),...(firstPlainMember?{firstPlain:{key:crypto.randomUUID(),member:firstPlainMember,configuredSend:true as const,...(preferRetainedPlain&&{requireCommerceRoute:true as const})}}:{}),...(planningProject && context.effectiveMemberId ? {planGeneration:{key:crypto.randomUUID(),member:context.effectiveMemberId}} : {}),
-      ...(projectLaunch?{projectTask:true as const}:{}),...(!planningProject&&!recheckStore&&storeState.choice?{storeChoice:storeState.choice}:{}),...(productStart?{}:imageDraft?{imageDraft,imageMember:context.effectiveMemberId}:choiceIntent?{turnKey:crypto.randomUUID(),choiceIntent:true as const}:!firstPlainMember&&!explicitStore&&!planningProject&&!projectLaunch&&canTurn&&!textAuthoring?{turnKey:crypto.randomUUID()}:{}),...(textAuthoring?{authoring:{version:textAuthoring.version,digest:textAuthoring.digest}}:creatorSelected?{creatorOnly:true as const}:{})}:{})};
+      ...(projectLaunch?{projectTask:true as const}:{}),...(!planningProject&&!recheckStore&&storeState.choice?{storeChoice:storeState.choice}:{}),...(productStart?{}:imageDraft?{imageDraft,imageMember:context.effectiveMemberId}:choiceIntent?{turnKey:crypto.randomUUID(),choiceIntent:true as const}:!firstPlainMember&&startTurn&&!textAuthoring?{turnKey:crypto.randomUUID()}:{}),...(textAuthoring?{authoring:{version:textAuthoring.version,digest:textAuthoring.digest}}:creatorSelected?{creatorOnly:true as const}:{})}:{})};
     setCheckedCreate(undefined);setCreateIntent(intent);setCreating(true);setError("");
     const controller=new AbortController();abort.current=controller;
     let recorded=false;
@@ -774,13 +778,14 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
           {hasProductPhotos&&!createIntent&&<Button type="button" disabled={cannotOrganizeNew} aria-label="发送并整理商品" title="发送并整理商品" className={styles.send} onClick={()=>void create(undefined,true,true)}><ArrowUp aria-hidden/></Button>}
           {hasProductPhotos&&creating&&<p role="status">正在接收图片和资料，请稍候…</p>}
           {canUse && (!hasProductPhotos||createIntent) && (visibleSkill === "" || projectEntry && visibleSkill === "project-task" || createIntent) ? <Button ref={ordinaryStart} onClick={()=>void create(undefined,false,false,resumeCreate)}
-            className={!creating&&!createIntent&&!planningProject&&!projectLaunch?styles.send:undefined}
-            title={!creating&&!createIntent&&!planningProject&&!projectLaunch?"开始对话":undefined}
-            aria-label={creating ? checkingCreate?"正在核对":createIntent?.firstPlain?"正在发送首条消息":"正在创建" : createIntent ? recoveryLabel : planningProject ? "生成项目计划" : projectLaunch ? "开启项目会话" : "开始对话"}
+            className={!creating&&!createIntent&&!planningProject&&!projectLaunch&&!storeDraft?styles.send:undefined}
+            title={!creating&&!createIntent&&!planningProject&&!projectLaunch?startLabel:undefined}
+            aria-label={creating ? checkingCreate?"正在核对":createIntent?.firstPlain?"正在发送首条消息":"正在创建" : createIntent ? recoveryLabel : planningProject ? "生成项目计划" : projectLaunch ? "开启项目会话" : startLabel}
             disabled={incompatibleGeneralPending||creatorSelected&&!createIntent&&(context.aiWorkbenchChatIntentReadiness!=="AVAILABLE"||projectLaunch) || Boolean(library.launch||library.error)&&!createIntent || voiceActive || creating || composeImages.recoveryBlocked || composeImages.busy || composeImages.unsaved || projectSaveLocked || projectLaunch&&!createIntent&&!canExecuteProject || !createIntent && !recheckStore && !planningProject && !storeState.ready || planningProject && !createIntent && !planAvailability.data?.available || pendingChecked !== createStorageKey || !!pendingError || (!legacyCreate && (invalidContext || draftReady !== draftKey || !!draftError || !projectLaunch&&!createIntent?.projectTask&&!createIntent?.authoring&&!recoveringEmpty&&!(createIntent?.draft ?? compose).trim() || new TextEncoder().encode(createIntent?.draft ?? compose).length > 8192 || !!createIntent && createIntent.context !== scopeContext || !resolvedScope && !createIntent))}>
-            {creating ? checkingCreate?"正在核对…":createIntent?.firstPlain?"正在发送首条消息…":"正在创建…" : createIntent ? recoveryLabel : planningProject ? "生成项目计划" : projectLaunch ? "开启项目会话" : <ArrowUp aria-hidden/>}
+            {creating ? checkingCreate?"正在核对…":createIntent?.firstPlain?"正在发送首条消息…":"正在创建…" : createIntent ? recoveryLabel : planningProject ? "生成项目计划" : projectLaunch ? "开启项目会话" : storeDraft ? startLabel : <ArrowUp aria-hidden/>}
           </Button> : null}
         </div>
+        {storeDraft && !creating && <p className="text-xs text-muted-foreground">已选店铺。进入对话后，请核对草稿再点发送。</p>}
         {projectLaunch && !createIntent ? <p>{recheckStore?"开启会话后，请重新选择本次任务店铺。":"核对项目和关联店铺后开启会话。进入后再选择商品并生成方案。"}</p> : null}
         {projectCard}
       </> : <>
@@ -918,6 +923,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     setOpenedListings(current=>{const next=new Map(current);next.delete(message);return next;});
   }
   const [confirmReceipts, setConfirmReceipts] = useState<Record<string, ConfirmationReceipt>>({});
+  const [missingConfirmation,setMissingConfirmation]=useState<ConfirmationReceipt>();
+  const retainedConfirmations=useRef<string|null>(null);
   const [pending, setPending] = useState(false);
   const [confirmingContent, setConfirmingContent] = useState<string>();
   const [lockedReview, setLockedReview] = useState<ChatReviewAnchor>();
@@ -1188,6 +1195,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const activeConfirmationPending = Boolean(activeProposal && !isPrivateConfirmation(activeProposal.id) &&
     !activeProposal.confirmedTaskId && activeReceipt && !activeReceipt.taskId && !activeReceipt.pointsRejected);
   const awaitingConfirm = Boolean(pendingConfirmationId || activeConfirmationPending);
+  const checkingConfirmation=activeConfirmationPending && (projectAvailable || activeReceipt?.pending===true);
+  const memberMatches=(receipt?:ConfirmationReceipt)=>!receipt?.member||receipt.member===execution.effectiveMemberId;
   const taskProjectId = targetProject?.scope.projectId ?? current?.businessScope?.projectId;
   const projectPreview = useQuery({
     queryKey:["chat-project-check",scope.userId,scope.organizationId,authorizationKey,taskProjectId],
@@ -1428,6 +1437,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     queueMicrotask(() => { if (!active) return;
       try {
       const raw = sessionStorage.getItem(confirmationStorageKey);
+      retainedConfirmations.current=raw;
       if (!raw) return;
       const values: unknown = JSON.parse(raw);
       if (!values || typeof values !== "object" || Array.isArray(values)) return;
@@ -1437,7 +1447,10 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           typeof receipt.key !== "string" || !isAcquisitionUUID(receipt.key)) continue;
         // Browser storage only recovers an unfinished operation key. A saved
         // task ID is not the owner's durable confirmation receipt.
-        safe[proposalId] = { key: receipt.key, ...("pending" in receipt && receipt.pending===true ? {pending:true}
+        safe[proposalId] = { key: receipt.key,
+          ...("member" in receipt && typeof receipt.member==="string" && {member:receipt.member}),
+          ...("digest" in receipt && typeof receipt.digest==="string" && {digest:receipt.digest}),
+          ...("pending" in receipt && receipt.pending===true ? {pending:true}
           : "pointsRejected" in receipt && receipt.pointsRejected===true ? {pointsRejected:true} : {}) };
       }
       setConfirmReceipts(safe);
@@ -1869,23 +1882,42 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     } }
     finally { replyPreview.finish(controller);setPending(false); abort.current = null; }
   }
-  async function confirm(proposalId:string) {
-    if (isPrivateConfirmation(proposalId)) return;
-
+  const canContinueConfirmation=checkingConfirmation && !!activeReceipt && missingConfirmation===activeReceipt &&
+    !!execution.effectiveMemberId && activeReceipt.member===execution.effectiveMemberId &&
+    !!activeProposal && activeReceipt.digest===activeProposal.digest && !!proposalSourceMessageId &&
+    !!activeProposal.modelId && !!activeProposal.providerId && !!activeProposal.executionMode && !!activeProposal.modeRevision &&
+    !!(activeProposal.kind==="product.content.localize"?activeProposal.taskSelection:activeProposal.operationId&&activeProposal.targetPlatform) &&
+    canUse && !current?.Archived && !newest?.scopeUnavailable && !detail.isError && !detail.isFetching &&
+    supersededProposal!==activeProposal.id && visibleSkill!=="create-project" && (!projectTask||canConfirmProject);
+  function persistConfirmations(records:Record<string,ConfirmationReceipt>){
+    const raw=JSON.stringify(records);
+    sessionStorage.setItem(confirmationStorageKey,raw);
+    retainedConfirmations.current=raw;
+  }
+  async function confirm(proposalId:string, action:"check"|"submit"|"continue") {
+    if (!canUse||isPrivateConfirmation(proposalId)) return;
+    const checking=action==="check";
     const previous = confirmReceipts[proposalId];
-    if (pending || projectSaveLocked || pendingConfirmationId && pendingConfirmationId!==proposalId ||
+    if (pending || abort.current || projectSaveLocked || pendingConfirmationId && pendingConfirmationId!==proposalId ||
+        !memberMatches(previous) || checking&&!previous || action==="submit"&&checkingConfirmation ||
+        action==="continue"&&(!canContinueConfirmation||activeProposal?.id!==proposalId) ||
         !previous && (supersededProposal===proposalId || projectTask && !canConfirmProject)) return;
-    const key = confirmReceipts[proposalId]?.key || crypto.randomUUID();
-    const receipts = { ...confirmReceipts, [proposalId]: { key,...(projectAvailable?{pending:true as const}:{}) } };
-    setConfirmReceipts(receipts);
-    try { sessionStorage.setItem(confirmStorageKey(scope, id), JSON.stringify(receipts)); }
+    const key = previous?.key || crypto.randomUUID();
+    const receipts = checking ? confirmReceipts : { ...confirmReceipts, [proposalId]: {key,
+      member:execution.effectiveMemberId??undefined,digest:activeProposal?.digest,...(projectAvailable?{pending:true as const}:{})} };
+    setMissingConfirmation(undefined);
+    const stillCurrent=()=>sessionStorage.getItem(confirmationStorageKey)===retainedConfirmations.current;
+    try {
+      if(!stillCurrent()){setError("原确认记录已变化，请重新打开会话核对。");return;}
+      if(!checking)persistConfirmations(receipts);
+    }
     catch {
-      if (projectAvailable) {
-        setConfirmReceipts(confirmReceipts);
+      if (projectAvailable||checking||previous?.pending) {
         setError("无法保存原确认请求，请检查浏览器存储。任务尚未提交。");
         return;
       }
     }
+    setConfirmReceipts(receipts);
     const inline = canOpenProductReview && !projectTask && !current?.businessScope?.trialQuoteOnly &&
       activeProposal?.id===proposalId && !activeProposal.shortDescriptionPilot &&
       activeProposal.kind==="product.content.localize" && activeProposal.taskSelection?.subject.kind==="own_product" &&
@@ -1893,24 +1925,45 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     setPending(true); setError(""); const controller = new AbortController(); abort.current = controller;
     // Confirmation can execute synchronously. Look once for an actual task
     // while awaiting its receipt, without sending another confirmation.
-    if(inline)setConfirmingContent(proposalId);
-    const check=inline?window.setTimeout(()=>{if(!controller.signal.aborted)void detail.refetch()},2500):undefined;
+    if(inline&&!checking)setConfirmingContent(proposalId);
+    const check=inline&&!checking?window.setTimeout(()=>{if(!controller.signal.aborted)void detail.refetch()},2500):undefined;
     try {
-      const receipt = await requestAIWorkbench({ route: "confirm", method: "POST",
-        path: `chat/conversations/${id}/proposals/${proposalId}/confirm`, scope, key, signal: controller.signal });
+      const path=`chat/conversations/${id}/proposals/${proposalId}/confirm`;
+      const request={method:"POST" as const,scope,key,expectedMember:execution.effectiveMemberId??undefined,signal:controller.signal};
+      const receipt=checking
+        ? await requestAIWorkbench({...request,route:"confirm-receipt",path:path+"/receipt"})
+        : await requestAIWorkbench({...request,route:"confirm",path});
       if (controller.signal.aborted) return;
+      if(!stillCurrent()){setError("原确认记录已变化，请重新打开会话核对。");return;}
+      if(receipt.task===null){
+        // The task receipt proves only absence. Re-read the visible proposal
+        // and its current permissions before offering an explicit submission.
+        if(checking&&activeProposal?.id===proposalId){
+          const fresh=await detail.refetch();
+          if(controller.signal.aborted)return;
+          if(fresh.isError||!stillCurrent()){
+            setError("无法核实当前方案，请重新打开会话核对。");return;
+          }
+        }
+        if(checking)setMissingConfirmation(previous);
+        return;
+      }
+      if(checking&&(receipt.task.conversationId!==id||receipt.task.proposalId!==proposalId)){
+        setError("无法核实原任务的归属，请保留记录并重新打开会话。");return;
+      }
       const completed = { ...receipts, [proposalId]: { key, taskId: receipt.task.id } };
       setConfirmReceipts(completed);
-      try { sessionStorage.setItem(confirmStorageKey(scope, id), JSON.stringify(completed)); } catch { /* receipt remains in the Workbench owner */ }
+      try { persistConfirmations(completed); } catch { /* receipt remains in the Workbench owner */ }
       if (projectTask) {setLastConfirmedTask({proposalId,taskId:receipt.task.id});await detail.refetch();}
       else if(inline && receipt.task.proposalId===proposalId && receipt.task.conversationId===id)await detail.refetch();
       else router.push("/workbench/ai/tasks/"+receipt.task.id);
     } catch (cause) { if (!controller.signal.aborted) {
 
+      if(checking){setError(errorText(cause));return;}
       if (cause instanceof AIWorkbenchError && cause.code === "CONTENT_POINTS_INSUFFICIENT") {
         const rejected = {...receipts, [proposalId]: {key, pointsRejected:true as const}};
         setConfirmReceipts(rejected);
-        try { sessionStorage.setItem(confirmationStorageKey,JSON.stringify(rejected)); }
+        try { persistConfirmations(rejected); }
         catch { /* the same key is retained in this open conversation */ }
         setError(cause.requiredMicropoints === undefined ? errorText(cause) : `启动生成需预留 ${formatMicropoints(cause.requiredMicropoints)} AI 点。补足额度后，可确认原方案。`);
         return;
@@ -1920,7 +1973,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         const next = {...receipts};
         delete next[proposalId];
         try {
-          sessionStorage.setItem(confirmationStorageKey,JSON.stringify(next));
+          persistConfirmations(next);
           setConfirmReceipts(next);
           setSupersededProposal(proposalId);
           if (projectTask) void projectPreview.refetch();
@@ -1943,13 +1996,15 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
 
   if (conversationProblem && !reviewLocked) return conversationProblem;
   const planDetails = canDisplayConversation && current && activeProposal ? <ProposalCard confirming={confirmingContent===activeProposal.id} proposal={activeProposal} canUse={canUse} titleReadiness={titleReadiness}
-      disabled={pending || projectSaveLocked || Boolean(pendingConfirmationId && pendingConfirmationId!==activeProposal.id) ||
+      disabled={pending || projectSaveLocked || !memberMatches(activeReceipt) || Boolean(pendingConfirmationId && pendingConfirmationId!==activeProposal.id) ||
         !activeConfirmationPending && (current.Archived || supersededProposal===activeProposal.id ||
           projectAvailable && (visibleSkill==="create-project" || projectTask && !canConfirmProject))}
-      recovering={Boolean(projectAvailable && activeConfirmationPending)} projectTask={projectTask}
+      recovering={checkingConfirmation} projectTask={projectTask}
+      missing={!!missingConfirmation&&missingConfirmation===activeReceipt}
+      onContinue={canContinueConfirmation?()=>void confirm(activeProposal.id,"continue"):undefined}
       confirmedTaskId={activeProposal.confirmedTaskId ?? (activeProposal.contentVerificationState ? undefined : confirmReceipts[activeProposal.id]?.taskId)}
       inlineTitleAction={!!proposalSourceMessageId&&activeProposal.kind==="product.content.localize"&&activeProposal.taskSelection?.subject.kind==="own_product"&&activeProposal.taskSelection.parameters.title===true}
-      onConfirm={() => void confirm(activeProposal.id)} /> : null;
+      onConfirm={() => void confirm(activeProposal.id,checkingConfirmation?"check":"submit")} /> : null;
   const hasInlineResult=activeProposal?.confirmedTaskId && proposalSourceMessageId &&
     Array.from(reviewAnchors.values()).some(group=>group.some(entry=>entry.summary &&
       entry.proposalId===activeProposal.id && entry.taskId===activeProposal.confirmedTaskId));
@@ -2390,8 +2445,11 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       <h2>任务已提交</h2>
       <Button asChild variant="outline"><Link href={"/workbench/ai/tasks/"+lastConfirmedTask.taskId}>查看任务</Link></Button>
     </Card> : null}
+    {canUse && checkingConfirmation && !memberMatches(activeReceipt) && <p role="status">请使用原成员身份核对这次确认。</p>}
     {canUse && !current.businessScope?.trialQuoteOnly && pendingConfirmationId && pendingConfirmationId!==activeProposal?.id ? <ConsoleState kind="unavailable" title="原任务提交待核实">
-      <Button type="button" variant="outline" disabled={pending} onClick={()=>void confirm(pendingConfirmationId)}>核对原确认请求</Button>
+      {!memberMatches(confirmReceipts[pendingConfirmationId])&&<p>请使用原成员身份核对这次确认。</p>}
+      {missingConfirmation===confirmReceipts[pendingConfirmationId]&&<p>暂未查到原任务，请重新打开会话查看原方案。核对不会启动任务。</p>}
+      <Button type="button" variant="outline" disabled={pending||!memberMatches(confirmReceipts[pendingConfirmationId])} onClick={()=>void confirm(pendingConfirmationId,"check")}>核对原确认请求</Button>
     </ConsoleState> : null}
     </>}
     </div>
@@ -2590,7 +2648,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   </div>;
 }
 
-function ProposalCard({ confirming, proposal, canUse, titleReadiness, disabled, confirmedTaskId, recovering, projectTask, inlineTitleAction, onConfirm }: { confirming:boolean; proposal: AIProposal; canUse: boolean; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; disabled: boolean; confirmedTaskId?: string; recovering?:boolean; projectTask?:boolean; inlineTitleAction?:boolean; onConfirm: () => void }) {
+function ProposalCard({ confirming, proposal, canUse, titleReadiness, disabled, confirmedTaskId, recovering, missing, onContinue, projectTask, inlineTitleAction, onConfirm }: { confirming:boolean; proposal: AIProposal; canUse: boolean; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; disabled: boolean; confirmedTaskId?: string; recovering?:boolean; missing?:boolean; onContinue?:()=>void; projectTask?:boolean; inlineTitleAction?:boolean; onConfirm: () => void }) {
   const execution=useWorkbenchContext();
   const content=proposal.kind==="product.content.localize";
   const readiness=proposal.shortDescriptionPilot?"AVAILABLE":content?(execution.aiWorkbenchExecutionKind===proposal.kind?execution.aiWorkbenchExecutionReadiness:"UNAVAILABLE"):titleReadiness;
@@ -2612,13 +2670,16 @@ function ProposalCard({ confirming, proposal, canUse, titleReadiness, disabled, 
     </details> : requirements ? <div className={styles.goalDetails}>{goalText}</div> : goalText}
     <dl><dt>企业</dt><dd>当前企业</dd>{proposal.businessScope ? <><dt>工作范围</dt><dd>{scopeLabel(proposal.businessScope)}</dd></> : null}{proposal.selectedStoreName!==undefined?<><dt>本次店铺</dt><dd>{proposal.selectedStoreName||"未选择"}</dd></>:null}<dt>商品</dt><dd>{!proposal.detailsAvailable ? "当前无权查看" : proposal.taskSelection?.subject.kind==="own_product" ? <Link href={`/workbench/data/mine/own/${proposal.taskSelection.subject.id}`}>查看所选商品</Link> : proposal.operationId ? <Link href={`/workbench/supply/acquisition/operation/${proposal.operationId}`}>查看所选商品</Link> : "已选择商品"}</dd>
       {content?<>{!projectTask?<><dt>任务对象</dt><dd>{proposal.taskSelection?`${proposal.taskSelection.subject.kind==="own_product"?"自有商品":"源商品"} · 版本 ${proposal.taskSelection.subject.catalogVersion}`:"不可用"}</dd></>:null}<dt>语言与字段</dt><dd>{proposal.taskSelection?contentSelectionLabel(proposal.taskSelection.parameters):"不可用"}</dd></>:<><dt>目标平台</dt><dd>{proposal.targetPlatform ?? "不可用"}</dd></>}<dt>模板</dt><dd>{proposal.templateId ? "已选择" : "未选择"}</dd>
-      <dt>知识库</dt><dd>{proposal.knowledgeBaseId ? "已选择" : "未选择"}</dd>{!projectTask?<><dt>执行模型</dt><dd>{proposal.providerId && proposal.modelId ? `${proposal.providerId} / ${proposal.modelId}` : "不可用"}</dd></>:null}
+      <dt>知识库</dt><dd>{proposal.knowledgeBaseId ? "已选择" : "未选择"}</dd>
+      {proposal.detailsAvailable && proposal.modelId ? <>
+        <dt>执行模型</dt><dd className="break-all"><bdi>{proposal.providerId ? `${proposal.providerId} / ` : ""}{proposal.modelId}</bdi></dd>
+        {!trialState && <><dt>费用归属</dt><dd>{executionBillingText(proposal.usageOnly ? "usage_only" : "platform_points")}</dd></>}
+      </> : null}
       {proposal.sellingPointPosition!==undefined&&<><dt>修改范围</dt><dd>只改第 {proposal.sellingPointPosition} 条卖点，其他内容保持原样。</dd></>}
       {proposal.sellingPointsCount !== undefined && <><dt>卖点条数</dt><dd>{proposal.sellingPointsCount} 条卖点</dd></>}
       {(trialState==="quote_only"||trialState==="one_shot_ready")&&proposal.estimatedMicropoints&&proposal.maximumMicropoints?<><dt>历史预计费用</dt><dd>{formatMicropoints(proposal.estimatedMicropoints)} AI 点</dd><dt>历史费用上限</dt><dd>{formatMicropoints(proposal.maximumMicropoints)} AI 点</dd></>:null}
-      {trialState!=="quote_only"&&trialState!=="one_shot_ready"&&
-        (proposal.usageOnly||proposal.estimatedMicropoints&&proposal.maximumMicropoints||projectTask&&!proposal.usageOnly&&!proposal.maximumMicropoints&&proposal.maximumCostMicros!==undefined&&proposal.currency&&/^[A-Z]{3}$/.test(proposal.currency))?<><dt>执行详情</dt><dd><details><summary>查看执行详情</summary><dl>
-          {proposal.usageOnly&&<><dt>AI 点数</dt><dd>企业自有，不消耗硕米 AI 点数；供应商费用以其账单为准。</dd></>}
+      {proposal.detailsAvailable&&trialState!=="quote_only"&&trialState!=="one_shot_ready"&&
+        (proposal.estimatedMicropoints&&proposal.maximumMicropoints||projectTask&&!proposal.usageOnly&&!proposal.maximumMicropoints&&proposal.maximumCostMicros!==undefined&&proposal.currency&&/^[A-Z]{3}$/.test(proposal.currency))?<><dt>执行详情</dt><dd><details><summary>查看执行详情</summary><dl>
           {proposal.estimatedMicropoints&&proposal.maximumMicropoints?<><dt>预计费用</dt><dd>{formatMicropoints(proposal.estimatedMicropoints)} AI 点</dd><dt>最高扣费</dt><dd>{formatMicropoints(proposal.maximumMicropoints)} AI 点</dd></>:null}
           {projectTask&&!proposal.usageOnly&&!proposal.maximumMicropoints&&proposal.maximumCostMicros!==undefined&&proposal.currency&&/^[A-Z]{3}$/.test(proposal.currency)?
             <><dt>任务费用上限</dt><dd>{new Intl.NumberFormat("zh-CN",{style:"currency",currency:proposal.currency,maximumFractionDigits:6}).format(proposal.maximumCostMicros/1_000_000)}</dd></>:null}
@@ -2643,5 +2704,11 @@ function ProposalCard({ confirming, proposal, canUse, titleReadiness, disabled, 
       <Button asChild><Link href={`/workbench/ai/tasks/${confirmedTaskId}`} prefetch={false}>{projectTask?"查看任务":"查看已确认任务"}</Link></Button>
     </ChatMessageActions>:<Button asChild><Link href={`/workbench/ai/tasks/${confirmedTaskId}`} prefetch={false}>{projectTask?"查看任务":"查看已确认任务"}</Link></Button> :
       canUse && !trialState ? <Button disabled={disabled || !recovering&&(!proposal.detailsAvailable || readiness !== "AVAILABLE" || !ready || !proposal.executionAuthorized)} onClick={onConfirm}>{recovering?"核对原确认请求":"确认并创建任务"}</Button> : null}
+    {recovering&&missing&&!confirmedTaskId&&canUse&&!trialState&&(
+      onContinue&&proposal.detailsAvailable&&readiness==="AVAILABLE"&&ready&&proposal.executionAuthorized ? <>
+        <p role="status">暂未查到原任务。继续会按上方方案创建任务，可能调用模型并产生费用。</p>
+        <Button disabled={disabled} onClick={onContinue}>继续确认并创建原任务</Button>
+      </> : <p role="status">暂未查到原任务，当前无法继续确认。请核对原方案和执行权限。</p>
+    )}
   </Card>;
 }

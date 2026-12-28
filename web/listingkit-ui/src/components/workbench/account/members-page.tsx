@@ -115,6 +115,12 @@ function ScopedMembers({ scope, organizationName }: { scope: MemberScope; organi
   const targetPending = (id:string) => local.items.some(item=>"target" in item && item.target === id && !terminalReceipt(receiptFor(item.key))) || durable.some(item=>item.authorizationId === id && !terminalReceipt(receiptFor(item.id)));
   const historicalOperation = retiredBusinessRole(pending?.kind) || retiredBusinessRole(activeKey ? receiptFor(activeKey)?.kind : undefined);
   const currentReceipt = authorityError ? undefined : activeKey ? receiptFor(activeKey) : undefined;
+  const resumeDescription = useId();
+  const kind = pending?.kind ?? currentReceipt?.kind;
+  const resumeLabel = kind === "role" ? "继续调整角色" : kind === "remove" ? "继续移除成员" : "继续原邀请";
+  const targetId = pending && "target" in pending ? pending.target : currentReceipt?.authorizationId;
+  const targetMember = query.data?.items.find(item => item.id === targetId && (!currentReceipt || item.userId === currentReceipt.targetUserId));
+  const target = targetMember?.displayName || currentReceipt?.targetUserId || targetId || (pending?.kind === "invite" ? pending.input.email : undefined);
   useEffect(() => {
     if (authorityError || !controllerRef.current || controllerRef.current.signal.aborted) return;
     const completed = Object.values(receipts).filter(item=>item.status === "acknowledged" && item.kind.startsWith("business_role_") && !businessRoleRefreshed.current.has(item.id));
@@ -131,16 +137,21 @@ function ScopedMembers({ scope, organizationName }: { scope: MemberScope; organi
     if (refreshed.isSuccess && revision === authorityRevision.current) { setAuthorityError(null); setError(""); }
   };
   const persist = (value: Pending | string) => { savePending(sessionStorage,storageKey,value); window.dispatchEvent(new Event("membership-pending")); };
-  const run = async (key: string, command?: Pending, verify = false) => {
+  const run = async (key: string, command?: Pending) => {
     const controller = controllerRef.current;
     if (!controller || controller.signal.aborted || busyRef.current || !canManage) return;
+    if (retiredBusinessRole(command?.kind) || retiredBusinessRole(receiptFor(key)?.kind) || terminalReceipt(receiptFor(key))) return;
     busyRef.current=true;
     setBusy(true); setError("");
     try {
       await queryClient.cancelQueries({queryKey:["member-operation",scope.expectedUserId,scope.expectedOrganizationId,key]});
       const requestScope = { ...scope, signal: controller.signal };
-      // Retired command records can only read their original receipt.
-      const result = retiredBusinessRole(command?.kind) || retiredBusinessRole(receiptFor(key)?.kind) ? await getMemberOperation(requestScope, key) : verify || !command ? await verifyMemberOperation(requestScope, key) : command.kind === "invite" ? await verifyMemberOperation(requestScope, key) : command.kind === "role" ? await changeMemberRole(requestScope, key, command.target, command.input) : command.kind === "remove" ? await removeMember(requestScope, key, command.target, command.input) : await getMemberOperation(requestScope, key);
+      // Only explicit submissions reach the write path. The receipt query stays read-only.
+      const result = command?.kind === "role"
+        ? await changeMemberRole(requestScope, key, command.target, command.input)
+        : command?.kind === "remove"
+          ? await removeMember(requestScope, key, command.target, command.input)
+          : await verifyMemberOperation(requestScope, key);
       if (!controller.signal.aborted) { remember([result]); queryClient.setQueryData(["member-operation",scope.expectedUserId,scope.expectedOrganizationId,key],result); void query.refetch(); void operations.refetch(); }
     } catch (failure) { if (!controller.signal.aborted) { quarantine(failure); setError(failure instanceof MemberError ? failure.code : "DEPENDENCY_UNAVAILABLE"); } }
     finally { busyRef.current=false; if (!controller.signal.aborted) setBusy(false); }
@@ -173,14 +184,19 @@ function ScopedMembers({ scope, organizationName }: { scope: MemberScope; organi
       {operations.hasNextPage && <Button variant="outline" disabled={busy || operations.isFetching} onClick={()=>void operations.fetchNextPage()}>加载更多待处理操作</Button>}
     </section>}
     {activeKey && <section className={styles.panel} aria-labelledby="pending-title"><h2 id="pending-title">{!currentReceipt ? "尚未读取正式回执" : currentReceipt.status === "acknowledged" ? "操作已获服务确认" : currentReceipt.status === "rejected" ? "操作未执行" : currentReceipt.status === "unknown" ? "结果待核实" : "操作待继续"}</h2>
-      <p>{!currentReceipt ? "当前仅保留操作标识；读取正式回执前不判断操作结果。" : currentReceipt.status === "acknowledged" ? "操作回执与当前成员状态分别显示，请以最新读取的成员资料为准。" : historicalOperation ? "此类角色操作已停止执行，仅保留原回执供读取；原状态和占用保持不变。角色请由具有相应权限的管理员通过 ZITADEL 原生管理端维护。" : "请保留本次操作标识。核实可继续尚未发送的步骤；已发送的步骤不会再次发送。"}</p>
+      <p>{!currentReceipt ? "当前仅保留操作标识；读取正式回执前不判断操作结果。" : currentReceipt.status === "acknowledged" ? "操作回执与当前成员状态分别显示，请以最新读取的成员资料为准。" : historicalOperation ? "此类角色操作已停止执行，仅保留原回执供读取；原状态和占用保持不变。角色请由具有相应权限的管理员通过 ZITADEL 原生管理端维护。" : currentReceipt.status === "rejected" ? "原操作已被拒绝，可关闭回执。" : "查看原结果只读取回执，不会提交操作。"}</p>
       <p>当前操作：<span>{activeKey}</span></p>
+      {canManage && !historicalOperation && !terminalReceipt(currentReceipt) && <p id={resumeDescription}>
+        {target && <>操作对象：{target}。</>}
+        {pending?.kind === "role" && roleNames[pending.input.role] && <>目标角色：{roleNames[pending.input.role]}。</>}
+        继续时可能执行尚未发送的步骤，已经发送的步骤不会重发。
+      </p>}
       {operation.isError && !authorityError && <p role="alert">暂未取得此操作的正式回执，原标识仍保留。</p>}
       {currentReceipt?.userEvidence === "identity_verified" && <p>已核实新用户身份；这不代表验证邮件已送达。</p>}
       {currentReceipt?.observation === "not_visible" && <p>当前读取未看到该成员；这不能单独证明本次移除成功。</p>}
       <div className={styles.actions}>{terminalReceipt(currentReceipt) ? <Button variant="outline" disabled={busy || !canManage} onClick={()=>{try{persist(activeKey);setClosed(previous=>[...previous,activeKey]);setChosen(null);setError("");}catch{setError("OPERATION_STORAGE_UNAVAILABLE");}}}>关闭回执</Button> : <>
-        <Button variant="outline" disabled={busy || !canManage} onClick={()=>void run(activeKey,pending,true)}>{historicalOperation ? "读取原回执" : "核实原操作"}</Button>
-        {!historicalOperation && <Button variant="outline" disabled={busy || !canManage} onClick={()=>void run(activeKey,pending)}>继续原操作</Button>}
+        <Button variant="outline" disabled={busy || !canManage || operation.isFetching} onClick={()=>{setError(""); void operation.refetch();}}>{historicalOperation ? "读取原回执" : "查看原结果"}</Button>
+        {!historicalOperation && kind && <Button variant="outline" aria-describedby={resumeDescription} disabled={busy || !canManage || operation.isFetching} onClick={()=>void run(activeKey,pending)}>{resumeLabel}</Button>}
       </>}</div>
     </section>}
     <p className="sr-only" role="status">{ready ? `${filtered ? "筛选结果" : "当前企业"} · ${query.data.total} 位成员` : "当前企业成员"}</p>

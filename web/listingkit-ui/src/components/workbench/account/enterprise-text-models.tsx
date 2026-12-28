@@ -1,19 +1,34 @@
 "use client";
 
 import Link from "next/link";
-import {useState} from "react";
+import {createContext,useContext,useState} from "react";
+import {Search} from "lucide-react";
 import {Button} from "@/components/ui/button";
 import type {ModelRouteScope} from "@/lib/api/model-route-pricing";
 import type {ManagedConnection} from "@/lib/contracts/channel-credentials";
 import {enterpriseBailianCatalogTemplate} from "@/lib/contracts/enterprise-bailian-catalog";
 import type {EnterpriseTextProvider} from "@/lib/contracts/managed-model-channels";
-import {modelServicesPath} from "@/lib/contracts/model-services-navigation";
+import {providerPurposeHref} from "@/lib/contracts/provider-workspace-navigation";
 import {DraftRegistration,textRegistrationOnlyNotice,type RegistrationOutcome} from "./provider-models";
 import {PlatformTextDirectoryPicker} from "./provider-directory";
-import {ModelAbilities} from "./model-abilities";
+import {commerceTestStep,ModelAbilities,testBudget} from "./model-abilities";
+import {EnterpriseTextChoice,ProviderContentDefault} from "./model-channel-configuration";
 import {ModelCategoryFilter,abilityLabel,matchesCategory,type ModelCategory} from "./model-category";
-import {PlatformTextTest} from "./platform-text-test";
+import {PlatformTextTest,type TestStep} from "./platform-text-test";
 import styles from "./model-route-pricing.module.css";
+
+export const ProviderSelectionAvailability=createContext<{text:boolean;purposes:boolean}|undefined>(undefined);
+
+function commerceStatus(item:EnterpriseTextProvider["models"][number]){
+ if(item.commerceDocumentsPending)return item.commerceActionCurrent
+  ?"经营动作已验证，正在自动核对规格和费率。确认前暂停使用，无需重复测试。"
+  :"原经营动作已验证，正在自动核对规格和费率。确认前暂停使用，商品录入仍需测试。";
+ if(item.commerceActionCurrent)return item.commerceCapacityVerified
+  ?"已通过经营动作测试（含商品录入）。"
+  :"经营动作已验证，规格和费率尚未确认。确认前暂停使用，无需重复测试。";
+ if(item.commerceActionVerified)return "已通过原经营动作测试，商品录入仍需测试。";
+ return "需要验证模型能否按要求选择工具，仅通过文字回复测试还不够。";
+}
 
 type Props={
  scope:ModelRouteScope;member:string;connection:ManagedConnection;provider:EnterpriseTextProvider;
@@ -26,14 +41,19 @@ type Props={
 export function EnterpriseTextModels({scope,member,connection,provider,category="all",onCategoryChange,disabled,canSelect,consumeFreshKey,register,refresh}:Props){
  const [picker,setPicker]=useState<"load"|"open">();
  const [selected,setSelected]=useState<string>();
+ const [search,setSearch]=useState("");
  const {connectionId,revision}=connection,template=connection.registration?.template;
  const openAI=template==="openai-mini-v1",paged=template===enterpriseBailianCatalogTemplate;
  const {models,currency,canRegister,commerceActionTestOnly,commerceActionTestEnabled}=provider;
- const matching=models.filter(item=>commerceActionTestEnabled&&category==="text"||matchesCategory(item.abilities,category));
+ const found=models.filter(item=>item.model.toLowerCase().includes(search.trim().toLowerCase()));
+ const matching=found.filter(item=>matchesCategory(item.abilities,category));
  const current=matching.find(item=>item.model===selected)??matching[0];
  const notice=textRegistrationOnlyNotice(template,"enterprise");
  const unavailable=!connection.enabled||!connection.keyPresent||connection.readOnly;
- const textDirectory={scope,member,owner:"enterprise" as const,ability:commerceActionTestEnabled?"commerce-action-v2" as const:undefined,registered:models.map(item=>({
+ const availability=useContext(ProviderSelectionAvailability);
+ const canChoose=!!member&&canSelect&&!disabled&&!unavailable;
+ const canUsePurpose=canChoose&&!!availability?.purposes;
+ const textDirectory={scope,member,owner:"enterprise" as const,ability:commerceActionTestOnly?"commerce-action-v2" as const:undefined,registered:models.map(item=>({
   name:item.model,ready:item.ready,state:item.ready?"已通过测试":"已登记",
  }))};
  const consumeDirectoryRequest=!disabled&&(consumeFreshKey||picker==="load")?()=>{
@@ -51,44 +71,52 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
    (picker||consumeFreshKey)&&(canRegister?<DraftRegistration dynamic connection={connection} revision={provider.revision}
     existing={models.map(m=>m.model)} textDirectory={textDirectory} disabled={disabled} bailianDraft={paged}
     consumeDirectoryRequest={consumeDirectoryRequest} register={register} close={close}
-    refresh={async added=>{if(!await refresh())throw new Error();if(added){setSelected(added);onCategoryChange?.("all");close()}}}/>:<>
+    refresh={async added=>{if(!await refresh())throw new Error();if(added){setSearch("");setSelected(added);onCategoryChange?.("all");close()}}}/>:<>
      <p>{models.length>=32?"已达到每个账号 32 个型号的上限。":"当前账号暂时不能添加型号。"}</p>
      <PlatformTextDirectoryPicker {...textDirectory} paged={paged} openAI={openAI} connectionId={connectionId} revision={revision}
       selected={new Set()} disabled={disabled} consumeDirectoryRequest={consumeDirectoryRequest}/>
      <Button variant="outline" onClick={close}>关闭目录</Button>
     </>)}
   {notice&&!picker&&!models.length&&<p>{notice}</p>}
-  {onCategoryChange&&<ModelCategoryFilter value={category} onChange={onCategoryChange} items={models.map(item=>item.abilities)}/>}
-  {!!models.length&&!matching.length&&<p role="status">该分类暂无已添加型号。</p>}
+  {!!models.length&&<label className={styles.search}>
+   <Search size={16} aria-hidden="true"/>
+   <input type="search" aria-label="查找已添加模型" placeholder="查找已添加模型" value={search} onChange={event=>setSearch(event.target.value)}/>
+  </label>}
+  {onCategoryChange&&<ModelCategoryFilter value={category} onChange={onCategoryChange} items={found.map(item=>item.abilities)}/>}
+  {!!models.length&&!matching.length&&<p role="status">{search.trim()?"没有匹配的型号。":"该分类暂无已添加型号。"}</p>}
   {matching.map(item=>{
-   const terms="测试会请模型回复 OK。";
+   const terms="测试会请模型回复 OK，核对文字回复和用量。"+testBudget(provider,connection.provider);
+   const origin={connectionId,model:item.model,version:item.version,commerce:false};
+   const canTestCommerce=commerceActionTestEnabled&&(!item.abilities?.length||matchesCategory(item.abilities,"text"));
+   const commerceStep:TestStep|undefined=canTestCommerce?commerceTestStep(provider,item.commerceActionCurrent):undefined;
    const strictControls=<div className={styles.sectionHeader}>
-     <p>{item.commerceCapacityVerified?item.commerceActionCurrent?"已通过经营动作测试（含商品录入）。":"已通过原经营动作测试，商品录入仍需测试。":item.commerceActionVerified?"经营动作协议已核实；容量与执行资格仍待核实。":"尚未核实经营动作协议。"}</p>
+     <div><strong>共用 Chat · 普通聊天和经营任务</strong>
+      <p>{commerceStatus(item)}</p></div>
      <div className={styles.actions}>
-      {item.commerceCapacityVerified&&canSelect&&!disabled&&<Button variant="outline" size="sm" asChild><Link prefetch={false} href={modelServicesPath+"?view=purposes"}>配置经营用途</Link></Button>}
-      <PlatformTextTest owner="enterprise" ability="commerce-action-v2" preferPriorCommerceHistory scope={scope} member={member} connectionId={connectionId}
-       revision={revision} model={item.model} modelVersion={item.version} disabled={disabled||!!unavailable}
-       terms="仅发送固定合成测试，不执行任何业务工具。" onVerified={refresh}/>
+      {item.commerceCapacityVerified&&canUsePurpose&&<Button variant="outline" size="sm" asChild><Link prefetch={false} href={providerPurposeHref(scope.organizationId,connectionId,item,true)}>配置经营用途</Link></Button>}
+      {commerceActionTestOnly&&commerceStep&&<PlatformTextTest owner="enterprise" steps={[commerceStep]} scope={scope} member={member} connectionId={connectionId}
+       revision={revision} model={item.model} modelVersion={item.version} disabled={disabled||!!unavailable} onVerified={refresh}/>}
      </div>
     </div>;
    const controls=<div className={styles.sectionHeader}>
-     <p>{item.ready?"测试通过 · 可按业务选用":item.credentialRevision!==revision?"密钥已变更，请重新测试。":notice??"待测试"}</p>
+     <p>{item.textReplyReused?"已通过实际聊天验证文字回复，无需重复测试。":item.ready?"文字回复测试通过":item.credentialRevision!==revision?"密钥已变更，请重新测试。":notice??(item.commerceActionCurrent&&item.commerceCapacityVerified&&!item.commerceDocumentsPending?"其他文字用途待核验，不影响已通过的共用 Chat。":"文字回复待测试")}</p>
      <div className={styles.actions}>
-      {item.ready&&canSelect&&!disabled&&<Button variant="outline" size="sm" asChild>
-       <Link prefetch={false} href={modelServicesPath+"?view=purposes"}>按业务选用</Link>
+      {item.ready&&canChoose&&(availability?.text?<EnterpriseTextChoice inline workspace scope={scope} member={member}
+       providerEntry={origin} purposesEnabled={availability.purposes} onSaved={refresh}/>:canUsePurpose?<ProviderContentDefault scope={scope} origin={origin}/>:null)}
+      {item.ready&&canUsePurpose&&<Button variant="outline" size="sm" asChild>
+       <Link prefetch={false} href={providerPurposeHref(scope.organizationId,connectionId,item)}>按业务选用</Link>
       </Button>}
-      {!unavailable&&!notice&&<PlatformTextTest owner="enterprise" scope={scope} member={member} connectionId={connectionId}
-       revision={revision} model={item.model} modelVersion={item.version} terms={terms} disabled={disabled} onVerified={refresh}/>}
      </div>
     </div>;
    return <article className={styles.history} key={item.model} aria-label={item.model}>
     {matching.length>1?<Button variant="ghost" className="h-auto max-w-full whitespace-normal break-all"
      aria-expanded={current===item} onClick={()=>setSelected(item.model)}>{item.model}</Button>:<strong>{item.model}</strong>}
     {onCategoryChange&&<small className="block text-muted-foreground">{abilityLabel(item.abilities)}</small>}
-    {current===item&&commerceActionTestEnabled&&(category==="all"||category==="text"||category==="unknown")&&strictControls}
+    {current===item&&canTestCommerce&&(category==="all"||category==="text"||category==="unknown")&&strictControls}
     {current===item&&!commerceActionTestOnly&&(unavailable?(category==="text"||category==="all"&&matchesCategory(item.abilities,"text")?controls:null):
-     <ModelAbilities owner="enterprise" category={category} provider={connection.provider} scope={scope} member={member} connectionId={connectionId} revision={revision}
-      model={item.model} modelVersion={item.version} disabled={disabled} currency={currency}>{template==="grsai-product-image-v1"?null:controls}</ModelAbilities>)}
+     <ModelAbilities owner="enterprise" canChoose={canUsePurpose} category={category} provider={connection.provider} scope={scope} member={member} connectionId={connectionId} revision={revision}
+      textStep={!notice&&template!=="grsai-product-image-v1"?{terms,verified:item.ready}:undefined} commerceStep={commerceStep} refreshModel={refresh}
+      model={item.model} modelVersion={item.version} disabled={disabled} currency={currency} maxCostMicros={provider.maxCostMicros}>{template==="grsai-product-image-v1"?null:controls}</ModelAbilities>)}
    </article>;
   })}
  </section>;

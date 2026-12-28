@@ -58,7 +58,7 @@ type priceScope struct {
 
 type book struct {
 	openAIModalities map[string]openAIModalities
-	openAICardHashes map[string][sha256.Size]byte
+	openAICards      map[string]openAICard
 	bailianVision    map[string]bool
 	images           imageDirectory
 	fetching         sync.Mutex
@@ -68,7 +68,7 @@ type book struct {
 	rows             map[string]Observation
 	// The validated text model facts share the same sheet/card owner, but
 	// not the one-minute manual test offer lifecycle.
-	commerceRows  map[string]Observation
+	commerceRows  map[string]commerceWindow
 	cacheGuideSHA string
 	cacheGuideAt  time.Time
 	guideFetching sync.Mutex
@@ -159,13 +159,27 @@ func (c *Catalog) fetch(ctx context.Context, url string, limit int64, allow func
 	return data, ""
 }
 
-func (b *book) invalidateOpenAI(model string, digest [sha256.Size]byte) {
+func (b *book) observeCard(model string, digest [sha256.Size]byte, card openAICard) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.openAICardHashes == nil {
-		b.openAICardHashes = make(map[string][sha256.Size]byte)
+	if b.openAICards == nil {
+		b.openAICards = make(map[string]openAICard)
 	}
-	b.openAICardHashes[model] = digest
+	// A new digest invalidates the old execution terms immediately. Only
+	// explicit facts about a particular capability can replace earlier
+	// contrary evidence, never a partial document or a cancelled read.
+	prior := b.openAICards[model]
+	card.digest = digest
+	if card.snapshot == "" {
+		card.snapshot = prior.snapshot
+	}
+	if card.text == noStatement {
+		card.text = prior.text
+	}
+	if card.structured == noStatement {
+		card.structured = prior.structured
+	}
+	b.openAICards[model] = card
 	if b.openAIModalities[model].detail != digest {
 		delete(b.openAIModalities, model)
 	}
@@ -194,10 +208,91 @@ func (c *Catalog) CommerceDocumentsCurrent(model string, price, card [sha256.Siz
 	if b.digest != ([sha256.Size]byte{}) && b.digest != price {
 		return false
 	}
-	if current, known := b.openAICardHashes[model]; known && current != card {
+	if current, known := b.openAICards[model]; known && current.digest != card {
 		return false
 	}
 	return true
+}
+
+// CommerceObservation reads the last verified public terms, never a manual
+// test offer. The execution check also requires the applicable cache guide.
+func (c *Catalog) CommerceObservation(model string, at time.Time) (Observation, bool) {
+	return c.ProviderCommerceObservation("openai", model, at)
+}
+
+// Only completed text price checks in the same provider book can authorize
+// business use. Directory hints and unverified broker offers are insufficient.
+func (c *Catalog) ProviderCommerceObservation(provider, model string, at time.Time) (Observation, bool) {
+	if c == nil || c.books[provider] == nil {
+		return Observation{}, false
+	}
+	b := c.books[provider]
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	r, ok := b.commerceObservation(model, at)
+	return r, ok && r.Provider == provider
+}
+
+// The current timestamps are part of frozen business requests. Preserve them
+// during an identical refresh. The successor uses the actual last observation,
+// never a sliding expiration based on the time of a read.
+type commerceWindow struct {
+	Observation
+	latestUntil time.Time
+}
+
+func (w commerceWindow) current(at time.Time) (Observation, bool) {
+	if commerceObservationCurrent(w.Observation, at) {
+		return w.Observation, true
+	}
+	w.Until = w.latestUntil
+	return w.Observation, commerceObservationCurrent(w.Observation, at)
+}
+
+func (b *book) commerceObservation(model string, at time.Time) (Observation, bool) {
+	r, ok := b.commerceRows[model].current(at)
+	if !ok || r.Model != model || b.digest != r.Document || r.Provider == "openai" && b.openAICards[r.PublicModel].digest != r.Detail {
+		return Observation{}, false
+	}
+	return r, true
+}
+
+// A missing or stale observation blocks execution but is not evidence that
+// the provider has changed the snapshot or withdrawn the tested protocol.
+func (c *Catalog) CommerceSnapshotChanged(model, publicModel, snapshot string) bool {
+	return c.openAISnapshotChanged(model, publicModel, snapshot, true)
+}
+
+// Ordinary replies use Responses, but have no structured_outputs contract.
+func (c *Catalog) OwnedTextSnapshotChanged(model, snapshot string) bool {
+	return c.openAISnapshotChanged(model, "", snapshot, false)
+}
+
+func (c *Catalog) openAISnapshotChanged(model, publicModel, snapshot string, structured bool) bool {
+	if c == nil || c.books["openai"] == nil || model == "" || snapshot == "" {
+		return false
+	}
+	b := c.books["openai"]
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	if publicModel == "" {
+		publicModel = model
+		// A receipt without capacity may lack the public slug. Only match
+		// an observed supplier card using the same rule as the price reader.
+		if _, exact := b.openAICards[model]; !exact && model == snapshot {
+			for slug := range b.openAICards {
+				if openAIDated(slug, model) {
+					publicModel = slug
+					break
+				}
+			}
+		}
+	}
+	if model != publicModel && model != snapshot || snapshot != publicModel && !openAIDated(publicModel, snapshot) {
+		return false
+	}
+	card := b.openAICards[publicModel]
+	return card.text == confirmedWithdrawal || structured && card.structured == confirmedWithdrawal || card.snapshot != "" && card.snapshot != snapshot
 }
 
 // CommerceExecutionDocumentsCurrent is stricter than the configuration-only
@@ -213,8 +308,8 @@ func (c *Catalog) CommerceExecutionDocumentsCurrent(model string, capacity ai.Co
 	b := c.books["openai"]
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	r, ok := b.commerceRows[model]
-	if !ok || !commerceObservationCurrent(r, at) || b.digest != r.Document || b.openAICardHashes[r.PublicModel] != r.Detail {
+	r, ok := b.commerceObservation(model, at)
+	if !ok {
 		return "", false
 	}
 	matches := r.Model == model && r.PublicModel == capacity.PublicModel && r.ConfirmedSnapshot == capacity.Snapshot &&
@@ -232,9 +327,14 @@ func (c *Catalog) CommerceExecutionDocumentsCurrent(model string, capacity ai.Co
 
 func commerceObservationCurrent(r Observation, at time.Time) bool {
 	observed := r.Until.Add(-time.Minute)
-	return r.ConfirmedSnapshot != "" && r.CommerceLimits != (OpenAIModelLimits{}) &&
-		!at.Before(observed) && at.Before(observed.Add(ai.CommerceModelCapacityLifetime)) &&
-		(r.ValidBefore.IsZero() || at.Before(r.ValidBefore))
+	verified := r.ConfirmedSnapshot != "" && r.CommerceLimits != (OpenAIModelLimits{})
+	if r.Provider != "" && r.Provider != "openai" {
+		verified = r.Input > 0 && r.Output > 0 && r.Cached >= 0 && r.Cached <= r.Input &&
+			!r.ImageCandidate && r.Snapshot == "" && r.EnterpriseMaxInput >= ai.CommerceActionTestInput
+	}
+	return verified && r.EnterpriseMaxInput > 0 &&
+		!at.Before(observed) && at.Unix() < observed.Add(ai.CommerceModelCapacityLifetime).Unix() &&
+		(r.ValidBefore.IsZero() || at.Unix() < r.ValidBefore.Unix())
 }
 
 // Resolve is only for the explicitly requested offer, never page loads.
@@ -319,7 +419,7 @@ func (c *Catalog) resolveAbility(ctx context.Context, provider, model, ability s
 			return r, why
 		}
 		r.Detail = sha256.Sum256(detail)
-		b.invalidateOpenAI(name, r.Detail)
+		b.observeCard(name, r.Detail, openAICard{})
 		md := parseOpenAI(detail)
 		snapshot, supported := md.imageSnapshot(name, ability, tokens)
 		if !supported || model != name && model != snapshot {
@@ -343,8 +443,13 @@ func (c *Catalog) resolveAbility(ctx context.Context, provider, model, ability s
 			return r, why
 		}
 		r.Detail = sha256.Sum256(detail)
-		b.invalidateOpenAI(row.Model, r.Detail)
-		r.Price, ok = scope.verifyOpenAI(row, detail, model)
+		md := parseOpenAI(detail)
+		if ctx.Err() != nil || !allow(ctx) {
+			b.observeCard(row.Model, r.Detail, openAICard{})
+			return r, "account-changed"
+		}
+		b.observeCard(row.Model, r.Detail, md.commerceCard(row.Model))
+		r.Price, ok = scope.verifyOpenAICard(row, md, model)
 		r.ConfirmedSnapshot = scope.confirmedSnapshot
 		r.CommerceLimits = scope.commerceLimits
 		r.cacheWriteRequired, r.explicitCacheEligible = scope.cacheWriteRequired, scope.explicitCacheEligible
@@ -400,18 +505,33 @@ func (c *Catalog) resolveAbility(ctx context.Context, provider, model, ability s
 		b.openAIModalities[r.PublicModel] = scope.modalities
 	}
 	b.rows[rateKey(model, ability)] = r
-	if provider == "openai" && !image && !vision && commerceObservationCurrent(r, c.now()) {
+	if !image && !vision {
+		b.rememberCommerce(r, c.now())
+	}
+	return r, ""
+}
+
+// Callers hold b.mu and have validated the complete text tariff, including
+// any auxiliary identity documents or broker endpoints.
+func (b *book) rememberCommerce(r Observation, now time.Time) {
+	if commerceObservationCurrent(r, now) {
+		model := r.Model
 		if b.commerceRows == nil {
-			b.commerceRows = make(map[string]Observation)
+			b.commerceRows = make(map[string]commerceWindow)
 		}
 		for k, old := range b.commerceRows {
-			if !commerceObservationCurrent(old, c.now()) {
+			if _, current := old.current(now); !current {
 				delete(b.commerceRows, k)
 			}
 		}
-		if len(b.commerceRows) < 1024 {
-			b.commerceRows[model] = r
+		if current, found := b.commerceObservation(model, now); found || len(b.commerceRows) < 1024 {
+			w := commerceWindow{Observation: r, latestUntil: r.Until}
+			comparable := r
+			comparable.Until = current.Until
+			if found && comparable == current {
+				w.Observation = current
+			}
+			b.commerceRows[model] = w
 		}
 	}
-	return r, ""
 }

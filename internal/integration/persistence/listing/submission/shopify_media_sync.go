@@ -79,7 +79,7 @@ func NewRecoveredIsolatedShopifyMediaJournal(ctx context.Context, db *gorm.DB, p
 	if err := proof.Consume(db); err != nil {
 		return nil, err
 	}
-	repository, err := NewOfficialEffectsRepository(shopifyguard.RequireIsolated(db))
+	repository, err := NewOfficialEffectsRepository(ctx, shopifyguard.RequireIsolated(db))
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +132,7 @@ func NewIsolatedShopifyMediaJournal(ctx context.Context, db *gorm.DB, live *shop
 	if err := db.WithContext(ctx).Raw("SELECT to_regclass(?) IS NOT NULL AND to_regclass(?) IS NOT NULL", mediaPlanTable, mediaStepTable).Row().Scan(&ready); err != nil || !ready {
 		return nil, submission.ErrExecutionUnavailable
 	}
-	repository, err := NewOfficialEffectsRepository(shopifyguard.RequireIsolated(db))
+	repository, err := NewOfficialEffectsRepository(ctx, shopifyguard.RequireIsolated(db))
 	if err != nil {
 		return nil, err
 	}

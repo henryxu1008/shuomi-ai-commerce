@@ -25,6 +25,7 @@ import {
   TableCell,
 } from "@/components/ui/table";
 import {
+  getWorkbenchStore,
   listWorkbenchStores,
   type WorkbenchStore,
 } from "@/lib/api/workbench-stores";
@@ -93,13 +94,16 @@ export function ObservationPage({ kind }: { kind: ObservationKind }) {
     return <ConsoleState kind="loading" title="正在切换企业数据…" />;
   if (!org || !user || context.selectionRequired)
     return <ConsoleState kind="unavailable" title="请先选择可访问的企业" />;
+  if (searchParams?.has("storeId") && !initialStore)
+    return <ConsoleState kind="unavailable" title="店铺范围无效，请重新选择店铺" />;
   if (!context.storeObservationsAvailable) {
     const route = findConsoleRoute(kind === "products" ? "/workbench/store-products" : "/workbench/store-orders/records")!;
     return <ConsolePage layout={kind === "products" ? "overview" : undefined} title={route.node.label} className={kind === "products" ? styles.productsPage : undefined} breadcrumbs={route.trail} description={kind === "products" ? productDescription : "同步并查看店铺的平台商品、订单、物流和异常记录。"}><ConsoleState kind="unavailable" title="店铺同步尚未配置">当前没有取得可用的同步入口，请核对运行配置和当前成员权限。</ConsoleState><SelectedStoreReadiness storeId={initialStore} scope={{organizationId:org,userId:user}} permissions={context.permissions} caps={{admitted:false}} kind={kind}/></ConsolePage>;
   }
   return (
     <ScopedPage
-      key={`${org}:${user}:${kind}:${initialStore}:${initialStatus}:${context.storeObservationsHistoryReadOnly === true}`}
+      key={JSON.stringify([org, user, context.effectiveMemberId, context.permissions, kind, initialStore, initialStatus, context.storeObservationsHistoryReadOnly])}
+      member={context.effectiveMemberId}
       historyContext={context.storeObservationsHistoryReadOnly === true}
       initialStore={initialStore}
       initialStatus={initialStatus}
@@ -115,8 +119,10 @@ function ScopedPage({
   kind,
   scope,
   permissions,
+  member,
   historyContext,
 }: {
+  member?: string | null;
   initialStore:string;
   initialStatus: string;
   kind: ObservationKind;
@@ -126,11 +132,12 @@ function ScopedPage({
 }) {
   const queryClient = useQueryClient();
   const prefix = useMemo(
-    () => [historyContext ? "store-observations-history" : "store-observations", scope.organizationId, scope.userId, kind],
-    [scope.organizationId, scope.userId, kind, historyContext],
+    () => [historyContext ? "store-observations-history" : "store-observations", scope.organizationId, scope.userId, kind, member],
+    [scope.organizationId, scope.userId, kind, historyContext, member],
   );
   const lifetime = useRef(new AbortController());
   const [store, setStore] = useState(initialStore),
+    [storePage, setStorePage] = useState(1),
     [platform,setPlatform]=useState(""),
     [status, setStatus] = useState(initialStatus),
     [search, setSearch] = useState(""),
@@ -187,26 +194,56 @@ function ScopedPage({
     shopifyOrders && platform === "shopify" ? "shopify" : "shein";
   const singleStoreOrder = orderPlatform !== "shein";
   const orderPlatformName = orderPlatform === "amazon" ? "Amazon 美国站" : "Shopify";
+  const directoryKey = [...prefix, "stores", kind === "orders" ? orderPlatform : "", permissions, historyReadOnly];
+  const storeMatches = (shop: WorkbenchStore) => shop.recordStatus === "active" && (
+    historyReadOnly ? shop.platform === "shein" && shop.region === "US" :
+    kind === "products" || (shop.platform === orderPlatform && (orderPlatform !== "amazon" || shop.region === "US"))
+  );
   const stores = useQuery({
-    queryKey: [...prefix, "stores", kind === "orders" ? orderPlatform : "", permissions, historyReadOnly],
+    queryKey: [...directoryKey, storePage],
     enabled: caps.data?.available === true,
     queryFn: async ({ signal }) => {
       const out: WorkbenchStore[] = [];
-      for (let page = 1; page <= 5; page++) {
+      let total: number | undefined;
+      // Only a complete, bounded directory can supply a platform-wide sync.
+      for (let page = storePage; ; page++) {
         const result = await listWorkbenchStores(
           { page, pageSize: 100, ...(historyReadOnly ? { platform: "shein" as const } : kind === "orders" && orderPlatform !== "amazon" ? { platform: orderPlatform } : {}), status: "active" },
-          scope.organizationId,
-          signal,
+          scope.organizationId, signal,
         );
-        if (result.pagination.total > 500)
+        total ??= result.pagination.total;
+        if (result.pagination.total !== total || (total && (result.pagination.page !== page || result.pagination.pageSize !== 100)) ||
+            result.items.length !== Math.min(100, Math.max(0, total - (page - 1) * 100))) {
           throw new ObservationError("DEPENDENCY_UNAVAILABLE", 503);
-        out.push(...(historyReadOnly ? result.items.filter(store => store.platform === "shein" && store.region === "US") : orderPlatform === "amazon" ? result.items.filter(store => store.platform === "amazon" && store.region === "US") : result.items));
-        if (page * 100 >= result.pagination.total) return out;
+        }
+        out.push(...result.items);
+        const paged = total > 500 || storePage !== 1;
+        if (paged || page * 100 >= total) {
+          if (new Set(out.map(s => s.id)).size !== out.length) throw new ObservationError("DEPENDENCY_UNAVAILABLE", 503);
+          return {items: out.filter(storeMatches), paged, hasNext: page * 100 < total};
+        }
       }
-      return out;
     },
-    retry: false,
+    retry: false, gcTime: 0,
   });
+  const directory = stores.isSuccess && !stores.isFetching ? stores.data : undefined;
+  const onPage = directory?.items.find(shop => shop.id === store);
+  const direct = useQuery({
+    queryKey: [...directoryKey, "store", store],
+    enabled: caps.data?.available === true && !!store && !stores.isFetching && !onPage,
+    queryFn: async ({signal}) => {
+      const shop = await getWorkbenchStore(store, scope.organizationId, signal);
+      if (shop.id !== store || !storeMatches(shop)) throw new ObservationError("NOT_FOUND", 404);
+      return shop;
+    },
+    retry: false, staleTime: 0, gcTime: 0,
+  });
+  const selectedShop = onPage ?? (!stores.isFetching && direct.isSuccess && !direct.isFetching ? direct.data : undefined);
+  const options = directory?.items ?? [];
+  const visibleShops = !onPage && selectedShop ? [selectedShop, ...options] : options;
+  const needsStore = singleStoreOrder || !!stores.data?.paged || storePage > 1;
+  const hasSelectedStores = store ? !!selectedShop && (!platform || selectedShop.platform === platform) :
+    !!directory && !needsStore && (!platform || options.some(shop => shop.platform === platform));
   const params = new URLSearchParams({ limit: "20" });
   if (!historyReadOnly && (singleStoreOrder || kind === "products" && platform)) params.set("platform", platform);
   if (store) params.set("storeId", store);
@@ -214,9 +251,12 @@ function ScopedPage({
   if (keyword) params.set("keyword", keyword);
   if (after) params.set("after", after);
   if (partial && store) params.set("syncId", partial);
+  const canReadList = caps.isSuccess && caps.data.available &&
+    (store ? !!selectedShop : !needsStore && !stores.isPending);
   const list = useQuery({
-    queryKey: [...prefix, "list", params.toString(), permissions],
-    enabled: caps.data?.available === true && (!singleStoreOrder || Boolean(store)),
+    queryKey: [...prefix, "list", params.toString(), permissions, storePage],
+    staleTime: 0, gcTime: 0,
+    enabled: canReadList,
     queryFn: ({ signal }) =>
       observationRequest(
         `${kind}?${params}`,
@@ -228,7 +268,7 @@ function ScopedPage({
     refetchInterval: (q) =>
       !historyReadOnly && q.state.data?.latest.some((s) => !terminal(s)) ? 3000 : false,
   });
-  const commandKey = [...prefix, "command", intent?.key];
+  const commandKey = [...prefix, "command", intent?.key, permissions];
   const command = useQuery({
     queryKey: commandKey,
     enabled: hydrated && intent !== null && caps.data?.available === true && !historyReadOnly,
@@ -255,7 +295,7 @@ function ScopedPage({
     retry: false,
     onSuccess: (receipt, captured) => {
       if (lifetime.current.signal.aborted) return;
-      queryClient.setQueryData([...prefix, "command", captured.key], receipt);
+      queryClient.setQueryData([...prefix, "command", captured.key, permissions], receipt);
       void queryClient.invalidateQueries({ queryKey: [...prefix, "list"] });
     },
     onError: () => {
@@ -274,7 +314,7 @@ function ScopedPage({
     onSuccess: () => {
       if (lifetime.current.signal.aborted) return;
       void command.refetch();
-      void list.refetch();
+      if (canReadList) void list.refetch();
     },
     retry: false,
   });
@@ -303,11 +343,10 @@ function ScopedPage({
   };
   const begin = () => {
     if (historyReadOnly || !caps.data?.canSync || intent && !receipt) return;
-    if (isActive || singleStoreOrder && !store) return;
-    if(platform&&!stores.data?.some(s=>s.platform===platform)) return;
+    if (isActive || !hasSelectedStores) return;
     const captured: Intent = {
       key: crypto.randomUUID(),
-      input: { kind, stores: store ? [store] : platform ? stores.data!.filter(s=>s.platform===platform).map(s=>s.id) : [] },
+      input: { kind, stores: store ? [store] : platform ? options.filter(s=>s.platform===platform).map(s=>s.id) : [] },
     };
     try {
       sessionStorage.setItem(storageKey, JSON.stringify(captured));
@@ -324,17 +363,14 @@ function ScopedPage({
     setHistory([]);
     setPartial("");
   };
-  const names = new Map(stores.data?.map((s) => [s.id, s.name]));
-  const data = list.data;
+  const names = new Map(visibleShops.map((s) => [s.id, s.name]));
+  const data = canReadList && list.isSuccess ? list.data : undefined;
   const canStart =
-    !historyReadOnly && caps.data?.canSync === true &&
+    !historyReadOnly && caps.isSuccess && !caps.isFetching && caps.data.canSync === true &&
     hydrated &&
     !sync.isPending &&
     !isActive &&
     (!intent || Boolean(receipt));
-  const hasSelectedStores = singleStoreOrder
-    ? Boolean(store && stores.data?.some(s => s.id === store && s.platform === orderPlatform))
-    : !platform || Boolean(stores.data?.some(s => s.platform === platform));
   const known = Boolean(data?.syncs.length);
   const metric = (n: number | undefined) =>
     known ? `${n ?? 0}${data?.complete ? "" : " 已取得"}` : "—";
@@ -363,7 +399,7 @@ function ScopedPage({
   }
   const selectedPlatform = productPlatforms.find(option => option.value === platform);
   const productStoreGroup = historyReadOnly ? "全部可查看的 SHEIN 美国站店铺" : selectedPlatform ? `${selectedPlatform.label} 店铺` : "全部可查看店铺";
-  const productScope = store ? names.get(store) ?? "指定店铺" : productStoreGroup;
+  const productScope = store ? names.get(store) ?? "指定店铺" : needsStore ? "请选择一家店铺" : productStoreGroup;
   const syncButton = !caps.data || historyReadOnly ? null : (
     <Button disabled={!canStart || !hasSelectedStores} onClick={begin}>
       <RefreshCw aria-hidden="true" />
@@ -371,6 +407,7 @@ function ScopedPage({
     </Button>
   );
   const storePicker = (
+    <>
     <label>
       店铺
       <Select
@@ -381,14 +418,23 @@ function ScopedPage({
           resetPage();
         }}
       >
-        <option value="">{kind === "products" ? productStoreGroup : singleStoreOrder ? `请选择 ${orderPlatformName} 店铺` : "全部授权店铺"}</option>
-        {stores.data?.filter(s=>!platform||s.platform===platform).map((s) => (
+        <option value="">{directory?.paged ? "请选择一家店铺" : kind === "products" ? productStoreGroup : singleStoreOrder ? `请选择 ${orderPlatformName} 店铺` : "全部授权店铺"}</option>
+        {store && !selectedShop && <option value={store} disabled>指定店铺</option>}
+        {visibleShops.filter(s=>!platform||s.platform===platform).map((s) => (
           <option key={s.id} value={s.id}>
             {s.name}
           </option>
         ))}
       </Select>
     </label>
+    {(directory?.paged || storePage > 1) && <div className="flex flex-wrap items-center gap-2">
+      <Button variant="outline" disabled={storePage === 1 || stores.isFetching} onClick={() => setStorePage(storePage - 1)}>上一页店铺</Button>
+      <span>店铺第 {storePage} 页</span>
+      <Button variant="outline" disabled={!directory?.hasNext} onClick={() => setStorePage(storePage + 1)}>下一页店铺</Button>
+    </div>}
+    {stores.isError && <p role="alert">店铺列表暂不可用。<Button variant="outline" onClick={() => void stores.refetch()}>重试选店</Button></p>}
+    {store && !onPage && !stores.isFetching && direct.isError && <p role="alert">指定店铺暂不可用，请核对店铺状态和权限。</p>}
+    </>
   );
   return (
     <ConsolePage
@@ -440,7 +486,7 @@ function ScopedPage({
         <label>
           平台
           <Select aria-label="平台" disabled={historyReadOnly || kind === "orders" && (!shopifyOrders && !amazonOrders || isActive)} value={historyReadOnly ? "shein" : kind === "products" ? platform : orderPlatform}
-            onChange={e => { setPlatform(e.target.value); setStore(""); setStatus(""); setSelected(null); resetPage(); }}>
+            onChange={e => { setPlatform(e.target.value); setStorePage(1); setStore(""); setStatus(""); setSelected(null); resetPage(); }}>
             {kind === "products" && !historyReadOnly ? <><option value="">全部平台</option>{productPlatforms.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}</>
               : <><option value="shein">SHEIN</option>{shopifyOrders ? <option value="shopify">Shopify</option> : null}{amazonOrders ? <option value="amazon">Amazon 美国站</option> : null}</>}
           </Select>
@@ -609,6 +655,12 @@ function ScopedPage({
         <ConsoleState kind="unavailable" title="平台同步暂未开放">
           当前实例尚未完成商品和订单同步接线。
         </ConsoleState>
+      ) : store && !selectedShop ? (
+        !stores.isFetching && direct.isError
+          ? <ConsoleState kind="unavailable" title="无法读取当前店铺的记录"><Button onClick={() => void direct.refetch()}>重新核对店铺</Button></ConsoleState>
+          : <ConsoleState kind="loading" title="正在核实所选店铺…" />
+      ) : stores.data?.paged && !store ? (
+        <ConsoleState kind="empty" title="请先选择一家店铺">店铺超过 500 家，请翻页选店后查看。当前页不会作为全部店铺同步。</ConsoleState>
       ) : singleStoreOrder && !store ? (
         <ConsoleState kind="empty" title={`请选择要查看的 ${orderPlatformName} 店铺`} />
       ) : list.isPending ? (
@@ -620,7 +672,7 @@ function ScopedPage({
           retry={() => {
             setAfter("");
             setHistory([]);
-            void list.refetch();
+            if (canReadList) void list.refetch();
           }}
         />
       ) : data ? (
@@ -738,7 +790,7 @@ function ScopedPage({
                 onClick={() => {
                   setAfter("");
                   setHistory([]);
-                  void list.refetch();
+                  if (canReadList) void list.refetch();
                 }}
               >
                 <RefreshCw aria-hidden="true" />
@@ -748,12 +800,14 @@ function ScopedPage({
           </div>
         </>
       ) : null}
-      {selected && caps.data?.available && !caps.isError && (!historyReadOnly || (kind === "products" && data?.items.includes(selected))) ? (
+      {selected && data?.items.some(item => item.id === selected.id && item.storeId === selected.storeId && item.syncId === selected.syncId)
+          && (!historyReadOnly || (kind === "products" && data.items.includes(selected))) ? (
         <Detail
           key={`${selected.storeId}:${selected.syncId}:${selected.id}`}
           kind={kind}
           scope={scope}
           selected={selected}
+          readKey={[...prefix, "detail", permissions, storePage]}
           historyReadOnly={historyReadOnly}
           close={() => setSelected(null)}
         />
@@ -1004,12 +1058,14 @@ function Detail({
   kind,
   scope,
   selected,
+  readKey,
   historyReadOnly,
   close,
 }: {
   kind: ObservationKind;
   scope: ObservationScope;
   selected: ObservationRecord;
+  readKey: readonly unknown[];
   historyReadOnly: boolean;
   close: () => void;
 }) {
@@ -1018,17 +1074,14 @@ function Detail({
   const [copied, setCopied] = useState(false);
   const base = `${kind}/stores/${selected.storeId}/syncs/${selected.syncId}/records/${encodeURIComponent(selected.id)}`;
   const prefix = [
-    "store-observations",
-    scope.organizationId,
-    scope.userId,
-    kind,
-    "detail",
+    ...readKey,
     selected.storeId,
     selected.syncId,
     selected.id,
   ];
   const detail = useQuery({
     queryKey: [...prefix, historyReadOnly],
+    staleTime: 0, gcTime: 0,
     enabled: !historyReadOnly,
     placeholderData: historyReadOnly ? selected : undefined,
     queryFn: ({ signal }) =>
@@ -1043,6 +1096,7 @@ function Detail({
     : (trackable[0]?.id ?? "");
   const tracks = useQuery({
     queryKey: [...prefix, "tracks", packageID],
+    staleTime: 0, gcTime: 0,
     enabled:
       !historyReadOnly && kind === "orders" &&
       Boolean(packageID) &&

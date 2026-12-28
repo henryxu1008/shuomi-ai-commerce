@@ -32,7 +32,7 @@ it("labels the synthetic original on the local waiting page and keeps it at that
 
 it("shows four configuration steps before selection without exposing unavailable upload actions", async () => {
   render(<PreparationsPage completionAvailable />);
-  for (const name of ["1. 选择商品", "2. 选择目标店铺", "3. 配置规则与智能体", "4. 确认提交"]) {
+  for (const name of ["1. 选择商品", "2. 选择目标店铺", "3. 适配规则与智能体", "4. 确认提交"]) {
     expect(screen.getByRole("heading", { name })).toBeInTheDocument();
   }
   expect(screen.getByRole("button", { name: "预览本次任务" })).toBeDisabled();

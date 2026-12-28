@@ -12,11 +12,11 @@ import (
 
 type Repository struct{ db *gorm.DB }
 
-func New(db *gorm.DB) (*Repository, error) {
+func New(ctx context.Context, db *gorm.DB) (*Repository, error) {
 	if db == nil {
 		return nil, d.ErrInvalid
 	}
-	if err := VerifyPermissions(context.Background(), db); err != nil {
+	if err := VerifyPermissions(ctx, db); err != nil {
 		return nil, err
 	}
 	return &Repository{db: db}, nil

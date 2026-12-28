@@ -73,6 +73,12 @@ Threat Model 的 Must：当前 Effective Organization、真实原成员/module g
 
 permission沿当前authz点分命名，最小四项 `workbench.store.products.read/sync`、`workbench.store.orders.read/sync`；sync同时须read和Store read，普通read也须Store read及当前store grant。两个module独立可授予；订单不依赖Supply/Agent权限。原请求绑定 verified org/actor/member；worker从原持久命令取同scope，用当前 exact IAM重新查原成员，不制造JWT或延长request proof。平台管理员必须具有当前企业授权，既有tenant admin仅沿Store owner允许的admin规则。
 
+### 指定单店的保存记录与手动同步（#2489）
+
+按[指定店铺与大店群读取](operations-cockpit.md)的授权范围，明确指定一家店时，观察目录沿当前成员的 StoreCenter 仓库按 ID 读取，校验企业、活跃状态、平台、站点、功能开关和原模块权限。按原消费者规则核实服务、绑定及凭据。读取保存记录、原单店命令回执、单店手动同步和后续授权复核均不扫描全目录。已撤权、停用、错平台、原绑定不符或依赖不可用的店铺不得因指定 ID 获得数据或被重新执行。保留原命令键、子同步、事务、执行与恢复规则，不能将原命令重新解释为当前门店集合。
+
+选店沿原有授权列表逐页读取。超过 500 家时用户仍可选择后续页的一家店，界面明确提示选择一家店。不得将部分选项或当前页作为全平台、全部店铺的同步范围。全目录读取和多店操作仍保留原有上限、完整性证明与不可用处理。页面加载、翻页和核对不发起新的同步。
+
 ## 5. 最小持久化与事务
 
 复用当前 Store 的专用数据库，新增明确的 observation schema（`store_observations`），不把观察写入Product/Catalog或复制Store身份/凭据表。观察repo只访问本schema，Store仍由自身repository访问。schema-owner初始化和serving role/readiness最小清单同步；constructor不AutoMigrate，不以owner连接serve。当前Store verifier有严格表/权限准入，接线owner须显式调整enabled capability合同，缺schema/grant fail closed。

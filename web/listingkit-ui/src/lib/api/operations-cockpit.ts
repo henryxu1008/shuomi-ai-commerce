@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { readBoundedStrictJSON } from "./strict-json-response";
-export type CockpitScope = { userId: string; organizationId: string };
+export type CockpitScope = { userId: string; organizationId: string; memberId?: string | null };
 export class CockpitError extends Error { constructor(public code: string, public status = 500) { super(code); } }
 export async function cockpitRequest<T>(scope: CockpitScope, path: string, schema: z.ZodType<T>, init: RequestInit = {}): Promise<T> {
  const headers = new Headers(init.headers); headers.set("X-Expected-User-ID", scope.userId); headers.set("X-Expected-Organization-ID", scope.organizationId); headers.set("Accept", "application/json");

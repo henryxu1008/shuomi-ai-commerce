@@ -52,6 +52,7 @@ export function MappingForm({
       <form
         onSubmit={(event) => {
           event.preventDefault();
+          if (disabled) return;
           const data = new FormData(event.currentTarget);
           void write("bind_demand", {
             delivery_date: String(data.get("date")),
@@ -88,6 +89,7 @@ export function MappingForm({
                   <td>
                     <Select
                       aria-label={`关联 ${line.sku} ${line.id}`}
+                      disabled={disabled}
                       required
                       value={mapping[line.id]?.name ?? ""}
                       onChange={(e) => {
@@ -126,6 +128,7 @@ export function MappingForm({
                     <Select
                       required
                       aria-label={`原单单位 ${line.sku} ${line.id}`}
+                      disabled={disabled}
                       value={units[line.id] ?? ""}
                       onChange={(event) =>
                         setUnits({ ...units, [line.id]: event.target.value })

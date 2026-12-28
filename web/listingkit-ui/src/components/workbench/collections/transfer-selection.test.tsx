@@ -1,5 +1,7 @@
 import {afterEach,beforeEach,it,expect,vi} from "vitest";
 import {render,screen,fireEvent,waitFor,cleanup} from "@testing-library/react";
+import {transferInputSchema} from "@/lib/contracts/supply-chain";
+import {collectionBatchSchema} from "@/lib/contracts/product-collection";
 import {TransferSelection} from "./transfer-selection";
 const m=vi.hoisted(()=>({list:vi.fn(),read:vi.fn(),batch:vi.fn(),submit:vi.fn()}));
 vi.mock("@/lib/api/product-collection",()=>({listCollectionItems:m.list,readCollectionItem:m.read,readCollectionBatch:m.batch}));
@@ -19,4 +21,40 @@ it("shows the verified original title, synthetic marker, and version when the co
  expect(screen.queryByText(new RegExp(item.source.productKey))).not.toBeInTheDocument();
  fireEvent.click(screen.getByRole("button",{name:"确认加入所选商品"}));
  await waitFor(()=>expect(m.submit).toHaveBeenCalledExactlyOnceWith({batchId:batch.id,expectedRevision:batch.revision,itemIds:[item.id]}));
+});
+
+const mixed={...batch,supplyTransferSupported:false,selectableSourceKinds:["amazon_data" as const]};
+const template={...items[1],source:{...items[1].source,kind:"sds_template"}};
+
+it("keeps the server choices and never expands empty item IDs to a whole batch",()=>{
+ const command={batchId:batch.id,expectedRevision:3};
+ expect(transferInputSchema.safeParse(command).success).toBe(true);
+ for(const itemIds of [[],null])expect(transferInputSchema.safeParse({...command,itemIds}).success).toBe(false);
+ expect(collectionBatchSchema.parse(mixed)).toEqual(mixed);
+});
+
+it("starts a mixed batch with no selection and only sends the eligible item",async()=>{
+ m.list.mockResolvedValue({items:[items[0],template,items[2]],total:3});
+ m.batch.mockResolvedValue(mixed);
+ render(<TransferSelection scope={{userId:"u",organizationId:"o"}} batch={mixed} blocked={false} submit={m.submit}/>);
+ expect(screen.getByLabelText(/整批转入/)).toBeDisabled();
+ const choice=await screen.findByLabelText("选择商品1");
+ expect(screen.getByLabelText("选择商品2")).toBeDisabled();
+ const submit=screen.getByRole("button",{name:"确认加入所选商品"});
+ expect(submit).toBeDisabled();
+ fireEvent.click(choice);
+ fireEvent.click(submit);
+ await waitFor(()=>expect(m.submit).toHaveBeenCalledExactlyOnceWith({batchId:batch.id,expectedRevision:3,itemIds:[items[0].id]}));
+});
+
+it.each(["batch","moved","archived","kind","denied"])("does not transfer a stale selection after %s",async(change)=>{
+ m.batch.mockResolvedValue(change==="batch"?{...mixed,revision:4}:mixed);
+ const item=items[0];
+ if(change==="denied")m.read.mockRejectedValue(new Error("permission"));
+ else m.read.mockResolvedValue({item:{...item,...(change==="moved"?{batchId:ids[2]}:change==="archived"?{archivedAt:batch.createdAt}:change==="kind"?{source:{...item.source,kind:"sds_template"}}:{})}});
+ render(<TransferSelection scope={{userId:"u",organizationId:"o"}} batch={mixed} blocked={false} submit={m.submit}/>);
+ fireEvent.click(await screen.findByLabelText("选择商品1"));
+ fireEvent.click(screen.getByRole("button",{name:"确认加入所选商品"}));
+ expect(await screen.findByRole("alert")).toHaveTextContent("未提交转入");
+ expect(m.submit).not.toHaveBeenCalled();
 });

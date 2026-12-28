@@ -37,6 +37,12 @@ func TestManagedAcquisitionTitleSelection(t *testing.T) {
 	a.workbenchScopes = &aiWorkbenchApplication{agent: a, plainReplyOrganizationID: "org", allowedOrganizationIDs: []string{"org"}, plan: &workbenchPlanner{routes: &governed.OrganizationRouteResolver{}, text: &governed.Executor{}}}
 	require.True(t, a.formalTitleSelected("org"))
 	require.False(t, a.formalTitleSelected("other"))
+	a.config.AllowedOrganizationIDs = []string{"other", "org"}
+	require.False(t, a.formalTitleSelected("org"), "mismatched deployment scopes")
+	a.workbenchScopes.allowedOrganizationIDs = []string{"org", "other"}
+	require.True(t, a.hasFormalTitleAssembly())
+	require.True(t, a.formalTitleSelected("org"))
+	require.False(t, a.formalTitleSelected("other"), "ordinary Chat remains pinned")
 	_, _, err := a.currentFormalTitle(t.Context(), "org")
 	require.Error(t, err, "unavailable product processing must not use a content or approval model")
 	a.config.OwnedTitleOptimization = false

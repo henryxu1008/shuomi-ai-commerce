@@ -71,7 +71,8 @@ func LocalDiscoveryResult(run agent.Record) (string, bool) {
 	model, read := s.History[0], s.History[1]
 	first, second := agent.StepCallID(s.RunID, 1), agent.StepCallID(s.RunID, 2)
 	if model.Step != 1 || model.CallID != first || model.InvocationID != first || model.Tool != (commercetool.ToolRef{}) ||
-		model.NotDispatched || model.ObservedUsage == nil || !model.ObservedUsage.Known || !model.ObservedUsage.UsageOnly ||
+		model.NotDispatched || model.ObservedUsage == nil || !model.ObservedUsage.Known || !model.ObservedUsage.UsageOnly && (s.Request.PromptVersion != "commerce-chat-v2" || model.ObservedUsage.Currency != "USD" ||
+		s.Request.Limits.Currency != model.ObservedUsage.Currency || model.ObservedUsage.CostMicros <= 0 || model.ObservedUsage.CostMicros != s.Usage.CostMicros || s.Usage.CostMicros > s.Request.Limits.CostMicros || model.ObservedUsage.Tokens != s.Usage.Tokens) ||
 		read.Step != 2 || read.CallID != second || read.Tool != DiscoverRef() || read.ObservationInput != nil ||
 		read.AuditStatus != commercetool.AuditStatusRecorded || read.InvocationID != "" || read.NotDispatched || read.ObservedUsage != nil {
 		return "", false

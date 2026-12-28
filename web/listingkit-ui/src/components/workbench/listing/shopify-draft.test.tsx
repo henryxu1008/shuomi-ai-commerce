@@ -144,7 +144,7 @@ it("shows the current permission error and keeps the original request available"
 });
 
 it.each([[undefined,false,undefined],[4,false,undefined],[undefined,true,undefined],[undefined,true,3]] as const)("submits Shopify prices at target revision %s using adoption %s and prior target %s", async (priorRevision, useAdopted, priorTargetRevision) => {
- const adopted = useAdopted ? {version:"2",applyReceiptId:"33333333-3333-4333-8333-333333333333",title:"Reviewed English travel pouch"} : undefined;
+ const adopted = useAdopted ? {version:"2",applyReceiptId:"33333333-3333-4333-8333-333333333333",title:"Reviewed English travel pouch",description:"Approved description"} : undefined;
  vi.mocked(shopifySupplyRules).mockImplementation(async () => ({
   merchant: {store_id: storeId}, shopify: {currency: "USD", priorRevision, productCheck:{priceCount:1}},
  }) as Awaited<ReturnType<typeof shopifySupplyRules>>);
@@ -158,7 +158,7 @@ it.each([[undefined,false,undefined],[4,false,undefined],[undefined,true,undefin
    source: {productKey: "fixture", publicationId: sourceId, version: "1", kind: "own"},
   },
   adopted,
-  product: {title: "Test travel pouch", variants: [{sku: "SAMPLE"}]},
+  product: {title: "Test travel pouch",description:"Original description", variants: [{sku: "SAMPLE"}]},
   images: [],
  };
  const execute = vi.fn<ListingCommandState["execute"]>();
@@ -166,6 +166,8 @@ it.each([[undefined,false,undefined],[4,false,undefined],[undefined,true,undefin
   pending: null, verify: vi.fn(), retry: vi.fn()};
  render(<ShopifyDraftEditor scope={{organizationId: "org", userId: "user"}} source={source}
   storeId={storeId} storeName="Fixture shop" imagesAvailable={useAdopted} priorTargetRevision={priorTargetRevision} command={command} disabled={false}/>);
+ expect(screen.getByText(adopted?"Approved description":"Original description")).toBeInTheDocument();
+ if(adopted)expect(screen.queryByText("Original description")).toBeNull();
  if(adopted)expect(imagePanel).toHaveBeenCalledWith(expect.objectContaining({
   kind:"supply",contextId:sourceId,effectiveVersion:adopted.version,applyReceiptId:adopted.applyReceiptId,
  }));
@@ -743,4 +745,19 @@ it.each(["authorized","wrong-organization","wrong-version","different-order","va
  for(const box of boxes)expect(box).toBeChecked();expect(execute).not.toHaveBeenCalled();
  fireEvent.click(screen.getByRole("button",{name:"保存价格和图片"}));
  expect(execute).toHaveBeenCalledExactlyOnceWith("save-target",expect.objectContaining({shopify:{currency:"USD",prices:["12.50"],imageIds:approved.map(a=>a.id)}}));
+});
+
+it("never offers the original as current when the adopted Shopify draft content cannot be verified",()=>{
+ const execute=vi.fn();
+ render(<ShopifyDraftEditor scope={{organizationId:"org",userId:"user"}} storeId={storeId} storeName="Fixture shop"
+  command={{execute,busy:false}} disabled={false}
+  source={{source:{id:sourceId,preparationId:sourceId,collectionItemId:sourceId,collectionRevision:1,
+    source:{productKey:"fixture",publicationId:sourceId,version:"1",kind:"own"}},
+    product:{title:"Stale title",description:"Stale description"},images:[],contentChanged:true}}/>);
+ expect(screen.getByRole("status")).toHaveTextContent("重新选择当前版本");
+ expect(screen.queryByText("Stale description")).toBeNull();
+ expect(screen.queryByRole("button",{name:"保存待上传资料"})).toBeNull();
+ expect(shopifySupplyRules).not.toHaveBeenCalled();
+ expect(supplyInventory).not.toHaveBeenCalled();
+ expect(execute).not.toHaveBeenCalled();
 });

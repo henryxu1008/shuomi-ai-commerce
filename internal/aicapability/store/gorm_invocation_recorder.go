@@ -513,7 +513,11 @@ func validateUsage(record aicapability.InvocationRecord) error {
 			}
 		case record.Outcome == aicapability.InvocationSucceeded || record.Outcome == aicapability.InvocationUsageObservedFailed:
 			u := record.BillableUsage
-			if !record.UsageKnown || u == nil || u.MappingVersion != "openai-text-v1" || u.InputImage != 0 || u.OutputImage != 0 ||
+			mapping := record.OfficialTariff.UsageVersion
+			if record.BillingMode == aicapability.ModelUsageOnly {
+				mapping = record.PolicyVersion
+			}
+			if !record.UsageKnown || u == nil || u.MappingVersion != mapping || u.InputImage != 0 || u.OutputImage != 0 ||
 				u.OutputImageItems != 0 || record.FinishedAt.Before(record.StartedAt) || record.OutputHash == "" {
 				return aicapability.ErrInvalidInvocationUsage
 			}
@@ -596,7 +600,7 @@ func validateUsage(record aicapability.InvocationRecord) error {
 			switch record.Outcome {
 			case aicapability.InvocationDispatched:
 			case aicapability.InvocationFailed:
-				if !record.NotSent() || record.ErrorCode != "rejected_before_dispatch" || !record.UsageKnown ||
+				if !record.NotSent() || record.ErrorCode != "rejected_before_dispatch" && !record.CommerceCountWithoutGeneration() || !record.UsageKnown ||
 					record.ProviderRequestID != "" || record.UpstreamJobID != "" || record.OutputHash != "" ||
 					record.BillableUsage != nil || record.PromptTokens != 0 || record.CompletionTokens != 0 ||
 					record.TotalTokens != 0 || record.EstimatedCostMicros != 0 || record.FinishedAt.Before(record.StartedAt) {

@@ -354,8 +354,12 @@ type Access interface {
 	Open(context.Context, Scope, string, Kind, bool, *Binding) (Merchant, error)
 	Authorize(context.Context, Scope, Kind, bool) error
 }
+
+// StoreID restricts discovery to the explicitly selected original store.
+// An empty ID retains the bounded full-directory contract.
+type DirectoryFilter struct{ Platform, StoreID string }
 type Directory interface {
-	ListStores(context.Context, Scope, Kind, string) ([]string, error)
+	ListStores(context.Context, Scope, Kind, DirectoryFilter) ([]string, error)
 }
 type Repository interface {
 	Begin(context.Context, Scope, string, string, BeginInput, []Sync) (Command, error)

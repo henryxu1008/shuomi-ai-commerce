@@ -1,12 +1,12 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { FulfillmentPage } from "./fulfillment-page";
 import type { FulfillmentInput } from "@/lib/api/fulfillment";
 import { saveFulfillmentIntent } from "@/lib/api/fulfillment-intent";
 import { ConsoleNavigation } from "../console/console-navigation";
-const location = vi.hoisted(() => ({ search: "", hasDemand: false, platformSuccess: false,readable:true }));
+const location = vi.hoisted(() => ({ search: "", hasDemand: false, platformSuccess: false,readable:true, mapping:false }));
 vi.mock("next/navigation", async () => {
   const { useSyncExternalStore } = await import("react");
   return { useSearchParams: () => new URLSearchParams(useSyncExternalStore(
@@ -21,6 +21,7 @@ vi.mock("@/components/providers/workbench-context-provider", () => ({
     permissions: [
       ...(location.readable?["workbench.fulfillment.read"]:[]),
       "workbench.fulfillment.stock",
+      ...(location.mapping ? ["workbench.fulfillment.purchase"] : []),
     ],
   }),
 }));
@@ -33,6 +34,7 @@ vi.mock("@/lib/api/workbench-stores", () => ({
 const calls: FulfillmentInput[] = [];
 beforeEach(() => {
   location.search = "storeId=store&sourceId=original&kind=platform_supply";
+  location.mapping = false;
   location.hasDemand = false; location.platformSuccess = false; location.readable=true;
   window.history.replaceState(null, "", `/workbench/store-orders/fulfill?${location.search}`);
   const replace = window.history.replaceState.bind(window.history);
@@ -72,7 +74,10 @@ beforeEach(() => {
       if (input.action === "dispatch") return Response.json({operation: input.operation_id, stage: "SUCCEEDED", target: "DN", revision: null, result: {}});
       if (input.action === "catalog")
         return Response.json({
-          items: [],
+          items: location.mapping ? Array.from({length:20}, (_,i) => ({
+            name: `item-${input.payload.page}-${i}`, item_name: `商品 ${input.payload.page}-${i}`, stock_uom: "Nos",
+            uoms: [{uom:"Nos",conversion_factor:1},{uom:"Box",conversion_factor:6}],
+          })) : [],
           suppliers: [],
           currency: "USD",
           source_warehouse: "source",
@@ -102,10 +107,12 @@ beforeEach(() => {
           storageId: "warehouse",
           rules: null,
           deadline: "2026-11-03T00:00:00Z",
-          lines: [],
+          lines: location.mapping ? ["a","b"].map(id=>({
+            id, sku:"sku-"+id, quantity:2, delivered:0, received:null, stored:null, defective:null,
+          })) : [],
         },
         version: "a".repeat(64),
-        eligible: false,
+        eligible: location.mapping,
       });
     }),
   );
@@ -140,6 +147,31 @@ it.each([false,true])("records exactly the original delivery only after actual-h
     expect(calls.some(call=>call.action==="dispatch")).toBe(false);
   }
 });
+it("retains the first line, unit and date while selecting a SKU from the next catalog page",async()=>{
+  location.mapping=true;
+  mount();
+  await userEvent.selectOptions(await screen.findByLabelText("关联 sku-a a"),"item-1-0");
+  await userEvent.selectOptions(screen.getByLabelText("原单单位 sku-a a"),"Box");
+  fireEvent.change(screen.getByLabelText("计划交付日期"),{target:{value:"2099-10-10"}});
+  await userEvent.click(within(screen.getByText(/第 1 页，每页最多 20 项/).parentElement!).getByRole("button",{name:"下一页"}));
+  await screen.findAllByRole("option",{name:/item-2-0/});
+  await userEvent.selectOptions(screen.getByLabelText("关联 sku-b b"),"item-2-0");
+  expect(screen.getByLabelText("关联 sku-a a")).toHaveValue("item-1-0");
+  expect(screen.getByLabelText("原单单位 sku-a a")).toHaveValue("Box");
+  expect(screen.getByLabelText("计划交付日期")).toHaveValue("2099-10-10");
+  expect(screen.getByRole("button",{name:"确认关联并准备履约"})).toBeEnabled();
+  expect(calls.filter(c=>c.action==="bind_demand")).toHaveLength(0);
+});
+it("does not refetch fulfillment details just because the supplier directory turns a page",async()=>{
+  location.hasDemand=true; location.mapping=true;
+  location.search+="&step=purchase";
+  mount();
+  await screen.findByText(/关联的履约单/);
+  await userEvent.click(within(screen.getByText(/第 1 页，每页最多 20 项/).parentElement!).getByRole("button",{name:"下一页"}));
+  await screen.findByText(/第 2 页，每页最多 20 项/);
+  expect(calls.filter(c=>c.action==="details")).toHaveLength(1);
+});
+
 it("selects Procurement or Order Fulfillment as the page tabs change", async () => {
   location.search += "&step=purchase";
   mount(true);

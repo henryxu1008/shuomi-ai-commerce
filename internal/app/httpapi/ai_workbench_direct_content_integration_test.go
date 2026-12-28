@@ -77,7 +77,7 @@ func TestUnifiedSavedProductContentHTTPBoundedVerification(t *testing.T) {
 	}
 }
 
-const combinedOnlyFixture = "TestUnifiedSavedProductContentHTTP/fixed/japanese"
+const contentDefaultFixture = "TestUnifiedSavedProductContentHTTP/fixed/japanese"
 
 var directContentFixtureCases = []string{"0", "1", "2", "5", "japanese", "german", "pair", "description"}
 
@@ -147,7 +147,6 @@ func TestUnifiedSavedProductContentHTTPLegacyQualification(t *testing.T) {
 func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *gorm.DB, app *aiWorkbenchApplication, server *httptest.Server,
 	projectChat string, selected aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32, titleListing *titleToShopifyFixture) {
 	t.Helper()
-	onlyCombined := t.Name() == combinedOnlyFixture
 	testCase := t.Name()[strings.LastIndex(t.Name(), "/")+1:]
 	if isDescriptionToShopifyFixture(t) {
 		testCase = "description"
@@ -277,9 +276,7 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 				return
 			}
 			require.Contains(t, page.DirectProductContentPurposes, agentconfig.ContentPurpose(exact))
-			if onlyCombined {
-				require.Equal(t, []string{aicapability.ContentCombined}, page.DirectProductContentPurposes)
-			} else if testCase == "japanese" {
+			if testCase == "japanese" {
 				require.ElementsMatch(t, []string{aicapability.ContentTitle, aicapability.ContentDescription, aicapability.ContentSellingPoints, aicapability.ContentSEO, aicapability.ContentCombined}, page.DirectProductContentPurposes)
 			}
 			var plan struct {
@@ -353,6 +350,9 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			}
 			require.NotEmpty(t, request.RuntimeVersion)
 			require.Equal(t, exact, request.ContentSelection)
+			if testCase == "japanese" {
+				require.Equal(t, aicapability.ContentCombined, agentconfig.ContentPurpose(request.ContentSelection))
+			}
 			if strings.HasPrefix(testCase, "one-shot") {
 				require.Equal(t, agent.StopInvalidOutput, run.State.StopReason)
 				require.EqualValues(t, 1, command.SourceSequence)

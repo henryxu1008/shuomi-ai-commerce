@@ -20,6 +20,7 @@ import (
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestPlainReplyClosedAnswer(t *testing.T) {
@@ -147,9 +148,9 @@ func TestPlainReplySixTurnIdentity(t *testing.T) {
 }
 
 func exercisePlainReplyHTTP(t *testing.T, platform *governed.OrganizationRouteResolver) {
-	exercisePlainProvider(t, platform, "")
+	exercisePlainProvider(t, platform, "", nil)
 }
-func exercisePlainProvider(t *testing.T, platform *governed.OrganizationRouteResolver, paidModel string) {
+func exercisePlainProvider(t *testing.T, platform *governed.OrganizationRouteResolver, paidModel string, afterReply func(*gorm.DB, aicapability.InvocationRecord)) {
 	startIsolatedChatPostgres(t)
 	testProductAgentOwnersWithFixtures(t, "full runtime content flow chat managed-mini", nil, nil, &productContentHTTPFixture{
 		plainReply: true,
@@ -315,6 +316,9 @@ func exercisePlainProvider(t *testing.T, platform *governed.OrganizationRouteRes
 				}
 				require.EqualValues(t, 20, usage.BillableUsage.InputText)
 				require.EqualValues(t, 10, usage.BillableUsage.OutputText)
+				if afterReply != nil {
+					afterReply(f.owner, usage)
+				}
 				return
 			}
 			snapshot, err := aicapability.DecodeTextProfileSnapshot(cmd.ModelProfile)

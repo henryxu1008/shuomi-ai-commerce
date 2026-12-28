@@ -109,6 +109,9 @@ func (r *Repository) RecordPaymentSettlement(ctx context.Context, payment money.
 	}
 	row := paymentRow{PaymentID: payment.PaymentID, PayerUserID: payment.PayerUserID, Currency: payment.Currency, GrossAmountMinor: payment.GrossAmountMinor, DiscountAmountMinor: payment.DiscountAmountMinor, CommissionableAmountMinor: payment.CommissionableAmountMinor, Status: string(payment.Status), SettledAt: money.NormalizeTimestamp(payment.SettledAt), ProviderReference: payment.ProviderReference, Version: payment.Version}
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockMoneyOperation(tx, "money:payment-settlement:"+row.PaymentID); err != nil {
+			return money.ErrUnavailable
+		}
 		var existing paymentRow
 		err := tx.Where("payment_id = ?", row.PaymentID).Take(&existing).Error
 		if err == nil {
@@ -124,7 +127,7 @@ func (r *Repository) RecordPaymentSettlement(ctx context.Context, payment money.
 			return money.ErrUnavailable
 		}
 		return nil
-	})
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 }
 
 func (r *Repository) RecordPaymentSettlementAndNotify(ctx context.Context, payment money.PaymentSettlement, observer money.SettlementObserver) error {
@@ -244,9 +247,15 @@ func (r *Repository) RecordChargebackSettlement(ctx context.Context, chargeback 
 // statement before the READ COMMITTED reads so a waiter sees its predecessor's
 // committed totals. PostgreSQL releases the lock on transaction completion.
 func lockOrdinaryReversal(tx *gorm.DB, paymentID string) error {
+	return lockMoneyOperation(tx, "money:ordinary-reversal:"+paymentID)
+}
+
+// Lock the operation's unique identity before reading its receipt. At READ
+// COMMITTED the following statement can see a concurrent winner's commit.
+func lockMoneyOperation(tx *gorm.DB, key string) error {
 	switch tx.Dialector.Name() {
 	case "postgres":
-		return tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", "money:ordinary-reversal:"+paymentID).Error
+		return tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", key).Error
 	case "sqlite":
 		// Existing single-writer SQLite unit fixtures; PostgreSQL integration
 		// tests, not this dialect, establish serving concurrency guarantees.
@@ -289,6 +298,9 @@ func (r *Repository) CreatePayoutMethodIdempotent(ctx context.Context, method mo
 	}
 	var out money.PayoutMethod
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockMoneyOperation(tx, "money:payout-method:"+idempotencyKey); err != nil {
+			return money.ErrUnavailable
+		}
 		var operation payoutMethodOperationRow
 		if err := tx.Where("idempotency_key = ?", idempotencyKey).Take(&operation).Error; err == nil {
 			if operation.Fingerprint != fingerprint {
@@ -303,7 +315,10 @@ func (r *Repository) CreatePayoutMethodIdempotent(ctx context.Context, method mo
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return money.ErrUnavailable
 		}
-		row := payoutMethodRow{MethodID: method.MethodID, SubjectUserID: method.SubjectUserID, Type: string(method.Type), DisplayName: method.DisplayName, MaskedDestination: method.MaskedDestination, SecureReference: append([]byte(nil), method.SecureReference...), EncryptionKeyID: method.EncryptionKeyID, Status: string(method.Status), CreatedAt: method.CreatedAt.UTC(), UpdatedAt: method.UpdatedAt.UTC(), Version: method.Version}
+		// The first receipt and a PostgreSQL readback use the same precision.
+		method.CreatedAt = money.NormalizeTimestamp(method.CreatedAt)
+		method.UpdatedAt = money.NormalizeTimestamp(method.UpdatedAt)
+		row := payoutMethodRow{MethodID: method.MethodID, SubjectUserID: method.SubjectUserID, Type: string(method.Type), DisplayName: method.DisplayName, MaskedDestination: method.MaskedDestination, SecureReference: append([]byte(nil), method.SecureReference...), EncryptionKeyID: method.EncryptionKeyID, Status: string(method.Status), CreatedAt: method.CreatedAt, UpdatedAt: method.UpdatedAt, Version: method.Version}
 		if err := tx.Create(&row).Error; err != nil {
 			return money.ErrUnavailable
 		}
@@ -312,7 +327,7 @@ func (r *Repository) CreatePayoutMethodIdempotent(ctx context.Context, method mo
 		}
 		out = method
 		return nil
-	})
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	return out, err
 }
 

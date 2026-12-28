@@ -30,8 +30,23 @@ type Repository struct {
 	immutableOfficialEffects bool
 }
 
-func NewOfficialEffectsRepository(db *gorm.DB) (*Repository, error) {
-	repository, err := NewRepository(db)
+// Keep the business error stable without disclosing SQL or credentials in
+// startup logs. Diagnostics can still inspect the underlying typed failure.
+type schemaFailure struct{ cause error }
+
+func (e *schemaFailure) Error() string        { return submission.ErrExecutionUnavailable.Error() }
+func (e *schemaFailure) Unwrap() error        { return e.cause }
+func (e *schemaFailure) Is(target error) bool { return target == submission.ErrExecutionUnavailable }
+
+func SchemaFailure(cause error) error {
+	if cause == nil {
+		return submission.ErrExecutionUnavailable
+	}
+	return &schemaFailure{cause}
+}
+
+func NewOfficialEffectsRepository(ctx context.Context, db *gorm.DB) (*Repository, error) {
+	repository, err := NewRepository(ctx, db)
 	if err != nil {
 		return nil, err
 	}
@@ -64,14 +79,14 @@ func NewTransactionFinalizer(ctx context.Context, tx *gorm.DB) (*Repository, err
 	return &Repository{db: tx, now: time.Now, transactionFinalizer: true}, nil
 }
 
-func NewRepository(db *gorm.DB) (*Repository, error) {
-	if db == nil || db.Dialector.Name() != "postgres" {
+func NewRepository(ctx context.Context, db *gorm.DB) (*Repository, error) {
+	if ctx == nil || db == nil || db.Dialector.Name() != "postgres" {
 		return nil, submission.ErrExecutionUnavailable
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), submission.ExecutionTimeout)
+	check, cancel := context.WithTimeout(ctx, submission.ExecutionTimeout)
 	defer cancel()
-	if err := VerifySchema(ctx, db); err != nil {
-		return nil, fmt.Errorf("%w: %v", submission.ErrExecutionUnavailable, err)
+	if err := VerifySchema(check, db); err != nil {
+		return nil, SchemaFailure(err)
 	}
 	return &Repository{db: db, now: time.Now}, nil
 }

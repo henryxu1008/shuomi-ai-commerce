@@ -42,6 +42,7 @@ type Application struct {
 		Preview(context.Context, string, string) (WalmartTextPreview, error)
 	}
 	MatchesUploadedOriginal func(context.Context, string, string) bool
+	ReadShopifyDraftContent func(context.Context, collection.Scope, catalog.PublishedSnapshot) (*AdoptedSourceContent, error)
 	ShopifyChannel          *ShopifyChannelPublicationService
 	Amazon                  *AmazonListingService
 	CockpitSubmissionStores func(context.Context, collection.Scope, []string) ([]CockpitSubmissionStore, error)
@@ -84,7 +85,7 @@ type Application struct {
 	Authorization           preparation.Authorizer
 	PublicationReceipts     submission.OfficialReceiptRepository
 	PublicationStores       RuleStore
-	TargetMerchants         TargetMerchantReader
+	TargetMerchants         StageMerchantReader
 	AuthorizeOptimization   func(context.Context, preparation.OperationInput) error
 	OptimizationOptions     func(context.Context, collection.Query) (OptimizationOptions, error)
 	StageProjection         ReviewProjection
@@ -125,12 +126,8 @@ func (a *Application) Source(ctx context.Context, id string) (SourceDetail, erro
 		images = append(images, view)
 	}
 	detail := SourceDetail{Source: source, Product: product.Snapshot, Images: images}
-	if a.ShopifyChannel != nil && source.Source.Kind == "own" {
-		effective, ok := a.Products.(EffectiveProductReader)
-		if !ok {
-			return SourceDetail{}, record.ErrUnavailable
-		}
-		detail.Adopted, err = effective.AdoptedContent(ctx, scope, product)
+	if a.ReadShopifyDraftContent != nil && source.Source.Kind == "own" {
+		detail.Adopted, err = a.ReadShopifyDraftContent(ctx, scope, product)
 		if errors.Is(err, record.ErrNotReady) {
 			detail.ContentChanged = true
 			return detail, nil

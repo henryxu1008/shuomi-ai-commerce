@@ -45,9 +45,7 @@ func TestFactsRejectAmbiguousStoreAndLateRuleGrantRevocation(t *testing.T) {
 	revoked := false
 	h := &Handler{Repository: repo, Bind: func(ctx context.Context, _ string) (context.Context, error) { return ctx, nil }, Scope: func(context.Context) (c.Scope, error) { return c.Scope{}, nil }, Current: func(context.Context, c.Scope) (c.Access, error) {
 		return c.Access{StoresRead: true, AdviceRead: true}, nil
-	}, Directory: func(context.Context, c.Scope) ([]c.StoreReference, error) {
-		return []c.StoreReference{{ID: "123e4567-e89b-42d3-a456-426614174000"}}, nil
-	}, Revalidate: func(context.Context, c.Scope, []string) error {
+	}, Directory: &projectionFixture{stores: []c.StoreReference{{ID: "123e4567-e89b-42d3-a456-426614174000"}}}, Revalidate: func(context.Context, c.Scope, []string) error {
 		if revoked {
 			return c.ErrForbidden
 		}
@@ -88,7 +86,7 @@ func TestHTTPFinancialInputRequiresExplicitZeroAndStrictBody(t *testing.T) {
 		return c.Scope{OrganizationID: "org-real", ActorID: "actor-real"}, nil
 	}, Current: func(context.Context, c.Scope) (c.Access, error) {
 		return c.Access{StoresRead: true, FactsWrite: true}, nil
-	}, Directory: func(context.Context, c.Scope) ([]c.StoreReference, error) { return []c.StoreReference{}, nil }}
+	}, Directory: &projectionFixture{stores: []c.StoreReference{}}}
 	h.Revalidate = func(context.Context, c.Scope, []string) error { return nil }
 	routes, err := BuildRoutes(h)
 	if err != nil {

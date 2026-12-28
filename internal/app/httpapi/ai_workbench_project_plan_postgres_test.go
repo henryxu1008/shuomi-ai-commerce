@@ -41,6 +41,7 @@ import (
 	routestore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 )
 
 func TestChatProjectPlanHTTPThroughOwners(t *testing.T) {
@@ -139,7 +140,7 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot, qwenOptional 
 		}
 	}
 	var sends, qwenSends atomic.Int32
-	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	provider := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		sends.Add(1)
 		var request struct {
 			Model    string

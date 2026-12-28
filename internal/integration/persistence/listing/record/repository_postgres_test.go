@@ -444,7 +444,7 @@ GRANT INSERT,UPDATE ON listing_preparation_targets,listing_submission_execution_
 		replay, err := official.PrepareOfficial(ctx, intentProof)
 		require.NoError(t, err)
 		require.Equal(t, intent, replay)
-		core, err := submissionstore.NewOfficialEffectsRepository(db)
+		core, err := submissionstore.NewOfficialEffectsRepository(t.Context(), db)
 		require.NoError(t, err)
 		kernel, err := submission.NewExecutionKernel(core)
 		require.NoError(t, err)

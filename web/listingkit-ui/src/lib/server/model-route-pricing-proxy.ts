@@ -10,7 +10,7 @@ import {publicSearchEndpoint} from "../contracts/web-search";
 import {bailianSellingPointsGenerationVerificationReceipt,currentBailianSellingPointsGenerationVerification,matchesStoreRouteChoiceApprovalReceipt,
  publishStoreRouteChoiceApproval,selectionEndpoint,sellingPointsVerificationReference,sellingPointsVerificationVersionHeader,
  storeRouteChoiceApprovalPath,storeRouteChoiceApprovalReceipt,acquisitionTitleApprovalPath,acquisitionTitleApprovalReceipt,
- platformTextDirectoryInput,platformTextDirectoryReply,compatibleDirectoryReply,matchesAcquisitionTitleApprovalReceipt,publishAcquisitionTitleApproval,matchesRegisteredChatSelection,registeredChatReceipt,officialOpenAIModelDraftProfile,platformModelDraftReceipt,platformPublishReceipt,matchesPlatformRegisteredTextSettings,bailianPlainChatDraftProfile,platformBailianChatDraftReceipt,platformBailianDirectoryInput,platformBailianDirectoryReply,platformAccountNameInput,platformAccountNameReceipt,matchesPlatformAccountName} from "../contracts/platform-model-channels";
+ platformTextDirectoryInput,platformTextDirectoryReply,compatibleDirectoryReply,matchesAcquisitionTitleApprovalReceipt,publishAcquisitionTitleApproval,matchesRegisteredChatSelection,registeredChatReceipt,officialOpenAIModelDraftProfile,platformModelDraftReceipt,platformPublishReceipt,matchesPlatformRegisteredTextSettings,bailianPlainChatDraftProfile,platformBailianChatDraftReceipt,platformBailianDirectoryInput,platformBailianDirectoryReply,platformAccountNameInput,platformAccountNameReceipt,matchesPlatformAccountName,recoverTextPriceInput,recoveredTextPrice} from "../contracts/platform-model-channels";
 import {automaticFXStatus,categorySelection} from "../contracts/model-route-pricing";
 import {directoryConnectionID,providerInput,providerResult,isCredentialSetupTemplate,matchesPresetCreateResult,credentialConnections,credentialInput,credentialReceipt,matchesCredentialReceipt,modelQueryInput,modelQueryResult,matchesModelQuery} from "../contracts/channel-credentials";
 import {withoutPublicationVersion,canonicalPriceFacts,routeFact,routeOptions,routeInput,priceInput,pricePreview,routeCurrent,routeReceipt,routePreview,routeHistory,routeCapabilities,type RouteRevision} from "../contracts/model-route-pricing";
@@ -53,6 +53,7 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
  const settingsTarget=settingsDraft?.mode==="read"?parseSettingsTarget(url.searchParams):undefined;
  if(settingsDraft&&(settingsDraft.mode==="read"?!settingsTarget:url.search!==""))return routeFailure(400,"INVALID");
  const accountName=flow&&family==="platform-channels"&&parts[2]==="name";
+ const recoverTextPrice=flow&&family==="platform-channels"&&parts[2]==="recover-text-price";
  const accountNameMember=accountName&&!write?request.headers.get("X-Expected-Member-ID"):null;
  if(accountName&&!write&&!routeFact.safeParse(accountNameMember).success)return routeFailure(400,"INVALID");
  const responsesPrecheck=request.method==="GET"&&family==="platform-channels"&&parts.length===3&&parts[2]==="openai-responses-precheck"&&directoryConnectionID.safeParse(op).success;
@@ -61,8 +62,8 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
  const textTest=textAccount&&parts[2]==="text-test";
  const diagnostic=textTest||textAccount&&family==="platform-channels"&&parts[2]==="openai-fixed-mini-diagnostic";
  const diagnosticInput=textTest?textTestInput:miniInput,diagnosticReply=textTest?textTestReply:miniReply;
- if(textTest&&family!=="managed-channels"&&["commerce-action-v1","commerce-action-v2"].includes(url.searchParams.get("ability")??""))return routeFailure(400,"INVALID");
- const testMember=diagnostic?request.headers.get("X-Expected-Member-ID"):null;
+ if(textTest&&family!=="managed-channels"&&url.searchParams.get("ability")==="commerce-action-v1")return routeFailure(400,"INVALID");
+ const testMember=diagnostic||recoverTextPrice?request.headers.get("X-Expected-Member-ID"):null;
  if(textTest&&!write&&!hasTrustedSameOriginRecovery(request))return routeFailure(403,"FORBIDDEN");
  if(diagnostic&&(!routeFact.safeParse(testMember).success||(write?url.search!==""||!miniKey.safeParse(request.headers.get("Idempotency-Key")).success:
    request.method!=="GET"||!(textTest?textTestSearch:miniSearch)(url.searchParams))))return routeFailure(400,"INVALID");
@@ -120,7 +121,7 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
   }else if(op!=="history"||url.searchParams.getAll(k).length!==1||(k==="cursor"?!routeFact.safeParse(v).success:k==="limit"?!/^[1-9][0-9]?$/.test(v)||Number(v)>50:true))return routeFailure(400,"INVALID");
  }
  if(write&&!hasTrustedSameOriginWrite(request))return routeFailure(403,"FORBIDDEN");
- if((readAbilities||grantAbility||textTest||provider||bailianDirectory||modelQuery||write&&(diagnostic||settingsDraft||accountName||openAIProbe||purposeApproval||titleApproval||publicSearch||sellerMode||family==="platform-channels"&&["bailian-verification","bailian-short-task-verification","bailian-product-planning-verification"].includes(parts[2])))&&/\bprefetch\b/i.test([request.headers.get("purpose"),request.headers.get("sec-purpose")].join(" ")))return routeFailure(403,"FORBIDDEN");
+ if((readAbilities||grantAbility||textTest||provider||bailianDirectory||modelQuery||write&&(diagnostic||settingsDraft||accountName||recoverTextPrice||openAIProbe||purposeApproval||titleApproval||publicSearch||sellerMode||family==="platform-channels"&&["bailian-verification","bailian-short-task-verification","bailian-product-planning-verification"].includes(parts[2])))&&/\bprefetch\b/i.test([request.headers.get("purpose"),request.headers.get("sec-purpose")].join(" ")))return routeFailure(403,"FORBIDDEN");
  const cookies=(request.headers.get("cookie")??"").split(";").map(v=>v.trim()).filter(v=>v.startsWith(WORKBENCH_COOKIE_NAME+"="));let org="";
  try{if(cookies.length===1)org=decodeURIComponent(cookies[0].slice(WORKBENCH_COOKIE_NAME.length+1))}catch{}
  if(!routeFact.safeParse(org).success||org!==request.headers.get("X-Expected-Organization-ID"))return routeFailure(409,"ORGANIZATION_CONTEXT_CHANGED");
@@ -136,9 +137,10 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
   if(accountNameMember)headers.set("X-Expected-Member-ID",accountNameMember);
   if(write){
    const payload=await readBoundedStrictJSON(request as unknown as Response,provider||bailianDirectory?1024:16*1024,controller.signal),parsed=(grantAbility?publishAbility:diagnostic?diagnosticInput:settingsDraft?saveModelSettingsDraft:provider?providerRequest:bailianDirectory?(enterpriseBailianDirectory?enterpriseBailianDirectoryInput:platformBailianDirectoryInput):openAIProbe?platformOpenAIProbeInput:publicSearch?.input??flow?.input??managed?.input??(modelQuery?modelQueryInput:fxControl?z.strictObject({}):credentials?credentialInput:platform?priceInput:routeInput)).safeParse(payload);if(!parsed.success)return routeFailure(400,"INVALID");
-   if(settingsDraft&&!z.uuidv4().safeParse(request.headers.get("Idempotency-Key")).success)return routeFailure(400,"INVALID");
+   if((settingsDraft||recoverTextPrice)&&!z.uuidv4().safeParse(request.headers.get("Idempotency-Key")).success)return routeFailure(400,"INVALID");
+   if(recoverTextPrice&&recoverTextPriceInput.parse(parsed.data).expectedMemberId!==testMember)return routeFailure(400,"INVALID");
    if(diagnostic&&diagnosticInput.parse(parsed.data).expectedMemberId!==testMember)return routeFailure(400,"INVALID");
-   if(textTest&&family!=="managed-channels"&&"ability" in parsed.data&&(parsed.data.ability==="commerce-action-v1"||parsed.data.ability==="commerce-action-v2"))return routeFailure(400,"INVALID");
+   if(textTest&&family!=="managed-channels"&&"ability" in parsed.data&&parsed.data.ability==="commerce-action-v1")return routeFailure(400,"INVALID");
    if(textDirectory&&family!=="managed-channels"&&"ability" in parsed.data&&(parsed.data.ability==="commerce-action-v1"||parsed.data.ability==="commerce-action-v2"))return routeFailure(400,"INVALID");
    if(textTest&&"ability" in parsed.data&&(parsed.data.ability==="generation"||parsed.data.ability==="editing")){
     clearTimeout(timer);timer=setTimeout(abort,115000);
@@ -190,6 +192,8 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
    const key=(sent?headers.get("Idempotency-Key"):url.searchParams.get("requestKey"))??undefined;
    if(reply.organizationId!==org||reply.actorId!==userId||reply.memberId!==testMember||r.connectionId!==op||reply.requestKey!==key||
     family==="managed-channels"&&"enterprisePrice" in r||
+    "nextModelVersion" in r&&(!sent||family!=="platform-channels"||!textTest)||
+    !sent&&!!key&&r.reason==="already-verified"||
     ("ability" in r?r.ability:undefined)!==(sent&&"ability" in sent?sent.ability:url.searchParams.get("ability")??undefined)||
     r.model!==(sent?.model??url.searchParams.get("model"))||
     (key?r.status==="ready":r.status!=="ready"&&r.status!=="unavailable")||
@@ -247,6 +251,10 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
    }
    const result=parsed.result as {connectionId?:string;mode?:string;verificationReference?:string}|undefined;
    if(flow.connectionId&&result?.connectionId!==flow.connectionId)throw new Error();
+   if(recoverTextPrice&&body){
+    const sent=recoverTextPriceInput.parse(JSON.parse(body)),reply=recoveredTextPrice.parse(parsed).result;
+    if(sent.model!==reply.model||sent.modelVersion!==reply.modelVersion||sent.credentialRevision!==reply.credentialRevision)throw new Error();
+   }
    if(accountName){
     const reply=platformAccountNameReceipt.parse(parsed);
     if(body?!matchesPlatformAccountName(platformAccountNameInput.parse(JSON.parse(body)),reply):reply.memberId!==accountNameMember)throw new Error();

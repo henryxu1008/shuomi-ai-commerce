@@ -187,6 +187,8 @@ Standard
 	require.ErrorIs(t, e, ErrModelQueryForbidden)
 	require.Zero(t, docs.Load())
 	cmd := quote(key)
+	secondKey := uuid.NewString()
+	second := quote(secondKey)
 	require.Zero(t, sends.Load())
 	revoked.Store(true)
 	_, e = s.OwnedTextTest(ctx, op, conn, model, key, false, cmd, allow)
@@ -211,6 +213,18 @@ Standard
 	require.Equal(t, "verified", v.Status, "%+v", v)
 	require.Empty(t, v.EnterprisePrice)
 	require.EqualValues(t, 44, v.CostMicros)
+	// A second tab can have received a valid quote before the first test.
+	for _, in := range []*FixedMiniInput{nil, second} {
+		skipped, err := s.OwnedTextTest(ctx, op, conn, model, secondKey, false, in, allow)
+		require.NoError(t, err)
+		require.Equal(t, "unavailable", skipped.Status)
+		require.Equal(t, "already-verified", skipped.Reason)
+		require.Nil(t, skipped.Offer)
+		require.Nil(t, skipped.Usage)
+		require.Zero(t, skipped.CostMicros)
+	}
+	require.EqualValues(t, 1, counts.Load())
+	require.EqualValues(t, 1, sends.Load())
 	proof, e := s.TextTests.ownedProof(ctx, target)
 	require.NoError(t, e)
 	require.Equal(t, ai.OpenAIFixedMiniDiagnosticModel, proof.Snapshot)

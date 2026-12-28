@@ -3,6 +3,7 @@ package currentapplication
 import (
 	"errors"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
@@ -198,15 +199,14 @@ func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 	promptVersion := "ai-workbench-chat-plan-v1"
 	if w.ContentTasks {
 		promptVersion = "ai-workbench-chat-plan-v3"
-		if len(w.AllowedOrganizationIDs) == 0 || len(w.AllowedOrganizationIDs) > 64 {
+		seen := agentconfig.OrganizationSet(w.AllowedOrganizationIDs)
+		if seen == nil {
 			return errors.New("content tasks require organization admission")
 		}
-		seen := map[string]bool{}
-		for _, id := range w.AllowedOrganizationIDs {
-			if !agent.ValidID(id) || seen[id] || !allowed[id] {
+		for id := range seen {
+			if !allowed[id] {
 				return errors.New("invalid content task admission")
 			}
-			seen[id] = true
 		}
 		allowed = seen
 	}
@@ -346,7 +346,7 @@ func (c *Config) nativeDynamicCommerceGoalShape() bool {
 }
 
 // retainedFullCommerceGoalShape adds exactly the selected Commerce purpose to
-// the existing single-organization full content/image runtime. It does not
+// the existing scoped full content/image runtime. It does not
 // admit a native credential bundle, alternate owner, or second agent.
 func (c *Config) retainedFullCommerceGoalShape() bool {
 	if c == nil || c.NativeModelOwnerCredentials || c.AIWorkbench == nil || c.ProductAgent == nil || c.ModelRoutePricing == nil || c.ChannelCredentials == nil ||
@@ -356,7 +356,7 @@ func (c *Config) retainedFullCommerceGoalShape() bool {
 	w, p, m := c.AIWorkbench, c.ProductAgent, c.ModelRoutePricing
 	return w.DynamicCommerceGoal && w.Enabled && !w.ConversationOnly && w.ContentTasks && w.CommerceDecision == nil &&
 		p.Enabled && p.ContentOnly && p.ContentImageConfigurationOnly && !p.ContentTitleOnly && !p.ContentConfigurationOnly &&
-		len(w.AllowedOrganizationIDs) == 1 && slices.Equal(w.AllowedOrganizationIDs, p.AllowedOrganizationIDs) &&
+		agentconfig.SharedContentScope(p.AllowedOrganizationIDs, w.AllowedOrganizationIDs, p.ContentTextPolicies, w.PlanningTextPolicies) &&
 		p.Database.User == "product_agent_runtime" && w.Database.User == "ai_workbench_runtime" &&
 		sameDatabaseTarget(w.Database, p.Database) && m.OwnedCommerceActionTests
 }

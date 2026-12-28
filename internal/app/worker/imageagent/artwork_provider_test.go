@@ -17,6 +17,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	openai "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/openai"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -28,7 +29,7 @@ func TestArtworkProviderProducesActualNewPixelsAfterDurableObservation(t *testin
 			var pixels bytes.Buffer
 			require.NoError(t, png.Encode(&pixels, image.NewNRGBA(image.Rect(0, 0, 1024, 1024))))
 			submits, observations, downloads := 0, 0, 0
-			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewTLSServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 				submits++
 				var body map[string]json.RawMessage
 				if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&body)) {

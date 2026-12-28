@@ -224,8 +224,8 @@ func TestRestrictedDecisionCatalogAndConsumers(t *testing.T) {
 	parent.config.ContentImageConfigurationOnly = true
 	for _, enabled := range []bool{false, true} {
 		parent.config.OwnedResearchSelection = enabled
-		catalog := productAgentCatalog{contentImageOnly: true, ownedResearchSelection: enabled}
-		entries, err := catalog.ReadCatalog(context.Background())
+		catalog := productAgentCatalog{contentOnly: true, imageOrganization: "org", ownedResearchSelection: enabled}
+		entries, err := catalog.ReadCatalog(authidentity.WithAuthenticatedIdentity(t.Context(), authidentity.AuthenticatedIdentity{TenantID: "org", EffectiveOrganizationID: "org", UserID: "actor", EffectiveMemberID: "member"}))
 		require.NoError(t, err)
 		want := []string{agentconfig.ContentAgentID, agentconfig.ImageAgentID}
 		if enabled {

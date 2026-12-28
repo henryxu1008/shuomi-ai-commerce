@@ -34,10 +34,23 @@ type fixedAuth struct{ scope collection.Scope }
 
 func (a fixedAuth) Authorize(context.Context, string) (collection.Scope, error) { return a.scope, nil }
 
+type stageQueryCount struct {
+	logger.Interface
+	reads int
+}
+
+func (c *stageQueryCount) Trace(_ context.Context, _ time.Time, _ func() (string, int64), _ error) {
+	c.reads++
+}
+
 type stageMerchantFixture struct {
 	binding storecenter.ProductMerchantBinding
 }
 
+func (f stageMerchantFixture) StageMerchantCurrent(ctx context.Context, scope collection.Scope, expected storecenter.ProductMerchantBinding) bool {
+	got, err := f.ReadTargetMerchant(ctx, scope, expected.StoreID)
+	return err == nil && expected == got
+}
 func (f stageMerchantFixture) ReadTargetMerchant(context.Context, collection.Scope, string) (storecenter.ProductMerchantBinding, error) {
 	return f.binding, nil
 }
@@ -71,9 +84,10 @@ func (a *operationExecutionAuth) AuthorizeExecution(context.Context, collection.
 	return nil
 }
 
-func TestPostgresTransferCapturesAllPagesAndReplaysOriginalMembership(t *testing.T) {
+func preparationTestDB(t *testing.T) (context.Context, *gorm.DB) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
+	t.Cleanup(cancel)
 	container, err := tcpostgres.Run(ctx, "postgres:16-alpine", tcpostgres.WithDatabase("preparation605"), tcpostgres.WithUsername("preparation_owner"), tcpostgres.WithPassword("isolated-preparation-test"), tcpostgres.BasicWaitStrategies())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, container.Terminate(context.Background())) })
@@ -87,18 +101,15 @@ func TestPostgresTransferCapturesAllPagesAndReplaysOriginalMembership(t *testing
 	require.NoError(t, catalogstore.AutoMigrate(db))
 	require.NoError(t, collectionstore.InstallSchema(db))
 	require.NoError(t, InstallSchema(db))
-	collectionRepo, err := collectionstore.NewRepository(ctx, db, func(*gorm.DB) (collectionstore.OwnPublisher, error) { return nil, collection.ErrUnavailable })
-	require.NoError(t, err)
-	scope := collection.Scope{"org-a", "actor-a", "member-a"}
-	authority := fixedAuth{scope}
-	collections, err := collection.NewService(collectionRepo, authority, unusedSources{})
-	require.NoError(t, err)
-	actor := authidentity.WithAuthenticatedIdentity(ctx, authidentity.AuthenticatedIdentity{TenantID: scope.OrganizationID, EffectiveOrganizationID: scope.OrganizationID, UserID: scope.ActorID, EffectiveMemberID: scope.MemberID, TokenExpiresAt: time.Now().Add(time.Minute)})
+	return ctx, db
+}
+
+func seedPreparationBatch(t *testing.T, db *gorm.DB, scope collection.Scope, size int) (string, []string) {
+	t.Helper()
 	batchID := uuid.NewString()
 	require.NoError(t, db.Exec("INSERT INTO product_collection_batches(organization_id,actor_id,member_id,id,name,kind,revision,created_at) VALUES(?,?,?,?,?,'manual',1,now())", scope.OrganizationID, scope.ActorID, scope.MemberID, batchID, "待适配的完整批次").Error)
 	var chosen []string
-	// 205 immutable source references: a UI page of 100 must not truncate transfer.
-	for index := 0; index < 205; index++ {
+	for index := 0; index < size; index++ {
 		itemID, publication, product := uuid.NewString(), uuid.NewString(), uuid.NewString()
 		chosen = append(chosen, itemID)
 		snapshotJSON := []byte(`{"title":"商品","variants":[{"sku":"SKU-SECOND-PAGE"}]}`)
@@ -106,6 +117,20 @@ func TestPostgresTransferCapturesAllPagesAndReplaysOriginalMembership(t *testing
 		require.NoError(t, db.Create(&catalogstore.SnapshotVersionRecord{TenantID: scope.OrganizationID, ProductKey: product, Version: 1, PublicationID: publication, PayloadHash: hex.EncodeToString(hash[:]), SnapshotJSON: snapshotJSON}).Error)
 		require.NoError(t, db.Exec("INSERT INTO product_collection_items(organization_id,actor_id,member_id,id,batch_id,product_key,publication_id,original_version,source_kind,source_operation_id,revision,created_at) VALUES(?,?,?,?,?,?,?,1,'own','',1,now())", scope.OrganizationID, scope.ActorID, scope.MemberID, itemID, batchID, product, publication).Error)
 	}
+	return batchID, chosen
+}
+
+func TestPostgresTransferCapturesAllPagesAndReplaysOriginalMembership(t *testing.T) {
+	ctx, db := preparationTestDB(t)
+	collectionRepo, err := collectionstore.NewRepository(ctx, db, func(*gorm.DB) (collectionstore.OwnPublisher, error) { return nil, collection.ErrUnavailable })
+	require.NoError(t, err)
+	scope := collection.Scope{"org-a", "actor-a", "member-a"}
+	authority := fixedAuth{scope}
+	collections, err := collection.NewService(collectionRepo, authority, unusedSources{})
+	require.NoError(t, err)
+	actor := authidentity.WithAuthenticatedIdentity(ctx, authidentity.AuthenticatedIdentity{TenantID: scope.OrganizationID, EffectiveOrganizationID: scope.OrganizationID, UserID: scope.ActorID, EffectiveMemberID: scope.MemberID, TokenExpiresAt: time.Now().Add(time.Minute)})
+	// 205 immutable source references: a UI page of 100 must not truncate transfer.
+	batchID, chosen := seedPreparationBatch(t, db, scope, 205)
 	repository, err := NewRepository(ctx, db)
 	require.NoError(t, err)
 	service, err := preparation.NewService(repository, collections, authority)
@@ -171,10 +196,18 @@ func TestPostgresTransferCapturesAllPagesAndReplaysOriginalMembership(t *testing
 	require.NoError(t, recordstore.InstallSchema(db))
 	require.NoError(t, submissionstore.InstallSchema(db))
 	require.NoError(t, officialstore.InstallOfficialSchema(db))
+	readFacts := func(store, key, hash, after string) ([]preparation.SourceStageFacts, error) {
+		window, e := repository.ReadStageWindow(ctx, scope, preparation.StageQuery{PreparationID: receipt.Preparation.ID,
+			StoreID: store, ShopifyShopKey: key, SupplierHash: hash, Stage: "all", SourceKind: "own", Page: collection.Query{After: after, Limit: 100, Keyword: "sku-second-page"}}, nil)
+		if e == nil {
+			require.EqualValues(t, 205, window.Total, "all original own snapshots match the SKU")
+		}
+		return window.Items, e
+	}
 	projected := []preparation.SourceStageFacts{}
 	projectionAfter := ""
 	for {
-		facts, err := repository.ListStageFacts(ctx, scope, receipt.Preparation.ID, uuid.NewString(), "", collection.Digest("supplier"), projectionAfter)
+		facts, err := readFacts(uuid.NewString(), "", collection.Digest("supplier"), projectionAfter)
 		require.NoError(t, err)
 		projected = append(projected, facts...)
 		if len(facts) < 100 {
@@ -183,10 +216,6 @@ func TestPostgresTransferCapturesAllPagesAndReplaysOriginalMembership(t *testing
 		projectionAfter = facts[len(facts)-1].SourceID
 	}
 	require.Len(t, projected, 205, "projection must traverse the complete batch")
-	for _, f := range projected {
-		require.Equal(t, "own", f.SourceKind)
-		require.Equal(t, "SKU-SECOND-PAGE", f.SKUs)
-	}
 	// The same current TargetRecord projection must read the native TEMU
 	// readiness field rather than the empty qualified SHEIN result.
 	for _, site := range []string{"temu-supplier", "temu-local"} {
@@ -204,7 +233,7 @@ func TestPostgresTransferCapturesAllPagesAndReplaysOriginalMembership(t *testing
 		body := string(encoded)
 		require.NoError(t, db.Exec("INSERT INTO listing_target_records(organization_id,actor_id,member_id,id,target_id,source_id,store_id,site,revision,input_hash,body_hash,body_json,created_at) VALUES(?,?,?,?,?,?,?,?,1,?,?,?::jsonb,now())", scope.OrganizationID, scope.ActorID, scope.MemberID, recordID, targetID, projected[0].SourceID, storeID, site, collection.Digest("input"), collection.Digest(body), body).Error)
 		require.NoError(t, db.Exec("INSERT INTO listing_preparation_targets(organization_id,actor_id,member_id,id,source_id,store_id,site,current_record_id,revision) VALUES(?,?,?,?,?,?,?,?,1)", scope.OrganizationID, scope.ActorID, scope.MemberID, targetID, projected[0].SourceID, storeID, site, recordID).Error)
-		facts, err := repository.ListStageFacts(ctx, scope, receipt.Preparation.ID, storeID, "", collection.Digest("supplier"), "")
+		facts, err := readFacts(storeID, "", collection.Digest("supplier"), "")
 		require.NoError(t, err)
 		require.Equal(t, recordID, facts[0].RecordID)
 		require.True(t, facts[0].Ready)
@@ -239,7 +268,7 @@ func TestPostgresTransferCapturesAllPagesAndReplaysOriginalMembership(t *testing
 		})
 		require.NoError(t, err)
 		require.NoError(t, db.Exec("INSERT INTO listing_submission_official_receipts(organization_id,actor_id,member_id,attempt_id,intent_key,store_id,subject_id,kind,body_hash,body_json) VALUES(?,?,?,?,?,?,?,'publish',?,?::jsonb)", scope.OrganizationID, scope.ActorID, scope.MemberID, reservation.Attempt.AttemptID, intentKey, shopKey, subjectID, digest, string(receiptBody)).Error)
-		facts, err := repository.ListStageFacts(ctx, scope, receipt.Preparation.ID, storeID, shopKey, supplierHash, "")
+		facts, err := readFacts(storeID, shopKey, supplierHash, "")
 		require.NoError(t, err)
 		require.Equal(t, recordID, facts[0].RecordID)
 		require.True(t, facts[0].Ready)
@@ -251,17 +280,103 @@ func TestPostgresTransferCapturesAllPagesAndReplaysOriginalMembership(t *testing
 			StoreVersion: 1, ConnectionRevision: 2, ApplicationID: "gid://shopify/App/32", ApplicationRevision: "shopify-admin-2026-10",
 			SupplierIdentityHash: supplierHash, Shopify: storecenter.ShopifyMerchantBinding{ShopKey: shopKey, Currency: "USD"},
 		}
+		snapshots, err := catalogstore.NewBoundedSnapshotReader(db, sourcing.MaxEncodedSnapshotBytes)
+		require.NoError(t, err)
+		selector, err := preparation.NewSourceSelector(service, collections, repository, snapshots)
+		require.NoError(t, err)
 		app := listingapp.Application{
-			Preparations: service, Authorization: authority, StageProjection: listingapp.ReviewProjection{Facts: repository},
+			Sources:      selector,
+			Preparations: service, Authorization: authority, StageProjection: listingapp.ReviewProjection{Facts: stageFactsFixture{repository}},
 			TargetMerchants: stageMerchantFixture{binding: binding},
 		}
 		page, err := app.Stages(actor, receipt.Preparation.ID, replacement, "uploaded", collection.Query{Limit: 20}, "")
 		require.NoError(t, err)
-		require.Equal(t, []listingapp.StageItem{{SourceID: source.SourceID, Stage: "uploaded"}}, page.Items)
+		require.Len(t, page.Items, 1)
+		require.Equal(t, source.SourceID, page.Items[0].SourceID)
+		require.Equal(t, "uploaded", page.Items[0].Stage)
+		t.Run("one bounded summary page with the same access and snapshot checks as opening an item", func(t *testing.T) {
+			counter := &stageQueryCount{Interface: db.Logger}
+			original := db.Logger
+			db.Logger = counter
+			defer func() { db.Logger = original }()
+			read := func(limit int, after string) (listingapp.StagePage, int) {
+				t.Helper()
+				counter.reads = 0
+				page, err := app.Stages(actor, receipt.Preparation.ID, replacement, "all", collection.Query{Limit: limit, After: after}, "")
+				require.NoError(t, err)
+				require.Len(t, page.Items, limit)
+				require.EqualValues(t, 205, page.Total)
+				return page, counter.reads
+			}
+			one, single := read(1, "")
+			first, many := read(20, "")
+			require.Equal(t, single, many, "reading 20 rows must not issue per-item queries")
+			require.Positive(t, single)
+			t.Logf("SQL statements per stage page, 1 item %d, 20 items %d", single, many)
+			require.Equal(t, one.Items[0], first.Items[0])
+			// A whole batch and a plan limited to a different member need distinct labels.
+			batch := preparation.ProductPick{PreparationID: receipt.Preparation.ID}
+			picks := []preparation.ProductPick{batch}
+			for _, item := range first.Items {
+				picks = append(picks, preparation.ProductPick{PreparationID: batch.PreparationID, SourceID: item.SourceID})
+			}
+			counter.reads = 0
+			labels := selector.ProductLabels(actor, picks[:1])
+			require.Len(t, labels, 1)
+			require.Equal(t, "商品", labels[batch].Title)
+			require.Equal(t, "SKU-SECOND-PAGE", labels[batch].SKU)
+			labelReads := counter.reads
+			counter.reads = 0
+			require.Len(t, selector.ProductLabels(actor, picks), len(picks))
+			require.Equal(t, labelReads, counter.reads, "one page must not read labels per row")
+			t.Logf("SQL statements for labels, 1 pick %d, %d picks %d", labelReads, len(picks), counter.reads)
+			require.Empty(t, selector.ProductLabels(actor, []preparation.ProductPick{{PreparationID: uuid.NewString(), SourceID: picks[1].SourceID}}))
+			next, _ := read(20, first.NextCursor)
+			require.Equal(t, projected[20].SourceID, next.Items[0].SourceID)
+			summary := func(item listingapp.StageItem) map[string]any {
+				t.Helper()
+				data, err := json.Marshal(item)
+				require.NoError(t, err)
+				var view struct {
+					Summary map[string]any `json:"summary"`
+				}
+				require.NoError(t, json.Unmarshal(data, &view))
+				return view.Summary
+			}
+			for _, item := range append(first.Items, next.Items...) {
+				s := summary(item)
+				require.Equal(t, "商品", s["title"])
+				require.Equal(t, "SKU-SECOND-PAGE", s["sku"])
+				require.Equal(t, item.SourceID, s["source"].(map[string]any)["id"])
+				require.NotContains(t, s, "product")
+			}
+
+			// A failed integrity check can only withhold this item, never replace it with the raw JSON title.
+			stmt := "UPDATE product_snapshot_versions SET payload_hash=? WHERE tenant_id=? AND product_key=? AND version=1"
+			var originalHash string
+			require.NoError(t, db.Raw("SELECT payload_hash FROM product_snapshot_versions WHERE tenant_id=? AND product_key=? AND version=1", scope.OrganizationID, source.ProductKey).Scan(&originalHash).Error)
+			require.NoError(t, db.Exec(stmt, collection.Digest("changed"), scope.OrganizationID, source.ProductKey).Error)
+			broken, _ := read(20, "")
+			require.Nil(t, summary(broken.Items[0]))
+			require.Equal(t, "商品", summary(broken.Items[1])["title"])
+			labels = selector.ProductLabels(actor, picks)
+			require.NotContains(t, labels, batch)
+			require.NotContains(t, labels, picks[1])
+			require.Contains(t, labels, picks[2])
+			require.NoError(t, db.Exec(stmt, originalHash, scope.OrganizationID, source.ProductKey).Error)
+
+			otherOwner, err := collection.NewService(collectionRepo, fixedAuth{collection.Scope{scope.OrganizationID, scope.ActorID, "different-member"}}, unusedSources{})
+			require.NoError(t, err)
+			app.Sources, err = preparation.NewSourceSelector(service, otherOwner, repository, snapshots)
+			require.NoError(t, err)
+			_, err = app.Stages(actor, receipt.Preparation.ID, replacement, "all", collection.Query{Limit: 20}, "")
+			require.Error(t, err, "Supply read cannot substitute for this member's Data read")
+			require.Empty(t, app.Sources.ProductLabels(actor, picks))
+		})
 
 		// Rebinding this Workbench store cannot surface the former shop's draft.
 		otherShop := uuid.NewString()
-		rebound, err := repository.ListStageFacts(ctx, scope, receipt.Preparation.ID, storeID, otherShop, collection.Digest(otherShop), "")
+		rebound, err := readFacts(storeID, otherShop, collection.Digest(otherShop), "")
 		require.NoError(t, err)
 		require.False(t, rebound[0].Ready)
 		require.Empty(t, rebound[0].PublishedRecordID)
@@ -274,7 +389,7 @@ func TestPostgresTransferCapturesAllPagesAndReplaysOriginalMembership(t *testing
 		require.NoError(t, db.Exec("INSERT INTO listing_target_records(organization_id,actor_id,member_id,id,target_id,source_id,store_id,site,purpose,partition_id,family_id,revision,input_hash,body_hash,body_json,created_at) VALUES(?,?,?,?,?,?,?,'shein-us','shein_color_local',?,?,1,?,?,?::jsonb,now())", scope.OrganizationID, scope.ActorID, scope.MemberID, recordID, targetID, projected[0].SourceID, colorStore, partitionID, colorFamily, collection.Digest("input"), collection.Digest("body"), "{}").Error)
 		require.NoError(t, db.Exec("INSERT INTO listing_preparation_targets(organization_id,actor_id,member_id,id,source_id,store_id,site,purpose,partition_id,family_id,current_record_id,revision) VALUES(?,?,?,?,?,?,'shein-us','shein_color_local',?,?,?,1)", scope.OrganizationID, scope.ActorID, scope.MemberID, targetID, projected[0].SourceID, colorStore, partitionID, colorFamily, recordID).Error)
 	}
-	colorFacts, err := repository.ListStageFacts(ctx, scope, receipt.Preparation.ID, colorStore, "", collection.Digest("supplier"), "")
+	colorFacts, err := readFacts(colorStore, "", collection.Digest("supplier"), "")
 	require.NoError(t, err)
 	require.Len(t, colorFacts, 100)
 	require.Empty(t, colorFacts[0].RecordID, "local-only children are discovered separately, never ordinary current Target")

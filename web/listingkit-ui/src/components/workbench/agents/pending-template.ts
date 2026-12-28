@@ -9,7 +9,7 @@ import { pendingPayloadDigest } from "../resources/pending-payload";
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const markers = z.strictObject({ authority: digest, scope: digest, keys: z.record(digest, knowledgeId) });
 type Markers = z.infer<typeof markers>;
-type TemplateMarker = { scope: string | null; digest: string; sharedSlot?: string };
+type TemplateMarker = { scope: string | null; digest: string; sharedSlot?: string; prior?: { scope: string; digest: string } };
 export type TemplateSave = {
   path: string;
   method: "POST" | "PUT";
@@ -47,22 +47,36 @@ function readCreations(slot: string) {
 async function prepareCreation(
   command: TemplateSave, authority: string, scope: string | null, signal: AbortSignal,
 ): Promise<TemplateSave> {
-  const fingerprint = await pendingPayloadDigest(JSON.stringify([authority, command.path, command.method, command.payload]));
+  const [fingerprint, authorityDigest, oldHash] = await Promise.all([
+    pendingPayloadDigest(JSON.stringify([authority, command.path, command.method, command.payload])),
+    pendingPayloadDigest(authority),
+    scope && pendingPayloadDigest(JSON.stringify([scope, command.path, command.method, command.revision, command.payload])),
+  ]);
   signal.throwIfAborted();
   const sharedSlot = `${templateReceiptSlot}:${fingerprint}`;
   const keys = readCreations(sharedSlot);
+  // The shipping client recorded creates in the same tab as updates. Keep
+  // the old evidence until its exact receipt is resolved, not just copied.
+  const prior = read();
+  if (prior?.authority === authorityDigest && !scope) throw new ConfigurationError("TEMPLATE_SESSION_UNVERIFIED");
+  const oldKey = prior?.authority === authorityDigest && prior.scope === scope && oldHash ? prior.keys[oldHash] : undefined;
+  if (oldKey && [keys.lookup, scope && keys[scope]].some(key => key && key !== oldKey)) {
+    throw new ConfigurationError("TEMPLATE_SESSION_UNVERIFIED");
+  }
   if (!scope && !keys.lookup && Object.keys(keys).length) throw new ConfigurationError("TEMPLATE_SESSION_UNVERIFIED");
   const digest = keys.lookup || !scope ? "lookup" : scope;
   const previous = keys[digest];
   if (command.marker && (command.marker.sharedSlot !== sharedSlot || command.marker.digest !== digest || previous !== command.key)) {
     throw new ConfigurationError("TEMPLATE_SESSION_UNVERIFIED");
   }
+  const key = previous ?? oldKey ?? command.key;
   if (!previous) {
-    const encoded = JSON.stringify({ ...keys, [digest]: command.key });
+    const encoded = JSON.stringify({ ...keys, [digest]: key });
     localStorage.setItem(sharedSlot, encoded);
     if (localStorage.getItem(sharedSlot) !== encoded) throw new ConfigurationError("TEMPLATE_SESSION_UNVERIFIED");
   }
-  return { ...command, key: previous ?? command.key, marker: { scope: digest === "lookup" ? null : scope, digest, sharedSlot } };
+  return { ...command, key, marker: { scope: digest === "lookup" ? null : scope, digest, sharedSlot,
+    prior: oldKey && oldHash && scope ? { scope, digest: oldHash } : undefined } };
 }
 
 async function sessionScope(userId: string, authority: string, signal: AbortSignal) {
@@ -124,11 +138,12 @@ export function forgetTemplateSave(command: TemplateSave) {
       delete current[digest];
       if (Object.keys(current).length) localStorage.setItem(sharedSlot, JSON.stringify(current));
       else localStorage.removeItem(sharedSlot);
-      return;
+      if (!command.marker.prior) return;
     }
     const stored = read();
-    if (stored?.scope !== command.marker.scope || stored.keys[command.marker.digest] !== command.key) return;
-    delete stored.keys[command.marker.digest];
+    const original = command.marker.prior ?? command.marker;
+    if (stored?.scope !== original.scope || stored.keys[original.digest] !== command.key) return;
+    delete stored.keys[original.digest];
     if (Object.keys(stored.keys).length) sessionStorage.setItem(templateReceiptSlot, JSON.stringify(stored));
     else clearTemplateReceipts();
   } catch {

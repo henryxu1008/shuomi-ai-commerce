@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
@@ -59,7 +60,7 @@ type workbenchPilotTextReader struct {
 
 func (r workbenchPilotTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey) (governed.RoutePolicy, error) {
 	if cfg := r.product; cfg != nil && key.Operation == aicapability.OperationProductAgentDecision && (cfg.ContentOnly || cfg.ContentTitleOnly) {
-		if !cfg.OwnedTitleOptimization || len(cfg.AllowedOrganizationIDs) != 1 || key.OrganizationID != cfg.AllowedOrganizationIDs[0] || r.current == nil {
+		if !cfg.OwnedTitleOptimization || !slices.Contains(cfg.AllowedOrganizationIDs, key.OrganizationID) || r.current == nil {
 			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
 		}
 		policy, err := r.current.ReadPolicy(ctx, key)
@@ -78,7 +79,7 @@ func (r workbenchPilotTextReader) ReadPolicy(ctx context.Context, key governed.R
 	}
 	if cfg := r.product; cfg != nil && (key.Operation == aicapability.OperationProductSelectionDecision || key.Operation == aicapability.OperationProductResearchDecision) {
 		if cfg.ContentOnly || cfg.ContentTitleOnly {
-			if !cfg.OwnedResearchSelection || len(cfg.AllowedOrganizationIDs) != 1 || key.OrganizationID != cfg.AllowedOrganizationIDs[0] {
+			if !cfg.OwnedResearchSelection || r.current == nil || !slices.Contains(cfg.AllowedOrganizationIDs, key.OrganizationID) {
 				return governed.RoutePolicy{}, d.ErrNeedsConfiguration
 			}
 		}

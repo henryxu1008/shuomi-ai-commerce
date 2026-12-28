@@ -43,21 +43,29 @@ const base="/workbench/account/organization/platform-models";
 beforeEach(()=>{vi.resetAllMocks();state.query=""});
 describe("one platform settings sidebar",()=>{
  it.each([
-  ["","",false],["section=providers&serviceType=editing","?serviceType=editing",true],
-  ["section=multimodal","?serviceType=vision",false],["setup=product-images","?serviceType=generation",false],
-  ["section=prices&serviceType=vision","?serviceType=vision",false],["section=search","?serviceType=search",false],
-  ["section=chat-features","",false],["section=providers&serviceType=unknown","?serviceType=unknown",true],["serviceType=vision&serviceType=search","",false],
- ])("keeps two platform sidebar entries on %s and preserves the contextual return", (query,homeQuery,providers)=>{
+  ["",""],["section=providers&serviceType=editing","?serviceType=editing"],
+  ["section=multimodal","?serviceType=vision"],["setup=product-images","?serviceType=generation"],
+  ["section=prices&serviceType=vision","?serviceType=vision"],["section=search","?serviceType=search"],
+  ["section=chat-features",""],["section=providers&serviceType=unknown","?serviceType=unknown"],["serviceType=vision&serviceType=search",""],
+ ])("keeps two platform sidebar entries on %s and preserves the contextual return", (query,homeQuery)=>{
   state.query=query;
   render(<ModelSettingsNavigation platform permissions={["listingkit.platform_admin"]}/>);
   const nav=within(screen.getByRole("navigation",{name:"平台模型配置分区"}));
   expect(nav.getAllByRole("link")).toHaveLength(3); // two main entries and the existing enterprise return.
   expect(nav.getByRole("button",{name:"配置帮助"})).toBeVisible();
-  expect(nav.getByRole("link",{name:"平台模型与服务"})).toHaveAttribute("href",base+homeQuery);
-  expect(nav.getByRole("link",{name:"提供方模型"})).toHaveAttribute("href",base+"?section=providers"+homeQuery.replace("?","&"));
-  expect(nav.getByRole("link",{current:"page"})).toHaveAccessibleName(providers?"提供方模型":"平台模型与服务");
+  expect(nav.getByRole("link",{name:"模型管理"})).toHaveAttribute("href",base+homeQuery);
+  expect(nav.getByRole("link",{name:"用量与费用"})).toHaveAttribute("href",base+"?section=prices"+homeQuery.replace("?","&"));
+  expect(nav.getByRole("link",{current:"page"})).toHaveAccessibleName(query.startsWith("section=prices")?"用量与费用":"模型管理");
   expect(nav.queryByText("服务设置")).not.toBeInTheDocument();
   expect(nav.queryByRole("link",{name:"业务用途授权"})).not.toBeInTheDocument();
+ });
+ it("keeps enterprise controls under three destinations and returns to authorized usage",()=>{
+  state.query="view=images";
+  render(<ModelSettingsNavigation platform={false} permissions={["workbench.agent.configure","workbench.ai.channels.manage","workbench.commercial.read"]}/>);
+  const nav=within(screen.getByRole("navigation",{name:"企业模型配置分区"}));
+  expect(nav.getAllByRole("link").slice(1).map(l=>l.getAttribute("aria-label"))).toEqual(["模型管理","默认模型","用量与费用"]);
+  expect(nav.getByRole("link",{current:"page"})).toHaveAttribute("href",expect.stringMatching(/view=purposes$/));
+  expect(nav.getByRole("link",{name:"用量与费用"})).toHaveAttribute("href","/workbench/plans/usage");
  });
  it.each(["all","text"])("keeps standalone approvals and the old usage panel out of %s",kind=>{
   workspace(kind);
@@ -70,14 +78,15 @@ describe("one platform settings sidebar",()=>{
   state.query="view=provider-models";
   const {rerender}=render(<ModelSettingsNavigation platform={false} permissions={["workbench.ai.channels.manage"]}/>);
   const nav=within(screen.getByRole("navigation",{name:"企业模型配置分区"}));
-  expect(nav.getByRole("link",{current:"page"})).toHaveAccessibleName("提供方模型");
+  expect(nav.getByRole("link",{current:"page"})).toHaveAccessibleName("模型管理");
+  expect(nav.queryByRole("link",{name:"默认模型"})).toBeNull();
   expect(nav.queryByRole("link",{name:"变更记录"})).not.toBeInTheDocument();
   expect(nav.queryByRole("link",{name:"按业务选模型"})).not.toBeInTheDocument();
   state.query="view=history";
   rerender(<ModelSettingsNavigation platform={false} permissions={["workbench.agent.configure"]}/>);
   expect(nav.queryByRole("link",{name:"服务提供方"})).not.toBeInTheDocument();
-  expect(nav.getByRole("link",{current:"page"})).toHaveAccessibleName("变更记录");
-  expect(nav.getByRole("link",{name:"按业务选模型"})).toBeVisible();
+  expect(nav.getByRole("link",{current:"page"})).toHaveAccessibleName("默认模型");
+  expect(nav.queryByRole("link",{name:"按业务选模型"})).toBeNull();
  });
  it.each([
   ["vision","看图理解","默认型号与参考价","缺参考价","?section=multimodal"],
@@ -97,7 +106,13 @@ describe("one platform settings sidebar",()=>{
   expect(tabs.getAllByRole("button")).toHaveLength(7);
   expect(tabs.getByRole("button",{name:"全部模型"})).toBeVisible();
   expect(tabs.getByRole("button",{name:"类型待确认"})).toBeVisible();
-  if(kind!=="search")expect(screen.getByText("文本列表")).toBeVisible();
+  if(kind!=="search"){
+   expect(screen.getByText("文本列表")).toBeVisible();
+   expect(state.request).not.toHaveBeenCalled();
+   expect(screen.queryByRole("article",{name:name+"详情"})).toBeNull();
+   await userEvent.click(screen.getByRole("button",{name:"业务默认连接设置",expanded:false}));
+   expect(screen.getByText(/单独配置.*型号详情/)).toBeVisible();
+  }else expect(screen.queryByRole("button",{name:"业务默认连接设置"})).toBeNull();
   expect(tabs.getByRole("button",{name,pressed:true})).toBeVisible();
   const service=within(screen.getByRole("article",{name:name+"详情"}));
   expect(await within(service.getByRole("region",{name:line})).findByText(status)).toBeVisible();
@@ -120,6 +135,7 @@ describe("one platform settings sidebar",()=>{
    return Promise.reject(new ModelRouteError("FORBIDDEN",403));
   });
   workspace("vision",q,member);
+  await userEvent.click(screen.getByRole("button",{name:"业务默认连接设置",expanded:false}));
   const vision=within(screen.getByRole("region",{name:"默认型号与参考价"}));
   expect(await vision.findByText("待补汇率")).toBeVisible();
   act(()=>{q.setQueryData(key,result,{updatedAt:Date.parse(active.effectiveUntil)});});
@@ -147,6 +163,7 @@ describe("one platform settings sidebar",()=>{
   const connectionId="uc-00000000-0000-8000-8000-000000000058";
   imageFixture([row,{...row,connection:{...row.connection,connectionId,registration:{...row.connection.registration,connectionId,name:"Studio"}}}]);
   workspace("generation");
+  await userEvent.click(screen.getByRole("button",{name:"业务默认连接设置",expanded:false}));
   const search=screen.getByRole("searchbox",{name:"查找当前服务"});
   await user.click(await screen.findByRole("button",{name:/OpenAI/}));
   await user.type(search,"Studio");
@@ -160,6 +177,7 @@ describe("one platform settings sidebar",()=>{
  it("distinguishes confirmed generation and an unknown secondary account from editing",async()=>{
   imageFixture();
   const generation=workspace("generation");
+  await userEvent.click(screen.getByRole("button",{name:"业务默认连接设置",expanded:false}));
   await waitFor(()=>expect(state.request.mock.calls.some(c=>c[1]==="/platform-product-image-grsai")).toBe(true));
   const images=within(screen.getByRole("article",{name:"图片生成详情"}));
   expect(await within(images.getByRole("region",{name:"业务状态"})).findByText("已发布配置")).toBeVisible();
@@ -169,6 +187,7 @@ describe("one platform settings sidebar",()=>{
   expect(images.getByRole("link",{name:"查看所用连接"})).toHaveAttribute("href",base+"?section=providers&providerStep=detail&providerChannel="+id+"&serviceType=generation");
   generation.unmount();
   workspace("editing");
+  await userEvent.click(screen.getByRole("button",{name:"业务默认连接设置",expanded:false}));
   const editing=within(screen.getByRole("article",{name:"图片编辑详情"}));
   expect(await editing.findByText(/gpt-image-2.5-flare.*不代表编辑价格/)).toBeVisible();
   expect(editing.getByText(/不单独开通企业权限/)).toBeVisible();
@@ -180,6 +199,7 @@ describe("one platform settings sidebar",()=>{
   const {until}=imageFixture();
   const q=new QueryClient();
   workspace("generation",q);
+  await userEvent.click(screen.getByRole("button",{name:"业务默认连接设置",expanded:false}));
   const images=within(screen.getByRole("article",{name:"图片生成详情"}));
   expect(await images.findByText("已发布配置")).toBeVisible();
   const key=["model-services",scope,"prices","operator-member"];
@@ -188,6 +208,7 @@ describe("one platform settings sidebar",()=>{
   expect(screen.getByRole("status")).toHaveTextContent("部分生图渠道的发布状态暂未确认");
   state.request.mockRejectedValue(new ModelRouteError("FORBIDDEN",403));
   workspace("vision",q,"other-member");
+  await userEvent.click(screen.getByRole("button",{name:"业务默认连接设置",expanded:false}));
   const vision=within(screen.getByRole("article",{name:"看图理解详情"}));
   await waitFor(()=>expect(vision.getAllByText("状态待确认").length).toBeGreaterThan(0));
   expect(vision.queryByText("OpenAI")).toBeNull();

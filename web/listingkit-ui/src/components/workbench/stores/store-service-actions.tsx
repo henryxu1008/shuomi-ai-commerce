@@ -205,7 +205,7 @@ export function StoreServiceActions({
         error.code === "SHOPIFY_SERVICE_CHARGE_REJECTED";
       if (!shopifyRejected && (recovering || unknown)) {
         setOperation({ command, unknown: true });
-        setMessage("续费结果未确认；预留保持，不能另建操作。请核验原操作。");
+        setMessage("服务办理结果未确认，预留保持，不能另建操作。请核对原店铺和期数。");
       } else {
         try {
           pending.clear(command);
@@ -296,7 +296,7 @@ export function StoreServiceActions({
           {operation ? (
             <p id={verificationId}>
               待核实的原操作是为 {store.name} {label} {operation.command.periods} 期。
-              核验会沿用原请求。若此前未完成，可能继续提交并扣减期数。
+              将沿用原请求。若此前未完成，可能继续提交并扣减期数。
             </p>
           ) : null}
           {message ? <p role="alert">{message}</p> : null}
@@ -315,7 +315,7 @@ export function StoreServiceActions({
             </Button>
             {operation?.unknown ? (
               <Button aria-describedby={verificationId} onClick={() => void write(operation.command)}>
-                核验原操作
+                按原请求{label}
               </Button>
             ) : (
               <Button

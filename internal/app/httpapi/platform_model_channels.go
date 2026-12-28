@@ -80,6 +80,7 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 		{"GET", "/platform-channels/:id/abilities", "abilities", true},
 		{"POST", "/platform-channels/:id/abilities/publish", "abilities-publish", true},
 		{"GET", "/platform-channels/:id/text-test", "text-test-read", true},
+		{"POST", "/platform-channels/:id/recover-text-price", "recover-text-price", true},
 		{"POST", "/platform-channels/:id/text-test", "text-test-start", true},
 		{"GET", "/platform-channels/:id/openai-fixed-mini-diagnostic", "openai-fixed-mini-diagnostic-read", true},
 		{"POST", "/platform-channels/:id/openai-fixed-mini-diagnostic", "openai-fixed-mini-diagnostic-start", true},
@@ -346,7 +347,7 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		m.serveBailianStoreRouteChoiceApproval(c, id, action, key, out)
 	case "openai-responses-precheck":
 		m.serveOpenAIResponsesPrecheck(c, id, out)
-	case "abilities", "abilities-publish", "text-test-read", "text-test-start", "openai-responses-original-receipt", "openai-text-probe-read", "openai-text-probe-start", "openai-fixed-mini-diagnostic-read", "openai-fixed-mini-diagnostic-start", "openai-plain-chat-verification-read", "openai-plain-chat-verification-start", "bailian-plain-chat-verification-read", "bailian-plain-chat-verification-start":
+	case "abilities", "abilities-publish", "recover-text-price", "text-test-read", "text-test-start", "openai-responses-original-receipt", "openai-text-probe-read", "openai-text-probe-start", "openai-fixed-mini-diagnostic-read", "openai-fixed-mini-diagnostic-start", "openai-plain-chat-verification-read", "openai-plain-chat-verification-start", "bailian-plain-chat-verification-read", "bailian-plain-chat-verification-start":
 		m.serveOpenAITextProbe(c, id, action, out)
 	case "bailian-verification-read", "bailian-verification-start", "bailian-short-task-verification-read", "bailian-short-task-verification-start",
 		"bailian-product-planning-verification-read", "bailian-product-planning-verification-start",
@@ -434,6 +435,9 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		}
 		canWrite := authz.AllowedOrganization(ctx, m.authorizer, actor, id.EffectiveOrganizationID, id.Roles, authz.PermissionListingKitAdminWrite)
 		out["canWrite"] = canWrite
+		if canWrite && m.organizationResolver != nil {
+			scoped.ProjectPendingTextPrices(ctx, qualified.PlatformOpenAITextProbeOperator{Organization: id.EffectiveOrganizationID, Project: m.services.PlatformChannels.ProjectID, Actor: actor, Member: id.EffectiveMemberID}, rows)
+		}
 		if service.TextTests != nil {
 			out["textTestAvailable"] = true
 		}

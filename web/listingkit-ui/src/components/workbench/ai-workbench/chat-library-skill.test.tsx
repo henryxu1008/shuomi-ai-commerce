@@ -57,3 +57,48 @@ it("allows another product after reselecting the same skill and keeps both origi
  expect(screen.getByRole("link",{name:/第 1 次/})).toHaveAttribute("href",firstPath);
  sessionStorage.clear();
 });
+
+it("searches the loaded personal text skills and both product groups together, retaining the exact version",async()=>{
+ const useText=vi.fn(),onSelectLibrary=vi.fn();
+ const personal=(name:string,canUse=true)=>({canUse,version:{...version("USER",name,"chat-text"),skill:{owner:{kind:"USER",id:"actor"},id:name==="另一页文字"?"22222222-2222-4222-8222-222222222222":id},visibility:"PRIVATE",state:canUse?"ENABLED":"DISABLED"}});
+ f.workbench.mockResolvedValue({ready:true,textReady:true});
+ f.skills.mockImplementation(async(_scope,path:string)=>{
+  if(path.startsWith("personal?"))return path.includes("cursor=")?
+   {items:[personal("另一页文字")],nextCursor:""}:
+   {items:[personal("同名文字"),personal("同名停用",false)],nextCursor:"page 2"};
+  return {items:path.includes("image")?[version("ORGANIZATION","同名图片","product-image")]:[version("PLATFORM","同名标题")]};
+ });
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}>
+  <ChatSkillDrawer scope={{userId:"actor",organizationId:"org"}} authorizationKey="current" onSelect={vi.fn()} onSelectLibrary={onSelectLibrary} onUseTextSkill={useText}/>
+ </QueryClientProvider>);
+ fireEvent.click(screen.getByRole("button",{name:"选择技能"}));
+ await screen.findByText("同名文字");
+ const query=screen.getByLabelText("查找已有技能");
+ fireEvent.change(query,{target:{value:"  同名  "}});
+ expect(screen.getAllByRole("button",{name:/同名/})).toHaveLength(3);
+ expect(screen.queryByText("同名停用")).toBeNull();
+ fireEvent.change(query,{target:{value:"另一页"}});
+ expect(screen.queryByText("同名文字")).toBeNull();
+ expect(screen.getByText(/仅搜索已加载的文字技能/)).toBeVisible();
+ fireEvent.click(screen.getByRole("button",{name:"加载更多技能"}));
+ await screen.findByText("另一页文字");
+ expect(screen.queryByText(/仅搜索已加载的文字技能/)).toBeNull();
+ fireEvent.change(query,{target:{value:"已核实商品"}});
+ expect(screen.getByText("同名文字")).toBeVisible();
+ fireEvent.click(screen.getByRole("button",{name:"团队技能"}));
+ expect(screen.queryByText("同名文字")).toBeNull();
+ expect(screen.getByText("同名图片")).toBeVisible();
+ fireEvent.click(screen.getByRole("button",{name:"我的技能"}));
+ fireEvent.click(screen.getByRole("button",{name:/另一页文字/}));
+ expect(useText).toHaveBeenCalledExactlyOnceWith({name:"另一页文字",id:"22222222-2222-4222-8222-222222222222",version:2,digest:"a".repeat(64)});
+ expect(onSelectLibrary).not.toHaveBeenCalled();
+ expect(f.skills.mock.calls.some(([,path])=>path==="personal?limit=50&cursor=page%202")).toBe(true);
+});
+it("explains how to use text skills outside an eligible conversation without fetching or transferring them",async()=>{
+ const chosen=draw();
+ await screen.findByText("我的标题规则");
+ expect(screen.getByRole("link",{name:"前往最近会话"})).toHaveAttribute("href","/workbench/ai/chat/recent");
+ expect(screen.getByText(/个人文字技能.*普通会话/)).toBeVisible();
+ expect(f.skills.mock.calls.some(([,path])=>path.startsWith("personal?"))).toBe(false);
+ expect(chosen).not.toHaveBeenCalled();
+});

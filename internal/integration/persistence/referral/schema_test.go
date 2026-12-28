@@ -12,7 +12,7 @@ import (
 
 func TestCleanupPlansBoundRetainedHistory(t *testing.T) {
 	owner, runtime := ownedDatabase(t)
-	r, err := New(runtime)
+	r, err := New(t.Context(), runtime)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,7 +11,8 @@ const rows=[
 const complete={status:"complete",capturedAt,rows,excludedStores:0,unknownTotal:7};
 it("admits the read-only aggregate and checks unknown totals without inventing SHEIN/Temu failure counts",()=>{
  expect(submissionOverviewMetrics.safeParse(complete).success).toBe(true);
- expect(supplyPath("GET", ["supply-preparations","submission-overview-metrics"])).toBe("submission-overview-metrics");
+ expect(supplyPath("GET", ["supply-preparations","submission-overview-metrics"])).toBeNull();
+ expect(supplyPath("POST", ["supply-preparations","submission-overview-metrics"])).toBe("submission-overview-metrics");
  expect(supplyResponseSchema("submission-overview-metrics")).toBe(submissionOverviewMetrics);
  expect(submissionOverviewMetrics.safeParse({...complete,unknownTotal:8}).success).toBe(false);
  expect(submissionOverviewMetrics.safeParse({...complete,rows:rows.map(row=>row.platform==="shein"?{...row,counts:{...row.counts,rejected:0}}:row)}).success).toBe(false);
