@@ -19,15 +19,20 @@ func NewPlatformBailianTextTestWire(base, model string, output int) (PlatformTes
 	if base == "" || credential.BailianResponsesBaseURL(base) != base || !ai.ValidRegisteredPlatformTextModel(model) || output < 16 || output > 32 {
 		return PlatformTestWire{}, false
 	}
-	body, err := json.Marshal(map[string]any{
-		"model": model, "max_completion_tokens": output, "enable_thinking": false, "response_format": map[string]string{"type": "json_object"},
-		"messages": []ai.PlainReplyMessage{{Role: "system", Content: "Return only a JSON object. Do not use tools."}, {Role: "user", Content: `Please reply with {"reply":"OK"}.`}},
-	})
-	if err != nil || len(body) > 1024 {
+	body := bailianJSONTestBody(model, output, []ai.PlainReplyMessage{{Role: "system", Content: "Return only a JSON object. Do not use tools."}, {Role: "user", Content: `Please reply with {"reply":"OK"}.`}})
+	if len(body) == 0 || len(body) > 1024 {
 		return PlatformTestWire{}, false
 	}
 	digest := sha256.Sum256(body)
 	return PlatformTestWire{wire: OpenAITextProbeWire{body: body, model: model, output: output, digest: hex.EncodeToString(digest[:]), plain: true, bailianEndpoint: base, bailianJSON: true, fixedVersion: ai.TextTestVersion}}, true
+}
+
+func bailianJSONTestBody(model string, output int, messages []ai.PlainReplyMessage) []byte {
+	body, _ := json.Marshal(map[string]any{
+		"model": model, "max_completion_tokens": output, "enable_thinking": false, "response_format": map[string]string{"type": "json_object"},
+		"messages": messages,
+	})
+	return body
 }
 
 func exactPlatformTestReply(text string) bool {
@@ -80,7 +85,18 @@ func validBailianTextConfig(c GuardConfig) bool {
 }
 func validBoundTextConfig(c GuardConfig) bool {
 	if c.UsageOnly != c.ownedText || c.BillingUsageVersion != ai.ReferenceTextTotalsV1 || c.decisionFormat != "" || c.MaximumOutputTokens <= ai.BailianPlainChatVerificationOutputTolerance || c.MaximumOutputTokens > 4096 ||
-		c.ProductPlanning || c.ProjectSellingPoints != "" || c.SingleImage != nil || c.visionText != nil || c.chatImages != nil || c.estimatedSettlement || c.directSettlement {
+		c.ProductPlanning || c.ProjectSellingPoints != "" || c.SingleImage != nil || c.visionText != nil || c.chatImages != nil || c.estimatedSettlement {
+		return false
+	}
+	if c.operation == ai.OperationCommerceGoalDecision {
+		// GuardedClient checks the exact serialized SDK bytes and framing
+		// against this reservation before the final permit.
+		return c.directSettlement == !c.UsageOnly && c.commerceSchema == ai.CommerceDecisionSchemaV2 &&
+			!c.countedCommerceStream && !c.longCommerceReply && !c.explicitNoCache && c.plainMessages == nil &&
+			c.ResponseModelID == c.ModelID && c.MaximumRequestBytes > 0 && c.boundedCommerceInput > boundedTextFraming &&
+			c.responsesInput != nil && c.responsesInput.Prompt != "" && strings.HasSuffix(c.responsesInput.System, ai.CommerceDecisionFormatV2)
+	}
+	if c.directSettlement || c.boundedCommerceInput != 0 || c.commerceSchema != "" {
 		return false
 	}
 	if c.plainMessages == nil {

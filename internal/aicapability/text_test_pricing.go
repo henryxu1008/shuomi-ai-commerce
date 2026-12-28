@@ -79,7 +79,7 @@ func TestAbilityLimit(provider, model, ability string) int64 {
 	case "vision":
 		return TextTestLimit(provider, "")
 	case CommerceActionTestAbility, CommerceActionTestAbilityV2:
-		if provider == "openai" {
+		if ability == CommerceActionTestAbilityV2 || provider == "openai" {
 			return TextTestLimit(provider, "")
 		}
 	case "generation", "editing":

@@ -269,7 +269,7 @@ function setup({create=false,permitted=true,unknown=false,vision=false}={}){
   const requestKey=new Headers(init.headers).get("Idempotency-Key")??undefined;
   const body=init.body?JSON.parse(String(init.body)):undefined;
   if(url===path)return Response.json(saved?{...list,textProviders:{[connectionId]:{...provider,
-   revision:added?entry.version:"NONE",models:added?[{...entry,ready}]:[]}}}:{...list,channels:[],textProviders:undefined});
+   commerceActionTestEnabled:!added||undefined,revision:added?entry.version:"NONE",models:added?[{...entry,ready}]:[]}}}:{...list,channels:[],textProviders:undefined});
   if(url===base+"/abilities?model="+model){
    expect(init.method??"GET").toBe("GET");
    expect(new Headers(init.headers).get("X-Expected-Member-ID")).toBe(memberId);

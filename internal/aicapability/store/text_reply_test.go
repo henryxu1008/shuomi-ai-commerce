@@ -10,6 +10,7 @@ import (
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/stretchr/testify/require"
 )
@@ -278,6 +279,43 @@ func syntheticReply(op ai.Operation) func(context.Context, ai.InvocationRecord) 
 		return nil
 	}
 	return func(context.Context, ai.InvocationRecord) (bool, error) { return true, nil }
+}
+
+func TestOwnedBoundedCommerceReplyNeedsExactRegistrationAndDelivery(t *testing.T) {
+	for _, channel := range []string{"anthropic-official-messages-v1", cred.EnterpriseBailianCatalog} {
+		t.Run(channel, func(t *testing.T) {
+			db := textTestLedger(t)
+			rec := NewGormInvocationRecorder(db)
+			m, p, f := replyFixture(ai.OperationCommerceGoalDecision, true)
+			desc, _ := providerpreset.PlatformTextProfile(channel)
+			m.Provider, m.Channel, m.Region, m.BaseURL = desc.BillingService, channel, desc.Region, desc.BaseURL()
+			if channel == cred.EnterpriseBailianCatalog {
+				m.Provider, m.Region, m.BaseURL = "bailian", cred.BailianResponsesRegion, cred.EnterpriseBailianCatalogBase("llm-test")
+			}
+			m = m.WithIdentity()
+			require.True(t, m.OwnedTextAccount())
+			p.ProviderID, p.EndpointIdentityDigest, p.CredentialVersion, p.ModelID = m.Provider, m.EndpointDigest, m.Reference, "future-model"
+			p.ClientName = d.CommerceActionReference(m.OrganizationID, m.ConnectionID, p.ModelID, "registered", m.Reference, p.ModelID).ID
+			p.UsageMappingVersion = ai.ReferenceTextTotalsV1
+			f.ProviderID, f.ModelID, f.CredentialReference, f.RoutingKey = p.ProviderID, p.ModelID, p.CredentialVersion, p.ClientName
+			f.PolicyVersion, f.BillableUsage.MappingVersion = p.UsageMappingVersion, p.UsageMappingVersion
+			row := replyRow(t, f)
+			require.NoError(t, db.Create(&row).Error)
+			read := func(version string, delivered, want bool) {
+				t.Helper()
+				_, ok, err := rec.LatestTextReply(t.Context(), m, m.OrganizationID, p.ModelID, version, p, f.Operation, func(_ context.Context, actual ai.InvocationRecord) (bool, error) {
+					return actual.InvocationID == f.InvocationID && delivered, nil
+				})
+				require.NoError(t, err)
+				require.Equal(t, want, ok)
+			}
+			read("registered", true, true)
+			read("registered", false, false)
+			read("replaced", true, false)
+			require.NoError(t, db.Exec("UPDATE ai_invocations SET outcome='failed'").Error)
+			read("registered", true, false)
+		})
+	}
 }
 
 func TestOwnedReplyRecheckOnlyIgnoresItsOwnActiveClaim(t *testing.T) {

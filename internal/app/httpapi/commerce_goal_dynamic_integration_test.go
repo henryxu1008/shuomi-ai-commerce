@@ -241,7 +241,7 @@ func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenant
 			witness[0].protocolOnly.Store(false)
 			platform.TextTests, err = q.NewOwnedCommerceActionTests(platform.ProjectID, ledger, keys, probe, docs)
 			require.NoError(t, err)
-			shared.RefreshCommerceDocuments(t.Context(), x.model, func(context.Context) bool { return true })
+			shared.RefreshCommerceDocuments(t.Context(), cred.OfficialOpenAIChannel, x.model, func(context.Context) bool { return true })
 		} else {
 			qualify(ai.CommerceActionTestAbility, "verified")
 		}

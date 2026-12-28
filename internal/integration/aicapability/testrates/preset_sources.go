@@ -265,6 +265,11 @@ func (c *Catalog) PublicModels(ctx context.Context, provider string, allow func(
 func (b *book) observeDetail(model string, digest [32]byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	for id, old := range b.commerceRows {
+		if (model == "" || model == id) && old.Detail != digest {
+			delete(b.commerceRows, id)
+		}
+	}
 	for id, old := range b.rows {
 		if old.Preset.Provider == "" && (model == "" || model == id) && old.Detail != digest {
 			delete(b.rows, id)
@@ -378,5 +383,6 @@ func (c *Catalog) resolvePreset(ctx context.Context, b *book, provider, model st
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.rows[model] = r
+	b.rememberCommerce(r, c.now())
 	return r, ""
 }

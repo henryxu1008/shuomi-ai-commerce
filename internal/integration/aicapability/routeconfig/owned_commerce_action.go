@@ -11,6 +11,7 @@ import (
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/testrates"
@@ -42,24 +43,41 @@ func (s *PlatformChannels) ownedCommerceActionTarget(ctx context.Context, org, c
 	if err != nil {
 		return t, err
 	}
-	if t.source != credential.OfficialMiniTemplate || t.meta.Provider != "openai" || t.meta.BaseURL != credential.OfficialOpenAIBaseURL || !t.meta.OwnedTextAccount() || !t.enterpriseOpenAI {
-		return textTestTarget{}, d.ErrNeedsConfiguration
-	}
 	t.ability = ai.CommerceActionTestAbility
+	if !t.enterpriseOpenAI {
+		t.ability = ai.CommerceActionTestAbilityV2
+	}
 	return t, nil
 }
 
-// A standalone enterprise-only deployment has no platform operator or
-// enterprise text publication. Only the current registered Responses route
-// can share the strict test. The separate fixed Mini route keeps its contract.
+// Only a known text inference route is eligible. An image-only registration
+// or a broker without a verifiable text tariff cannot dispatch this probe.
+func boundedCommerceProvider(channel string) string {
+	if channel == providerpreset.PlatformBailianTextSetup || channel == credential.EnterpriseBailianCatalog {
+		return "bailian"
+	}
+	if p, ok := providerpreset.PlatformTextProfile(channel); ok && p.SupportsBoundedCommerce() {
+		return p.BillingService
+	}
+	return ""
+}
+
+// The separate fixed Mini and legacy Responses registrations keep their
+// original scope. No directory or draft alone enables a platform action.
 func (p *TextTests) platformCommerceEnabled(t textTestTarget, at time.Time) bool {
 	m := t.meta
-	return p != nil && p.ownedCommerceProject != "" && p.ownedCommerceProject == p.cfg.Operator.Project &&
-		p.cfg.OpenAIEnterpriseText && p.cfg.EnterpriseRates && t.registeredScope && t.enterpriseOpenAI &&
-		t.source == "registered-text" && m.OrganizationID == credential.PlatformOwner && m.Provider == "openai" &&
-		m.Channel == credential.OfficialOpenAIChannel && m.BaseURL == credential.OfficialOpenAIBaseURL &&
-		m.Region == "global" && m.Enabled && m.KeyPresent && m == m.WithIdentity() &&
-		t.version != "" && t.version != d.NoRevision && t.registration > 0 && p.eligible(t, at) == ""
+	if p == nil || p.ownedCommerceProject == "" || p.ownedCommerceProject != p.cfg.Operator.Project ||
+		!p.cfg.EnterpriseRates || m.OrganizationID != credential.PlatformOwner || !m.Enabled || !m.KeyPresent || m != m.WithIdentity() ||
+		t.version == "" || t.version == d.NoRevision || t.registration < 1 || p.eligible(t, at) != "" {
+		return false
+	}
+	registered := t.source == "registered-text" && t.registeredScope
+	if m.Provider == "openai" {
+		return registered && t.enterpriseOpenAI && p.cfg.OpenAIEnterpriseText && m.Channel == credential.OfficialOpenAIChannel &&
+			m.BaseURL == credential.OfficialOpenAIBaseURL && m.Region == "global"
+	}
+	return p.cfg.unifiedAccount(m, at) && m.Provider == boundedCommerceProvider(m.Channel) &&
+		(registered && t.preset || m.Channel == providerpreset.PlatformBailianTextSetup && t.source == m.Channel)
 }
 
 func (s *PlatformChannels) platformCommerceTarget(ctx context.Context, conn, model string) (textTestTarget, error) {
@@ -85,6 +103,9 @@ func (s *PlatformChannels) platformCommerceConfiguration(ctx context.Context, co
 }
 
 func (p *TextTests) resolveOwnedCommerceAction(ctx context.Context, m credential.Metadata) (credential.Secret, error) {
+	if p.ownedCommerceProject != "" && m.Provider != "" && m.Provider == boundedCommerceProvider(m.Channel) {
+		return p.resolveOwned(ctx, m)
+	}
 	reader, ok := p.secrets.(interface {
 		ResolveOwnedText(context.Context, credential.Metadata) (credential.Secret, error)
 	})
@@ -94,19 +115,37 @@ func (p *TextTests) resolveOwnedCommerceAction(ctx context.Context, m credential
 	return reader.ResolveOwnedText(ctx, m)
 }
 
+func (t textTestTarget) commerceWire(snapshot string) (governed.PlatformTestWire, bool) {
+	m := t.meta
+	if m.Provider == "openai" {
+		return governed.NewOwnedCommerceProtocolTestWire(m.BaseURL, t.model, snapshot, t.ability)
+	}
+	if t.ability != ai.CommerceActionTestAbilityV2 || snapshot != t.model || m.Provider == "" || m.Provider != boundedCommerceProvider(m.Channel) {
+		return governed.PlatformTestWire{}, false
+	}
+	base := m.BaseURL
+	if m.OrganizationID != credential.PlatformOwner {
+		base = ownedInferenceBase(m)
+	}
+	return governed.NewBoundedCommerceTestWire(m.Provider, base, t.model, m.Channel)
+}
+
 func (p *TextTests) commerceActionQuote(t textTestTarget, key string, r testrates.Observation, op PlatformOpenAITextProbeOperator, owned bool) (textTestQuote, string) {
 	protocol, ok := ai.CommerceProtocolForAbility(t.ability)
 	if !ok {
 		return textTestQuote{}, "unsupported-protocol"
 	}
 	m := t.meta
-	q := textTestQuote{price: r.Price, currency: "USD", input: ai.CommerceActionTestInput, output: ai.CommerceActionTestOutput}
-	if p.ownedCommerceProject != op.Project || p.ownedCommerceProject == "" || r.Provider != "openai" || r.Model != t.model || r.EnterpriseMaxInput < q.input || r.ImageCandidate {
+	q := textTestQuote{price: r.Price, currency: describeTextAccount(m).Currency, input: ai.CommerceActionTestInput, output: ai.CommerceActionTestOutput}
+	if p.ownedCommerceProject != op.Project || p.ownedCommerceProject == "" || r.Provider != m.Provider || r.Model != t.model || r.EnterpriseMaxInput < q.input || r.ImageCandidate {
 		return q, "unsupported-protocol"
 	}
 	version, policy := ai.OwnedTextTestVersion, protocol.TestPolicy
 	if owned {
-		if m.OrganizationID != op.Organization || t.source != credential.OfficialMiniTemplate || !m.OwnedTextAccount() {
+		if m.OrganizationID != op.Organization || !m.OwnedTextAccount() ||
+			m.Provider == "openai" && (!t.enterpriseOpenAI || t.source != credential.OfficialMiniTemplate) ||
+			m.Provider != "openai" && (!p.cfg.OwnedText || !p.cfg.UnifiedText || t.source != m.Channel || p.cfg.Operator.Project != op.Project ||
+				time.Now().Before(p.cfg.From) || !time.Now().Before(p.cfg.Until)) {
 			return q, "unsupported-protocol"
 		}
 	} else if t.ability != ai.CommerceActionTestAbilityV2 || op != p.cfg.Operator || !p.platformCommerceEnabled(t, time.Now()) {
@@ -121,14 +160,15 @@ func (p *TextTests) commerceActionQuote(t textTestTarget, key string, r testrate
 	if snapshot == "" {
 		snapshot = t.model
 	}
-	if r.ConfirmedSnapshot == "" || r.ConfirmedSnapshot != snapshot || ai.TextTestLimit(m.Provider, snapshot) != ai.TextTestLimit(m.Provider, t.model) {
+	if m.Provider == "openai" && (r.ConfirmedSnapshot == "" || r.ConfirmedSnapshot != snapshot || ai.TextTestLimit(m.Provider, snapshot) != ai.TextTestLimit(m.Provider, t.model)) ||
+		m.Provider != "openai" && (r.Snapshot != "" || r.ConfirmedSnapshot != "" || !ownedTestEvidence(t, r).CommerceCapacity.CurrentAt(time.Now())) {
 		return q, "unsupported-protocol"
 	}
 	cost, ok := ai.TextTestCost(q.input, q.output, 0, r.Input, r.Output, r.Cached)
 	if !ok || cost <= 0 || cost > ai.TestAbilityLimit(m.Provider, t.model, t.ability) {
 		return q, "over-limit"
 	}
-	q.wire, ok = governed.NewOwnedCommerceProtocolTestWire(m.BaseURL, t.model, snapshot, t.ability)
+	q.wire, ok = t.commerceWire(snapshot)
 	if !ok {
 		return q, "unsupported-protocol"
 	}
@@ -183,17 +223,32 @@ func (s *PlatformChannels) currentCommerceReceipt(ctx context.Context, t textTes
 		model = q.PlatformCommerce
 	}
 	now := s.Catalog.now()
-	if model == nil || model.Template != t.source || model.InferenceSHA != t.meta.EndpointDigest || !q.ReplyOK || model.Snapshot == "" || now.Before(f.FinishedAt) {
+	inference := t.meta.EndpointDigest
+	if !platform {
+		inference = ownedInferenceSHA(t.meta)
+	}
+	if model == nil || model.Template != t.source || model.InferenceSHA != inference || !q.ReplyOK || model.Snapshot == "" || now.Before(f.FinishedAt) {
 		return zero, "", nil
 	}
-	if s.TextTests.rates.CommerceSnapshotChanged(t.model, model.CommerceCapacity.PublicModel, model.Snapshot) {
-		return zero, "", nil
+	usage := "openai-text-v1"
+	if t.enterpriseOpenAI {
+		if s.TextTests.rates.CommerceSnapshotChanged(t.model, model.CommerceCapacity.PublicModel, model.Snapshot) {
+			return zero, "", nil
+		}
+	} else {
+		cap := model.CommerceCapacity
+		if !cap.Bounded() || !cap.Valid() || cap.Provider != t.meta.Provider || cap.Channel != t.meta.Channel ||
+			cap.EndpointDigest != t.meta.EndpointDigest || cap.InferenceDigest != inference || cap.Snapshot != t.model ||
+			cap.Currency != describeTextAccount(t.meta).Currency || cap.SourceSHA != model.SourceSHA {
+			return zero, "", nil
+		}
+		usage = ai.ReferenceTextTotalsV1
 	}
-	wire, ok := governed.NewOwnedCommerceProtocolTestWire(t.meta.BaseURL, t.model, model.Snapshot, t.ability)
+	wire, ok := t.commerceWire(model.Snapshot)
 	if !ok || f.InputHash != wire.Digest() {
 		return zero, "", nil
 	}
-	raw, _ := json.Marshal([]any{t.meta.Reference, t.meta.EndpointDigest, t.registration, t.model, t.version, model.Snapshot, model.SourceSHA, protocol.Schema, fmt.Sprintf("%x", sha256.Sum256([]byte(protocol.Format))), "openai-text-v1", f.InputHash, f.FinishedAt.Unix(), f.InvocationID})
+	raw, _ := json.Marshal([]any{t.meta.Reference, t.meta.EndpointDigest, t.registration, t.model, t.version, model.Snapshot, model.SourceSHA, protocol.Schema, fmt.Sprintf("%x", sha256.Sum256([]byte(protocol.Format))), usage, f.InputHash, f.FinishedAt.Unix(), f.InvocationID})
 	return f, ai.ScopedCommandID("ability-", policy, t.meta.OrganizationID, t.meta.ConnectionID, string(raw)), nil
 }
 
@@ -206,7 +261,7 @@ func (s *PlatformChannels) commerceActionSelection(ctx context.Context, a ownedT
 	// A v2 failure or absence must not invalidate the independent v1 receipt.
 	// Prefer the latest contract only after the *whole* qualification is ready.
 	latest, err := s.commerceActionConfigurationForAbility(ctx, a, model, ai.CommerceActionTestAbilityV2)
-	if err != nil || latest.Ready {
+	if err != nil || latest.Ready || a.meta.Provider != "openai" {
 		return latest, latest.BoundEvidenceVersion != "", err
 	}
 	previous, err := s.commerceActionConfigurationForAbility(ctx, a, model, ai.CommerceActionTestAbility)
@@ -280,6 +335,11 @@ func (s *PlatformChannels) commerceTestQualification(ctx context.Context, t text
 	if t.ability == ai.CommerceActionTestAbilityV2 {
 		e.SchemaVersion = ai.CommerceDecisionSchemaV2
 	}
+	if cap.Bounded() {
+		// Business settlement uses ReferenceTextTotalsV1, even when the
+		// provider publishes a separate test-only cache discount.
+		e.CachedMicros = 0
+	}
 	if !e.Valid(s.Catalog.now()) {
 		return q, nil
 	}
@@ -304,7 +364,7 @@ func (c *SharedCatalog) CommerceActionChoices(ctx context.Context, org string) (
 		if reg.OrganizationID != org {
 			return nil, d.ErrUnavailable
 		}
-		if reg.Template != credential.OfficialMiniTemplate {
+		if reg.Template != credential.OfficialMiniTemplate && boundedCommerceProvider(reg.Template) == "" {
 			continue
 		}
 		a, err := s.readCommerceActionAccount(ctx, org, reg.ConnectionID)
@@ -364,12 +424,22 @@ func sameCommerceSnapshot(r testrates.Observation, model, snapshot string) bool 
 
 // Refresh only the public fields, never the selected identity or ledger.
 func projectCommerceFacts(e d.CommerceActionConfiguration, r testrates.Observation, at time.Time) (d.CommerceActionConfiguration, bool) {
-	if !e.Valid(at) || !sameCommerceSnapshot(r, e.Model, e.Capacity.Snapshot) || r.PublicModel != e.Capacity.PublicModel || r.Input > 1e12 || r.Output > 1e12 {
+	if !e.Valid(at) || r.Input > 1e12 || r.Output > 1e12 {
 		return d.CommerceActionConfiguration{}, false
 	}
 	original := e
-	e.Capacity = commerceCapacity(r, e.Capacity.Snapshot)
+	if cap := e.Capacity; cap.Bounded() {
+		e.Capacity = boundedCommerceTerms(cap.Provider, cap.Channel, e.Model, cap.EndpointDigest, cap.InferenceDigest, cap.Currency, r)
+	} else {
+		if !sameCommerceSnapshot(r, e.Model, cap.Snapshot) || r.PublicModel != cap.PublicModel {
+			return d.CommerceActionConfiguration{}, false
+		}
+		e.Capacity = commerceCapacity(r, cap.Snapshot)
+	}
 	e.PriceMaxInput, e.InputMicros, e.OutputMicros, e.CachedMicros = r.EnterpriseMaxInput, r.Input, r.Output, r.Cached
+	if e.Capacity.Bounded() {
+		e.CachedMicros = 0
+	}
 	// A cold restart with identical public terms must not invalidate a
 	// prepared send. Never lengthen an observation to recover an old quote.
 	if original.Capacity.CurrentAt(at) && e.Capacity.CurrentAt(at) && original.Capacity.ValidUntil <= e.Capacity.ValidUntil {
@@ -388,7 +458,11 @@ func (c *SharedCatalog) CommerceExecutionDocumentsCurrent(e d.CommerceActionConf
 		return d.CommerceActionConfiguration{}, "", false
 	}
 	rates, now := c.Platform.TextTests.rates, c.now()
-	r, ok := rates.CommerceObservation(e.Model, now)
+	provider := "openai"
+	if e.Capacity.Bounded() {
+		provider = e.Capacity.Provider
+	}
+	r, ok := rates.ProviderCommerceObservation(provider, e.Model, now)
 	if !ok {
 		return d.CommerceActionConfiguration{}, "", false
 	}
@@ -396,12 +470,19 @@ func (c *SharedCatalog) CommerceExecutionDocumentsCurrent(e d.CommerceActionConf
 	if !ok {
 		return d.CommerceActionConfiguration{}, "", false
 	}
+	if current.Capacity.Bounded() {
+		return current, "", true
+	}
 	guide, ok := rates.CommerceExecutionDocumentsCurrent(current.Model, current.Capacity, current.PriceMaxInput, current.InputMicros, current.OutputMicros, current.CachedMicros, now)
 	return current, guide, ok
 }
 
-func (c *SharedCatalog) RefreshCommerceDocuments(ctx context.Context, model string, allow func(context.Context) bool) {
-	if c != nil && c.Platform != nil && c.Platform.TextTests != nil && c.Platform.TextTests.rates != nil {
-		c.Platform.TextTests.rates.RefreshCommerceDocuments(ctx, model, allow)
+func (c *SharedCatalog) RefreshCommerceDocuments(ctx context.Context, channel, model string, allow func(context.Context) bool) {
+	provider := boundedCommerceProvider(channel)
+	if channel == credential.OfficialOpenAIChannel {
+		provider = "openai"
+	}
+	if provider != "" && c != nil && c.Platform != nil && c.Platform.TextTests != nil && c.Platform.TextTests.rates != nil {
+		c.Platform.TextTests.rates.RefreshProviderCommerceDocuments(ctx, provider, model, allow)
 	}
 }

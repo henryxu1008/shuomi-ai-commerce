@@ -62,6 +62,9 @@ func commerceCapacity(r testrates.Observation, snapshot string) ai.CommerceModel
 
 func ownedTestEvidence(t textTestTarget, r testrates.Observation) *ai.OwnedTextTestEvidence {
 	v := &ai.OwnedTextTestEvidence{Template: t.source, InferenceSHA: ownedInferenceSHA(t.meta), SourceSHA: ownedSourceDigest(r), MaxInput: r.EnterpriseMaxInput}
+	if t.meta.OrganizationID == credential.PlatformOwner {
+		v.InferenceSHA = t.meta.EndpointDigest
+	}
 	if t.enterpriseOpenAI {
 		v.Snapshot = r.Snapshot
 		if v.Snapshot == "" {
@@ -69,9 +72,29 @@ func ownedTestEvidence(t textTestTarget, r testrates.Observation) *ai.OwnedTextT
 		}
 	}
 	if ai.IsCommerceActionAbility(t.ability) {
-		v.CommerceCapacity = commerceCapacity(r, v.Snapshot)
+		if t.enterpriseOpenAI {
+			v.CommerceCapacity = commerceCapacity(r, v.Snapshot)
+		} else if t.ability == ai.CommerceActionTestAbilityV2 {
+			m := t.meta
+			v.Snapshot = t.model
+			v.CommerceCapacity = boundedCommerceTerms(m.Provider, m.Channel, t.model, m.EndpointDigest, v.InferenceSHA, describeTextAccount(m).Currency, r)
+		}
 	}
 	return v
+}
+
+// This is the existing text route's conservative spending envelope, never
+// an assertion that a provider published a fixed snapshot or context size.
+func boundedCommerceTerms(provider, channel, model, endpoint, inference, currency string, r testrates.Observation) ai.CommerceModelCapacity {
+	if r.Provider != provider || r.Model != model || r.Snapshot != "" || r.ConfirmedSnapshot != "" || r.ImageCandidate ||
+		r.Document == ([32]byte{}) || r.EnterpriseMaxInput < ai.CommerceActionTestInput {
+		return ai.CommerceModelCapacity{}
+	}
+	fact := ai.NewBoundedCommerceCapacity(provider, channel, model, endpoint, inference, currency, ownedSourceDigest(r), r.EnterpriseMaxInput, r.Until.Add(-time.Minute))
+	if !r.ValidBefore.IsZero() && r.ValidBefore.Unix() < fact.ValidUntil {
+		fact.ValidUntil = r.ValidBefore.Unix()
+	}
+	return fact
 }
 
 // The offer's lifetime bounds a manual test only. Enterprise usage is recorded

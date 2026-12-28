@@ -143,14 +143,15 @@ func (s *PlatformChannels) refreshCapabilities(ctx context.Context, next capabil
 					// Warm current or formerly classified text targets only.
 					return (h.Text || index.Models[id].Text) && s.TextTests.platformCommerceEnabled(t, time.Now()) && s.TextTests.ownedCommerceProject == s.ProjectID
 				}
-				return s.OwnedCommerceActionEnabled(t.meta.OrganizationID)
+				return s.OwnedCommerceActionEnabled(t.meta.OrganizationID) &&
+					(t.enterpriseOpenAI || (h.Text || index.Models[id].Text) && provider == boundedCommerceProvider(t.meta.Channel))
 			}
-			if (!changed || h.Text) && t.enterpriseOpenAI && eligible() {
+			if (!changed || h.Text) && eligible() {
 				current := func(ctx context.Context) bool {
 					return eligible() && allow(ctx, id)
 				}
-				s.TextTests.rates.RefreshCommerceDocuments(docs, id, current)
-				if _, ok := s.TextTests.rates.CommerceObservation(id, time.Now()); !ok {
+				s.TextTests.rates.RefreshProviderCommerceDocuments(docs, provider, id, current)
+				if _, ok := s.TextTests.rates.ProviderCommerceObservation(provider, id, time.Now()); !ok {
 					continue // retry missing terms on the shorter interval
 				}
 			}

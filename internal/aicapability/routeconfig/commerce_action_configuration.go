@@ -28,7 +28,7 @@ type CommerceActionConfiguration struct {
 // Keep its original observation intact so purpose and historical digests agree.
 func (e CommerceActionConfiguration) Valid(at time.Time) bool {
 	_, protocolOK := ai.CommerceProtocolForSchema(ai.CommerceEvidenceSchema(e.SchemaVersion))
-	return protocolOK && e.Capacity.Valid() && e.Capacity.ObservedAt <= at.Unix() && ValidFact(e.ReceiptProof, 128) && ValidFact(e.CredentialReference, 128) && credential.IsRegisteredConnection(e.ConnectionID) &&
+	return protocolOK && (!e.Capacity.Bounded() || e.SchemaVersion == ai.CommerceDecisionSchemaV2 && e.CachedMicros == 0 && e.PriceMaxInput >= e.Capacity.InputTokens) && e.Capacity.Valid() && e.Capacity.ObservedAt <= at.Unix() && ValidFact(e.ReceiptProof, 128) && ValidFact(e.CredentialReference, 128) && credential.IsRegisteredConnection(e.ConnectionID) &&
 		e.CredentialRevision > 0 && e.RegistrationRevision > 0 && ai.ValidRegisteredPlatformTextModel(e.Model) && ValidFact(e.ModelVersion, 79) &&
 		(e.Model == e.Capacity.PublicModel || e.Model == e.Capacity.Snapshot) && e.PriceMaxInput >= ai.CommerceActionTestInput && e.PriceMaxInput <= 1_000_000_000 && e.InputMicros > 0 && e.OutputMicros > 0 && e.CachedMicros >= 0 && e.CachedMicros <= e.InputMicros
 }
@@ -76,7 +76,7 @@ func validateCommerceActionConfiguration(org string, ref ModelBindingReference, 
 		return q, nil
 	}
 	e := q.CommerceConfiguration
-	if e == nil || !e.Valid(time.Now()) || e.Model != q.Model || CommerceActionReference(org, e.ConnectionID, e.Model, e.ModelVersion, e.CredentialReference, e.Capacity.Snapshot) != ref || q.ProfileVersion != e.ModelVersion || q.BoundEvidenceVersion != e.ReceiptProof {
+	if e == nil || !e.Valid(time.Now()) || e.Capacity.Bounded() && e.Capacity.Channel != q.Channel || e.Model != q.Model || CommerceActionReference(org, e.ConnectionID, e.Model, e.ModelVersion, e.CredentialReference, e.Capacity.Snapshot) != ref || q.ProfileVersion != e.ModelVersion || q.BoundEvidenceVersion != e.ReceiptProof {
 		return ModelQualification{}, ErrInvalid
 	}
 	return q, nil

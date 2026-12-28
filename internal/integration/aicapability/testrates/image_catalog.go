@@ -26,6 +26,7 @@ func (b *book) observeSchedule(provider, source string, digest [32]byte) {
 	text, ids := source == providerpreset.OfficialTextPriceURL(provider), source == publicIDSource(provider)
 	if text && b.digest != digest || ids && b.publicDetail != digest {
 		b.public, b.hints, b.candidates, b.freshUntil = nil, nil, nil, time.Time{}
+		b.commerceRows = nil
 	}
 	if text {
 		b.digest = digest

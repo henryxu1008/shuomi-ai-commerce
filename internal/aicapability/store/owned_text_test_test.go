@@ -8,6 +8,7 @@ import (
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	"github.com/stretchr/testify/require"
 )
 
@@ -20,6 +21,79 @@ func ownedTestFixture() ai.InvocationRecord {
 	p.TextTest.Owned = &ai.OwnedTextTestEvidence{Template: credential.OfficialMiniTemplate, InferenceSHA: p.EndpointSHA, Snapshot: f.ModelID, MaxInput: 272000, SourceSHA: strings.Repeat("a", 64)}
 	f.InvocationID = ai.OwnedTextTestInvocationID(f.TenantID, p.TextTest.RequestKey)
 	return f
+}
+
+func TestBoundedCommerceProofBindsExactAccountAndOrigin(t *testing.T) {
+	for _, owned := range []bool{false, true} {
+		for _, channel := range append(providerpreset.Templates(), providerpreset.PlatformBailianTextSetup, providerpreset.PlatformGRSaiTextSetup) {
+			d, ok := providerpreset.PlatformTextProfile(channel)
+			f := textTestFixture()
+			if owned {
+				f = ownedTestFixture()
+			}
+			f.ProviderID, f.ModelID, f.Currency = d.BillingService, "future-model", d.Currency
+			f.MaximumPromptTokens, f.MaximumCompletionTokens = ai.CommerceActionTestInput, ai.CommerceActionTestOutput
+			p := f.PlatformVerification
+			q := p.TextTest
+			q.Ability = ai.CommerceActionTestAbilityV2
+			endpoint, infer := d.BaseURL(), d.BaseURL()
+			template := "registered-text"
+			if !ok {
+				require.Equal(t, providerpreset.PlatformBailianTextSetup, channel)
+				f.ProviderID, f.Currency = "bailian", "CNY"
+				endpoint = credential.EnterpriseBailianCatalogBase("llm-test")
+				infer = credential.EnterpriseBailianInferenceBase(endpoint)
+				if owned {
+					channel = credential.EnterpriseBailianCatalog
+				} else {
+					endpoint = infer
+					template = channel
+				}
+			}
+			p.EndpointSHA = verificationSchemaDigest(endpoint)
+			e := &ai.OwnedTextTestEvidence{Template: template, InferenceSHA: verificationSchemaDigest(infer), Snapshot: f.ModelID, MaxInput: 32000, SourceSHA: strings.Repeat("c", 64)}
+			e.CommerceCapacity = ai.NewBoundedCommerceCapacity(f.ProviderID, channel, f.ModelID, p.EndpointSHA, e.InferenceSHA, f.Currency, e.SourceSHA, e.MaxInput, f.StartedAt)
+			if owned {
+				p.Account = ai.OwnedTextTestAccount(f.TenantID, f.ProviderID)
+				e.Template, q.Owned, f.PolicyVersion = channel, e, ai.OwnedCommerceActionTestPolicyV2
+			} else {
+				p.Account = ai.TextTestAccount(f.ProviderID)
+				q.PlatformCommerce, f.PolicyVersion = e, ai.PlatformCommerceActionTestPolicy
+			}
+			q.WorstMicros, ok = ai.TextTestCost(f.MaximumPromptTokens, f.MaximumCompletionTokens, 0, q.InputMicros, q.OutputMicros, q.CachedMicros)
+			require.True(t, ok)
+			if f.ProviderID != "bailian" && !d.SupportsBoundedCommerce() {
+				require.Error(t, validateTextTestUsage(f), channel)
+				continue
+			}
+			require.NoError(t, validateTextTestUsage(f), channel)
+			original := invocationRowFromRecord(f)
+			finishTextTest(&f)
+			q.InputCount = 0
+			row := invocationRowFromRecord(f)
+			require.True(t, samePointDispatchMetadata(original, row))
+			got, err := validateModelFact(row)
+			require.NoError(t, err)
+			require.Equal(t, f.PlatformVerification, got.PlatformVerification)
+			for _, mutate := range []func(){
+				func() { q.InputCount++ },
+				func() { q.Ability = ai.CommerceActionTestAbility },
+				func() { e.Template = "wrong-owner" },
+				func() { e.Snapshot = "wrong-model" },
+				func() { e.CommerceCapacity.Channel = "wrong-channel" },
+				func() { e.CommerceCapacity = ai.CommerceModelCapacity{} },
+				func() { e.InferenceSHA = strings.Repeat("a", 64) },
+				func() { f.MaximumCompletionTokens++ },
+				func() { f.PolicyVersion = "wrong-policy" },
+				func() { p.EndpointSHA = strings.Repeat("b", 64) },
+			} {
+				oldF, oldP, oldQ, oldE := f, *p, *q, *e
+				mutate()
+				require.Error(t, validateTextTestUsage(f), channel)
+				f, *p, *q, *e = oldF, oldP, oldQ, oldE
+			}
+		}
+	}
 }
 
 func TestStrictPlatformReceiptIsNotOwnedOrOrdinaryText(t *testing.T) {

@@ -99,7 +99,13 @@ func (s *PlatformChannels) ownedAccount(reg credential.Registration, m credentia
 }
 
 func (s *PlatformChannels) commerceActionAccount(reg credential.Registration, m credential.Metadata) bool {
-	return s.OwnedCommerceActionEnabled(m.OrganizationID) && reg.Template == credential.OfficialMiniTemplate && m.OwnedTextAccount() && m.Provider == "openai" && m.BaseURL == credential.OfficialOpenAIBaseURL && reg.Revision > 0 && reg.Matches(m)
+	if !s.OwnedCommerceActionEnabled(m.OrganizationID) || !m.OwnedTextAccount() {
+		return false
+	}
+	if m.Provider == "openai" {
+		return reg.Template == credential.OfficialMiniTemplate && m.BaseURL == credential.OfficialOpenAIBaseURL && reg.Revision > 0 && reg.Matches(m)
+	}
+	return m.Provider != "" && m.Provider == boundedCommerceProvider(m.Channel) && s.ownedAccount(reg, m, time.Now())
 }
 
 func (s *PlatformChannels) configurationAccount(reg credential.Registration, m credential.Metadata, now time.Time) bool {

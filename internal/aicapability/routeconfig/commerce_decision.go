@@ -10,6 +10,7 @@ import (
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 )
 
 // The catalog receives only the already-selected, currently admitted base. It
@@ -34,15 +35,23 @@ func (s *SharedModelService) qualifyCommerceDecision(ctx context.Context, org st
 	}
 	if q.Ready && q.CommerceConfiguration != nil {
 		e := *q.CommerceConfiguration
+		fx, fxVersion := base.CommerceFXMicros, base.CommerceFXVersion
 		plan := base.TextProfiles[string(ai.OperationAIWorkbenchChatPlan)]
 		// The proof contributes only the action contract. Everything identifying
 		// the payer and its spend limits comes from the opened Chat base.
 		q = base
 		if !platformCommerceBase(base) || !e.Valid(time.Now()) || e.SchemaVersion != ai.CommerceDecisionSchemaV2 ||
-			!ai.IsScopedCommandID("ability-", e.ReceiptProof) || e.Model != base.Model || e.ModelVersion != base.Reference.Version ||
+			!ai.IsScopedCommandID("ability-", e.ReceiptProof) || e.Model != base.Model || e.ModelVersion != base.CommerceRegistrationVersion() ||
 			e.ConnectionID != plan.ConnectionID || e.CredentialReference != plan.CredentialVersion || e.Capacity.Snapshot != base.Price.Model {
 			q.Ready, q.Reason = false, "MODEL_EVIDENCE_MISSING"
 			return q, nil
+		}
+		if c := e.Capacity; c.Bounded() {
+			if c.Provider != plan.ProviderID || c.EndpointDigest != plan.EndpointIdentityDigest || c.Channel != base.Price.Channel || c.Currency != base.Price.Currency {
+				q.Ready, q.Reason = false, "MODEL_EVIDENCE_MISSING"
+				return q, nil
+			}
+			q.CommerceFXMicros, q.CommerceFXVersion = fx, fxVersion
 		}
 		q.CommerceConfiguration = &e
 		q.PlainChatReady = false
@@ -59,10 +68,19 @@ func (s *SharedModelService) qualifyCommerceDecision(ctx context.Context, org st
 	return q, nil
 }
 
+// The platform Bailian draft owns the registration. Publishing its price
+// advances the binding revision independently of the tested draft.
+func (q ModelQualification) CommerceRegistrationVersion() string {
+	if q.Source == "platform" && q.Channel == providerpreset.PlatformBailianTextSetup {
+		return q.BoundEvidenceVersion
+	}
+	return q.Reference.Version
+}
+
 func platformCommerceBase(q ModelQualification) bool {
 	p := q.TextProfiles[string(ai.OperationAIWorkbenchChatPlan)]
 	return q.Source == "platform" && q.CredentialOwner == credential.PlatformOwner && q.OrganizationID != credential.PlatformOwner &&
-		p.PlatformOpenAIText() && p.ClientName == q.Reference.ID && p.ModelID == q.Model && p.OfficialTariff == q.Price
+		p.PlatformEnterpriseText() && p.ClientName == q.Reference.ID && p.ModelID == q.Model && p.OfficialTariff == q.Price
 }
 
 func actionSource(q ModelQualification) bool {
@@ -79,6 +97,9 @@ func currentCommerceDocuments(docs commerceExecutionDocuments, original Commerce
 	live, guide, ok := docs.CommerceExecutionDocumentsCurrent(original)
 	now := time.Now()
 	if !ok || !live.Valid(now) || !live.Capacity.CurrentAt(now) ||
+		live.Capacity.Version != original.Capacity.Version || live.Capacity.Provider != original.Capacity.Provider ||
+		live.Capacity.Channel != original.Capacity.Channel || live.Capacity.Currency != original.Capacity.Currency ||
+		live.Capacity.EndpointDigest != original.Capacity.EndpointDigest || live.Capacity.InferenceDigest != original.Capacity.InferenceDigest ||
 		live.Capacity.PublicModel != original.Capacity.PublicModel || live.Capacity.Snapshot != original.Capacity.Snapshot {
 		return CommerceActionConfiguration{}, "", false
 	}
@@ -111,7 +132,7 @@ func (s *SharedModelService) RefreshCommerceDecisionDocuments(ctx context.Contex
 	}
 	docs, ok := s.Catalog.(interface {
 		commerceExecutionDocuments
-		RefreshCommerceDocuments(context.Context, string, func(context.Context) bool)
+		RefreshCommerceDocuments(context.Context, string, string, func(context.Context) bool)
 	})
 	if !ok {
 		return ""
@@ -145,7 +166,7 @@ func (s *SharedModelService) RefreshCommerceDecisionDocuments(ctx context.Contex
 		_, _, fresh = currentCommerceDocuments(docs, *q.CommerceConfiguration)
 	}
 	if !fresh {
-		docs.RefreshCommerceDocuments(ctx, q.Model, func(check context.Context) bool {
+		docs.RefreshCommerceDocuments(ctx, q.Channel, q.Model, func(check context.Context) bool {
 			_, _, ok := stillSelected(check)
 			return ok
 		})
@@ -239,6 +260,14 @@ func (s *SharedModelService) CommerceDecisionRoute(ctx context.Context, org stri
 		// existing generic transport ceiling, not a new per-round time grant.
 		DeadlineBound: 2 * time.Minute,
 	}
+	if c := e.Capacity; c.Bounded() {
+		if guide != "" {
+			return q, "", ErrNeedsConfiguration
+		}
+		p.CommerceExecutionVersion = ai.CommerceExecutionBoundedV1
+		p.ProviderID, p.EndpointIdentityDigest, p.UsageMappingVersion = c.Provider, c.EndpointDigest, ai.ReferenceTextTotalsV1
+		p.AdapterKind, p.AdapterPolicyVersion = c.TextAdapter()
+	}
 	if q.Source == "platform" {
 		base := q.TextProfiles[string(ai.OperationAIWorkbenchChatPlan)]
 		if e.Capacity.Snapshot != q.Price.Model || e.InputMicros != q.Price.Rates.InputText || e.OutputMicros != q.Price.Rates.OutputText || e.CachedMicros != q.Price.Rates.CachedInputText {
@@ -248,6 +277,12 @@ func (s *SharedModelService) CommerceDecisionRoute(ctx context.Context, org stri
 		p.Currency, p.CostPricingVersion = base.Currency, base.CostPricingVersion
 		p.InputMicrosPerMillion, p.OutputMicrosPerMillion = base.InputMicrosPerMillion, base.OutputMicrosPerMillion
 		p.PlatformTextLimits = base.PlatformTextLimits
+		if e.Capacity.Bounded() {
+			p.CommerceFXMicros, p.CommerceFXVersion = q.CommerceFXMicros, q.CommerceFXVersion
+			if base.PlatformBailianShape() {
+				p.PlatformTextLimits = q.TextPurposeSpendLimits[string(ai.OperationAIWorkbenchChatPlan)]
+			}
+		}
 		p.MaximumPromptTokens = min(input, base.MaximumPromptTokens)
 		p.MaximumCompletionTokens = min(output, base.MaximumCompletionTokens)
 		p.MaximumInputBytes = min(p.MaximumInputBytes, base.MaximumInputBytes)

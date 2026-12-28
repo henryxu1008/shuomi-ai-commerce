@@ -194,36 +194,28 @@ func (s *PlatformChannels) buildTextDefinitions(org string, model d.PlatformText
 
 // Only the existing USD task budget needs FX. The point ledger prices actual
 // prompt and completion totals directly from the frozen native CNY tariff.
-func bindBailianCost(p *ai.ModelProfile, rows []d.PublishedFXRate, now time.Time) bool {
+func bindBailianCost(p *ai.ModelProfile, rows []d.PublishedFXRate, now time.Time) (d.PublishedFXRate, bool) {
 	var fx d.PublishedFXRate
 	for _, f := range rows {
 		if f.Currency != "USD" || now.Before(f.EffectiveFrom) || !now.Before(f.EffectiveUntil) {
 			continue
 		}
 		if fx.Version != "" {
-			return false
+			return fx, false
 		}
 		fx = f
 	}
-	n := fx.CNYMicrosPerCurrencyUnit
-	if n <= 0 || n > 1e12 || fx.Version == "" {
-		return false
+	in, out, ok := ai.CommerceUSDRates(p.OfficialTariff.Rates.InputText, p.OfficialTariff.Rates.OutputText, fx.CNYMicrosPerCurrencyUnit)
+	if !ok || fx.Version == "" {
+		return fx, false
 	}
-	ceil := func(v int64) int64 {
-		if v <= 0 || v > 1e12 {
-			return 0
-		}
-		return (v*1000000 + n - 1) / n
-	}
-	p.InputMicrosPerMillion = ceil(p.OfficialTariff.Rates.InputText)
-	p.OutputMicrosPerMillion = ceil(p.OfficialTariff.Rates.OutputText)
+	p.InputMicrosPerMillion, p.OutputMicrosPerMillion = in, out
+	p.CostPricingVersion = ai.CommerceCostVersion(p.ProviderID, p.ConnectionID, p.OfficialTariff.PriceVersion, fx.Version)
 	if p.AdapterPolicyVersion == ai.PlatformPresetTextPolicy {
-		p.CostPricingVersion = ai.ScopedCommandID("cost-", "preset-usd-budget-v1", p.ConnectionID, p.OfficialTariff.PriceVersion, fx.Version)
-		return p.PlatformPresetText()
+		return fx, p.PlatformPresetText()
 	}
-	p.CostPricingVersion = ai.ScopedCommandID("cost-", "bailian-usd-budget-v1", p.ConnectionID, p.OfficialTariff.PriceVersion, fx.Version)
 	if p.AdapterPolicyVersion == ai.SharedChatVisionPolicy {
-		return p.InputMicrosPerMillion > 0 && p.OutputMicrosPerMillion > 0
+		return fx, true
 	}
-	return p.PlatformBailianText()
+	return fx, p.PlatformBailianText()
 }

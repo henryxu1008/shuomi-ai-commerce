@@ -70,6 +70,8 @@ type ModelProfile struct {
 	MaximumInputBytes            int
 	MaximumOutputBytes           int
 	DeadlineBound                time.Duration
+	CommerceFXMicros             int64  `json:",omitempty"`
+	CommerceFXVersion            string `json:",omitempty"`
 }
 
 func validTextFact(value string, max int) bool {
@@ -96,6 +98,9 @@ func (p ModelProfile) IsConfirmedChatVerification() bool {
 // deployment file as a second source of customer prices. It cannot authorize
 // execution: Validate still requires the use-time published official tariff.
 func (p ModelProfile) ValidateShape() error {
+	if (p.CommerceFXMicros != 0 || p.CommerceFXVersion != "") && !(p.BoundedCommerceAction() && p.BillingMode == ModelPlatformPoints && p.OfficialTariff.Currency == "CNY") {
+		return ErrTextProfile
+	}
 	if p.OwnedCommerceAction != (OwnedCommerceActionEvidence{}) || p.CommerceExecutionVersion != "" || p.CommerceDecisionEvidence != "" || IsCommerceProtocolClaim(p.OutputSchemaVersion, p.PromptVersion) {
 		if !p.CommerceDecisionShape() {
 			return ErrTextProfile
@@ -114,7 +119,7 @@ func (p ModelProfile) ValidateShape() error {
 	} else if !p.ownedTextShape() && !p.CountedCommerceAction() {
 		return ErrTextProfile
 	}
-	if p.AdapterPolicyVersion != PlatformOpenAITextPolicy && p.AdapterPolicyVersion != PlatformPresetTextPolicy && p.PlatformTextLimits != (TextPurposeSpendLimits{}) {
+	if p.AdapterPolicyVersion != PlatformOpenAITextPolicy && p.AdapterPolicyVersion != PlatformPresetTextPolicy && !p.BoundedCommerceAction() && p.PlatformTextLimits != (TextPurposeSpendLimits{}) {
 		return ErrTextProfile
 	}
 	for _, value := range []string{
@@ -327,6 +332,9 @@ const (
 )
 
 func (p ModelProfile) CommerceDecisionShape() bool {
+	if p.CommerceExecutionVersion == CommerceExecutionBoundedV1 {
+		return p.BoundedCommerceAction()
+	}
 	return CommerceProtocolMatches(p.OutputSchemaVersion, p.PromptVersion) &&
 		p.AdapterPolicyVersion == PlatformOpenAITextPolicy &&
 		p.AdapterKind == "openai-responses" && p.ProviderID == "openai" && p.UsageMappingVersion == "openai-text-v1" &&
@@ -368,7 +376,7 @@ func quoteCommerceDecision(i TextInputIdentity) (TextQuote, error) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	if i.Operation != OperationCommerceGoalDecision || !p.CommerceDecisionShape() || p.Validate() != nil || b == nil ||
-		!validTextDigest(b.Qualification) || !validTextFact(i.AgentRunID, 128) || !validTextFact(i.OrganizationID, 128) ||
+		b.CommerceFXMicros != p.CommerceFXMicros || b.CommerceFXVersion != p.CommerceFXVersion || !validTextDigest(b.Qualification) || !validTextFact(i.AgentRunID, 128) || !validTextFact(i.OrganizationID, 128) ||
 		!validTextFact(i.ActorID, 128) || !validTextFact(i.MemberID, 128) || i.BusinessTaskID != "" || i.ModelPurpose != "" ||
 		i.DecisionFormat != "" || i.EstimateApproval != "" || i.TaskBinding != "" || i.TaskBudget != (TextTaskBudget{}) ||
 		i.ChatTextSkill || i.ChatPlainReply || i.DirectImagePlanning || i.ProductPlanning || i.ChatProjectStep || i.ChatGeneralProduct || i.ChatGeneralProductFacts ||
@@ -381,6 +389,11 @@ func quoteCommerceDecision(i TextInputIdentity) (TextQuote, error) {
 		return TextQuote{}, ErrTextProfile
 	}
 	protocol, _ := CommerceProtocolForSchema(p.OutputSchemaVersion)
+	system, format := i.System, json.RawMessage(protocol.Format)
+	bounded := p.BoundedCommerceAction()
+	if bounded {
+		system, format = BoundedCommerceSystem(system), nil
+	}
 	pd, _ := p.Digest()
 	// A fixed upper bound includes JSON escaping, the strict response schema,
 	// and SDK framing. Exact outgoing wire is independently bounded at handoff.
@@ -389,13 +402,13 @@ func quoteCommerceDecision(i TextInputIdentity) (TextQuote, error) {
 		Format                                          json.RawMessage
 		Grant                                           InvocationTaskBudget
 		Allocation                                      *TextBudgetRequest `json:",omitempty"`
-	}{i.OrganizationID, i.ActorID, i.MemberID, i.AgentRunID, pd, i.System, i.Prompt, json.RawMessage(protocol.Format), *b, allocation})
+	}{i.OrganizationID, i.ActorID, i.MemberID, i.AgentRunID, pd, system, i.Prompt, format, *b, allocation})
 	if err != nil {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	wireBound := int64(len(wire) + 1024)
 	paidCounted := counted && p.BillingMode == ModelPlatformPoints
-	if wireBound > int64(p.MaximumInputBytes) || !paidCounted && wireBound > p.MaximumPromptTokens {
+	if wireBound > int64(p.MaximumInputBytes) || (!paidCounted || bounded) && wireBound > p.MaximumPromptTokens {
 		return TextQuote{}, ErrTextInputLimit
 	}
 	// Preserve historical zero-allocation quotes exactly. For the new
@@ -405,7 +418,7 @@ func quoteCommerceDecision(i TextInputIdentity) (TextQuote, error) {
 	eff := EffectiveTextBudget{ContextInputTokens: p.MaximumPromptTokens, BillableInputTokens: p.MaximumPromptTokens, OutputTokens: p.MaximumCompletionTokens, WireBytes: wireBound}
 	if allocation != nil {
 		inputBound := wireBound
-		if paidCounted {
+		if paidCounted && !bounded {
 			// Wire size bounds the serialized bytes, not token consumption.
 			// The authoritative count must fit this independent allowance.
 			inputBound = min(inputBound, p.MaximumPromptTokens, allocation.TokensRemaining-16)
@@ -422,7 +435,7 @@ func quoteCommerceDecision(i TextInputIdentity) (TextQuote, error) {
 	hash := sha256.Sum256(wire)
 	q := TextQuote{ProfileDigest: pd, InputHash: hex.EncodeToString(hash[:]), BillingMode: p.BillingMode, Currency: p.Currency, MaximumTokens: eff.BillableInputTokens + eff.OutputTokens}
 	if p.BillingMode == ModelPlatformPoints {
-		if !p.PlatformOpenAIText() || b.MaxMicropoints <= 0 || p.OfficialTariff.Rates.CachedInputText > p.OfficialTariff.Rates.InputText {
+		if !p.PlatformEnterpriseText() || b.MaxMicropoints <= 0 || p.OfficialTariff.Rates.CachedInputText > p.OfficialTariff.Rates.InputText {
 			return TextQuote{}, ErrTextEnvelope
 		}
 		if counted {

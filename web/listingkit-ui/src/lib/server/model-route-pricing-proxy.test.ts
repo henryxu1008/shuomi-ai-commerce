@@ -187,6 +187,27 @@ it("keeps large classified platform lists readable without lifting detail limits
  expect(data.channels[63].modelAbilities).toHaveLength(32);
 });
 
+it.each([
+ ["bailian","enterprise-bailian-beijing-catalog-v1","CNY","https://llm-fixturebeijing.cn-beijing.maas.aliyuncs.com/api/v1"],
+ ["deepseek","deepseek-official-chat-v1","CNY","https://api.deepseek.com"],
+ ["anthropic","anthropic-official-messages-v1","USD","https://api.anthropic.com"],
+])("accepts action evidence on a registered %s text account",async(provider,template,currency,baseUrl)=>{
+ const organizationId="org-a",connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const channel={organizationId,connectionId,provider,channel:template,region:"cn-beijing",account:"default",
+  revision:"1",keyPresent:true,enabled:true,models:[],baseUrl,registration:{organizationId,connectionId,template,name:"demo",revision:"1"}};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const read=async(maxCostMicros:number)=>{
+  const textProviders={[connectionId]:{currency,maxCostMicros,revision:"draft",canRegister:true,commerceActionTestEnabled:true,
+   models:[{model:"future",version:"draft",credentialRevision:"1",ready:true,commerceActionVerified:true,commerceActionCurrent:true}]}};
+  fetch.mockResolvedValueOnce(Response.json({organizationId,channels:[channel],bindings:[],bindingTemplates:[],
+   canSave:true,canRename:true,canAttach:true,modelQueryTargets:null,textProviders}));
+  return (await proxyModelRoutePricing(request(undefined,{},"/managed-channels","GET"),"token","maintainer")).status;
+ };
+ const cap=currency==="USD"?10000:70000;
+ expect(await read(cap)).toBe(200);
+ expect(await read(cap+1)).toBe(502);
+});
+
 it("keeps a verified enterprise test separate from selection and public document readiness",async()=>{
  const organizationId="org-a",connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
  const channel={organizationId,connectionId,provider:"openai",channel:"openai-direct",region:"global",account:"default",

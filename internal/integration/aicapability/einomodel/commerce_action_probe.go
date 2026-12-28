@@ -6,10 +6,58 @@ import (
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	strict "sigs.k8s.io/json"
 )
 
 const commerceActionTestSystem = "Synthetic protocol verification. Choose exactly the requested action in the supplied schema. The observation and tool are fictitious. Do not execute a tool."
+
+// The compact description of the preparation branch leaves the fixed fixture
+// and the exact local v2 acceptance rule unchanged. The business request
+// carries the entire action schema and is quoted separately.
+const boundedCommerceTestSystem = `Synthetic test. Never execute tools. Return only one JSON object, no Markdown. Use exactly these keys:
+{"action":{"kind":"prepare","operation":{"id":string,"version":string},"args":{"title":string,"description":string,"brand":null,"attributes":[],"questions":[],"variants":[{"attributes":[{"name":string,"value":string}],"evidence":string,"sku":string,"priceSuggestion":null,"stockSuggestion":null or {"quantity":integer,"evidence":string}}]}}}
+Use one variant per row in order. Preserve evidence verbatim and distinguish zero from null.`
+
+const boundedTextFraming = 128
+
+// NewBoundedCommerceTestWire uses only previously registered text adapters.
+// No Count request or Responses fallback is possible for these protocols.
+func NewBoundedCommerceTestWire(provider, base, model, template string) (PlatformTestWire, bool) {
+	if !ai.ValidRegisteredPlatformTextModel(model) {
+		return PlatformTestWire{}, false
+	}
+	messages := []ai.PlainReplyMessage{{Role: "system", Content: boundedCommerceTestSystem}, {Role: "user", Content: commercePrepareTestPrompt}}
+	w := OpenAITextProbeWire{model: model, responseModel: model, output: ai.CommerceActionTestOutput, plain: true, ability: ai.CommerceActionTestAbilityV2, fixedVersion: ai.TextTestVersion}
+	if provider == credential.BailianResponsesProvider {
+		if template != providerpreset.PlatformBailianTextSetup && template != credential.EnterpriseBailianCatalog || base == "" || credential.BailianResponsesBaseURL(base) != base {
+			return PlatformTestWire{}, false
+		}
+		w.bailianEndpoint, w.bailianJSON = base, true
+		w.output -= ai.BailianPlainChatVerificationOutputTolerance
+		w.body = bailianJSONTestBody(model, w.output, messages)
+	} else {
+		p, ok := providerpreset.PlatformTextProfile(template)
+		if !ok || p.BillingService != provider || p.BaseURL() != base || !validPresetAdapter(AdapterKind(p.Protocol), provider, model) {
+			return PlatformTestWire{}, false
+		}
+		w.preset = template
+		w.body = presetTextBody(p, model, w.output, messages)
+	}
+	if len(w.body) == 0 || len(w.body)+boundedTextFraming > ai.CommerceActionTestInput {
+		return PlatformTestWire{}, false
+	}
+	w.digest = wireSHA(append([]byte(w.ability+"\x00"+template+"\x00"+base+"\x00"), w.body...))
+	return PlatformTestWire{wire: w}, true
+}
+
+func (w OpenAITextProbeWire) acceptsJSONTest(text string) bool {
+	if ai.IsCommerceActionAbility(w.ability) {
+		return exactCommerceActionTestReply(text, w.ability)
+	}
+	return exactPlatformTestReply(text)
+}
+
 const commerceActionTestPrompt = `{"tools":[{"id":"fixture.read","version":"v1"}],"observations":[{"callId":"fixture-observation","refs":["r1"]}],"goal":"Select fixture.read v1 with from.callId fixture-observation and refs containing exactly r1."}`
 const commerceActionTestExpected = `{"action":{"kind":"tool","tool":{"id":"fixture.read","version":"v1"},"from":{"callId":"fixture-observation","refs":["r1"]}}}`
 

@@ -59,7 +59,12 @@ export const managedChannels=z.strictObject({
   (c.registration?.template==="openai-mini-v1"||c.registration?.template===enterpriseBailianCatalogTemplate||isPresetRegistrationTemplate(c.registration?.template)||
    c.registration?.template==="grsai-product-image-v1"&&c.provider==="grsai"&&c.channel==="grsai-product-image"&&c.region==="global"&&c.baseUrl==="https://grsaiapi.com"&&p.currency==="CNY")&&
   // credentialRevision belongs to registration. A new test can verify the same draft after rotation.
-  c.enabled&&c.keyPresent&&(!p.canRegister||!c.readOnly)&&(!p.commerceActionTestEnabled||c.registration?.template==="openai-mini-v1"&&c.provider==="openai"&&p.currency==="USD")&&p.models.every(m=>BigInt(m.credentialRevision)<=BigInt(c.revision))))&&
+  c.enabled&&c.keyPresent&&(!p.canRegister||!c.readOnly)&&(!p.commerceActionTestEnabled||
+   p.maxCostMicros<=(p.currency==="USD"?10000:70000)&&(
+    c.registration?.template==="openai-mini-v1"&&c.provider==="openai"&&p.currency==="USD"||
+    c.registration?.template===enterpriseBailianCatalogTemplate&&c.provider==="bailian"&&p.currency==="CNY"||
+    isPresetRegistrationTemplate(c.registration?.template)&&c.channel===c.registration.template))&&
+  p.models.every(m=>BigInt(m.credentialRevision)<=BigInt(c.revision))))&&
  new Set(v.bailianDirectoryTargets?.map(t=>t.connectionId)).size===(v.bailianDirectoryTargets?.length??0)&&
  (v.bailianDirectoryTargets??[]).every(t=>v.channels.some(c=>c.connectionId===t.connectionId&&c.revision===t.revision&&
   c.channel===enterpriseBailianCatalogTemplate&&c.enabled&&c.keyPresent))&&

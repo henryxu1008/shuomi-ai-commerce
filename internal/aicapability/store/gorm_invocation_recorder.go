@@ -513,7 +513,11 @@ func validateUsage(record aicapability.InvocationRecord) error {
 			}
 		case record.Outcome == aicapability.InvocationSucceeded || record.Outcome == aicapability.InvocationUsageObservedFailed:
 			u := record.BillableUsage
-			if !record.UsageKnown || u == nil || u.MappingVersion != "openai-text-v1" || u.InputImage != 0 || u.OutputImage != 0 ||
+			mapping := record.OfficialTariff.UsageVersion
+			if record.BillingMode == aicapability.ModelUsageOnly {
+				mapping = record.PolicyVersion
+			}
+			if !record.UsageKnown || u == nil || u.MappingVersion != mapping || u.InputImage != 0 || u.OutputImage != 0 ||
 				u.OutputImageItems != 0 || record.FinishedAt.Before(record.StartedAt) || record.OutputHash == "" {
 				return aicapability.ErrInvalidInvocationUsage
 			}

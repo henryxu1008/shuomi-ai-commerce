@@ -27,8 +27,8 @@ func validTextTestIdentity(f ai.InvocationRecord) bool {
 	}
 	q := p.TextTest
 	if e := q.PlatformCommerce; e != nil {
-		if q.Owned != nil || q.Ability != ai.CommerceActionTestAbilityV2 || f.ProviderID != "openai" ||
-			f.PolicyVersion != ai.PlatformCommerceActionTestPolicy || e.Template != "registered-text" ||
+		if q.Owned != nil || q.Ability != ai.CommerceActionTestAbilityV2 ||
+			f.PolicyVersion != ai.PlatformCommerceActionTestPolicy || f.ProviderID == "openai" && e.Template != "registered-text" ||
 			e.InferenceSHA != p.EndpointSHA || !ai.ValidRegisteredPlatformTextModel(e.Snapshot) ||
 			ai.TextTestLimit(f.ProviderID, e.Snapshot) != ai.TextTestLimit(f.ProviderID, f.ModelID) ||
 			!validTestModelEvidence(f, e, ai.PlatformCommerceActionTestPolicy) {
@@ -99,6 +99,10 @@ func validTextTestIdentity(f ai.InvocationRecord) bool {
 	worst, ok := ai.TextTestCost(f.MaximumPromptTokens, f.MaximumCompletionTokens, 0, q.InputMicros, q.OutputMicros, q.CachedMicros)
 	if !ok || worst <= 0 || worst != q.WorstMicros || worst > limit {
 		return false
+	}
+	if f.ProviderID != "openai" && ai.IsCommerceActionAbility(q.Ability) {
+		return q.Ability == ai.CommerceActionTestAbilityV2 && (q.Owned != nil || q.PlatformCommerce != nil) &&
+			f.MaximumPromptTokens == ai.CommerceActionTestInput && f.MaximumCompletionTokens == ai.CommerceActionTestOutput && q.InputCount == 0
 	}
 	switch f.ProviderID {
 	case "openai":

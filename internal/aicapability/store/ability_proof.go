@@ -90,6 +90,15 @@ func (r *GormInvocationRecorder) abilityProof(ctx context.Context, m cred.Metada
 	if q.Project != project || q.Ability != ability || q.CredentialRevision != m.Revision || q.RegistrationRevision != registration || (q.Owned != nil) != owned {
 		return empty, false, nil
 	}
+	if ability == ai.CommerceActionTestAbilityV2 && m.Provider != "openai" {
+		e := q.PlatformCommerce
+		if owned {
+			e = q.Owned
+		}
+		if e == nil || e.CommerceCapacity.Channel != m.Channel {
+			return empty, false, nil
+		}
+	}
 	if owned && m.Provider == "bailian" {
 		base := cred.EnterpriseBailianInferenceBase(m.BaseURL)
 		if base == "" || q.Owned.InferenceSHA != verificationSchemaDigest(base) {

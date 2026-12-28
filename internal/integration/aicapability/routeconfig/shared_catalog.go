@@ -512,9 +512,13 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 			}
 			if paidBailian || paidPreset && price.Currency == "CNY" {
 				p.OfficialTariff = price
-				if !bindBailianCost(&p, costFX, now) || !governed.ValidRouteProfile(p, aicapability.Operation(def.Scope.Capability)) {
+				fx, ok := bindBailianCost(&p, costFX, now)
+				if !ok || !governed.ValidRouteProfile(p, aicapability.Operation(def.Scope.Capability)) {
 					q.Reason = "PRICE_OR_FX_NOT_APPLICABLE"
 					return q, nil
+				}
+				if def.Scope.Capability == string(aicapability.OperationAIWorkbenchChatPlan) {
+					q.CommerceFXMicros, q.CommerceFXVersion = fx.CNYMicrosPerCurrencyUnit, fx.Version
 				}
 				def.Text.Profile = p
 			}

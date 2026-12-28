@@ -101,7 +101,8 @@ func (c *SharedCatalog) QualifyCommerceDecision(ctx context.Context, org string,
 	if q.Source == "platform" && c.Platform != nil && c.Platform.OwnedCommerceActionEnabled(org) &&
 		c.PurposeEnabled != nil && c.PurposeEnabled(org, ai.OperationCommerceGoalDecision) && !c.commerceDecisionEnabled(org) {
 		plan := q.TextProfiles[string(ai.OperationAIWorkbenchChatPlan)]
-		if q.CredentialOwner != credential.PlatformOwner || !plan.PlatformOpenAIText() || plan.ClientName != q.Reference.ID || plan.ModelID != q.Model || plan.OfficialTariff != q.Price {
+		if q.CredentialOwner != credential.PlatformOwner || !(plan.PlatformOpenAIText() || plan.PlatformBailianText() || plan.PlatformPresetText()) ||
+			plan.ClientName != q.Reference.ID || plan.ModelID != q.Model || plan.OfficialTariff != q.Price {
 			return deny("OPEN_CONSUMER_MISSING")
 		}
 		proof, err := c.Platform.platformCommerceConfiguration(ctx, plan.ConnectionID, q.Model)
@@ -111,7 +112,8 @@ func (c *SharedCatalog) QualifyCommerceDecision(ctx context.Context, org string,
 		if err != nil {
 			return d.ModelQualification{}, err
 		}
-		if proof.OrganizationID != credential.PlatformOwner || proof.CredentialOwner != credential.PlatformOwner || proof.Source != "platform" || proof.Reference != q.Reference || proof.Model != q.Model {
+		if proof.OrganizationID != credential.PlatformOwner || proof.CredentialOwner != credential.PlatformOwner || proof.Source != "platform" ||
+			proof.Reference.ID != q.Reference.ID || proof.Reference.Version != q.CommerceRegistrationVersion() || proof.Model != q.Model || proof.Channel != q.Channel {
 			return deny("MODEL_EVIDENCE_MISSING")
 		}
 		if !proof.Ready || proof.CommerceConfiguration == nil {
