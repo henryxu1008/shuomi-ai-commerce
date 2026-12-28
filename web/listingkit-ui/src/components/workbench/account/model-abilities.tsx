@@ -8,6 +8,7 @@ import {Button} from "@/components/ui/button";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
 import {abilitiesReply,abilityLabels,formatImageTokenRates,formatPresetImagePrice,formatTextRate,imageSpendStopped,isOwnedAbilityReply,matchesPublication,type AbilitiesReply,type AbilityItem,type PublishAbility} from "@/lib/contracts/model-abilities";
 import {formatCurrencyMicros} from "@/lib/contracts/model-route-pricing";
+import {temporaryReadFailure} from "./model-workspace-data";
 import {AccountDialog} from "./account-dialog";
 import {PlatformTextTest,type TestStep} from "./platform-text-test";
 import {matchesCategory,type ModelCategory} from "./model-category";
@@ -23,7 +24,7 @@ type Target={
  renderAccess?:(state:AccessSelection)=>ReactNode;
 };
 type Props=Target&{
- children:ReactNode;heading?:ReactNode;category?:ModelCategory;canChoose?:boolean;
+ children:ReactNode|((checking:boolean,retry?:()=>void)=>ReactNode);heading?:ReactNode;category?:ModelCategory;canChoose?:boolean;
  textStep?:TestStep;commerceStep?:TestStep;automaticPriceOnly?:boolean;
  onBusyChange?:(busy:boolean)=>void;
  refreshModel:()=>Promise<boolean|"advanced">;
@@ -127,16 +128,19 @@ export function ModelAbilities({children,heading,category="all",textStep,commerc
   return ()=>onBusyChange(false);
  },[editing,onBusyChange]);
  const [notice,setNotice]=useState<{ability:AbilityItem["ability"];message:string}>();
- const busy=disabled||query.isFetching||query.isPlaceholderData;
+ const busy=disabled||query.fetchStatus!=="idle"||query.isPlaceholderData;
+ const selected=category==="unknown"?"all":category;
+ // Only keep the form for the same authorized text detail. Never offer tests
+ // or publication from the previous response while the read is unconfirmed.
+ const retainText=owned&&typeof children==="function"&&query.data?.text&&temporaryReadFailure(query.error)&&matchesCategory(["text"],selected);
  if(!data)return <>
   {heading}
   <div className={css.block}>
    {query.isError?<><p role="alert">未能核对该型号的能力，请确认账号和权限后重试。</p>
     <Button size="sm" variant="outline" disabled={busy} onClick={()=>void refresh()}>重新读取能力</Button></>:<p role="status">正在读取型号能力…</p>}
   </div>
+  {retainText&&<section key="text" aria-label="文本生成">{children(true,()=>void refresh())}</section>}
  </>;
- // An unclassified registration can still be checked against the authorized detail.
- const selected=category==="unknown"?"all":category;
  const showText=data.text&&matchesCategory(["text"],selected);
  const rows=data.abilities.filter(row=>matchesCategory([row.ability],selected));
  // Filtering changes the detail cards, never the checks bound to this model.
@@ -164,10 +168,10 @@ export function ModelAbilities({children,heading,category="all",textStep,commerc
   </div>
   {showText&&owned&&data.textPricePending&&<p role="status" className={css.block}>文字回复已通过，参考价待恢复。</p>}
   {showText&&owned&&data.textRate&&<p className={css.block}>文字参考价 · {formatTextRate(data.textRate)}</p>}
-  {showText&&(!data.abilities.length&&!data.priceUnavailable?children:<section aria-label="文本生成">
-   <div className={css.title}>文本生成</div>
-   {children}
-  </section>)}
+  {showText&&<section key="text" aria-label="文本生成">
+   {(!!data.abilities.length||data.priceUnavailable)&&<div className={css.title}>文本生成</div>}
+   {typeof children==="function"?children(busy):children}
+  </section>}
   {target.provider==="grsai"&&rows.some(row=>row.presetPrice)&&<p className={css.block}>GRSai 每 2 万积分折合 1 元，实际套餐差额由{owned?"企业":"平台"}承担。</p>}
   {data.priceUnavailable&&<p role="status" className={css.block}>暂时无法读取服务商的公开价格资料。请稍后重试，持续失败请联系管理员核对网络和服务地址。</p>}
   {!query.isPlaceholderData&&!data.priceUnavailable&&!showText&&!rows.length&&<p className={css.block}>{data.text||data.abilities.length?"暂未确认此分类的能力，请切换到「全部模型」核对。":"暂未确认可测试的能力。请重新读取参考价，或在提供方账号中更新型号目录。"}</p>}

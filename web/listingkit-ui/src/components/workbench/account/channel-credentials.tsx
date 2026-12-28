@@ -11,6 +11,7 @@ import type { ModelOption } from "@/lib/contracts/model-route-pricing";
 import {AccountDialog} from "./account-dialog";
 import {ChannelModelQuery} from "./channel-model-query";
 import type {ProviderWorkspaceRoute} from "./provider-workspace-route";
+import {temporaryReadFailure} from "./model-workspace-data";
 import {ManagedModelChannels} from "./managed-model-channels";
 import styles from "./model-route-pricing.module.css";
 
@@ -49,7 +50,7 @@ function ChannelCredentialsContent({scope,testMemberId,focusModel,disabled=false
  const active=useRef(true),running=useRef(false),controller=useRef<AbortController|null>(null);
  useEffect(()=>{active.current=true;return()=>{active.current=false;controller.current?.abort()}},[]);
  const intent=pending.command,scopeMatches=!intent||intent.userId===scope.userId&&intent.organizationId===scope.organizationId;
- const locked=disabled||busy||!pending.ready||!!intent||pending.error||!scopeMatches||query.isFetching;
+ const locked=disabled||busy||!pending.ready||!!intent||pending.error||!scopeMatches||query.fetchStatus!=="idle";
  const heading=useRef<HTMLHeadingElement>(null);
  const target=useRef<HTMLHeadingElement>(null);
  const matches=focusModel&&!query.isError?query.data?.connections.filter(connection=>connection.models.some(model=>
@@ -100,12 +101,14 @@ function ChannelCredentialsContent({scope,testMemberId,focusModel,disabled=false
  }
  // Self-service connections have their own detail page. Keep manually provisioned
  // credentials accessible without duplicating the account list and its actions.
+ const [choosingDefault,setChoosingDefault]=useState(false);
  const provisioned=query.data?.connections.filter(item=>!directoryOrganization||!item.registration)??[];
  const showProvisioned=!directoryOrganization||(!providerRoute||providerRoute.location.step==="list")&&provisioned.length>0;
  return <>
-  {manageChannelsMemberId&&!unconfirmed&&<ManagedModelChannels activeChannelId={activeChannelId} canEditKeys={canManageKeys&&query.isSuccess&&query.data.canManage} scope={scope} memberId={manageChannelsMemberId}
+  {manageChannelsMemberId&&(!unconfirmed||choosingDefault)&&<ManagedModelChannels onChoosingDefault={setChoosingDefault} activeChannelId={activeChannelId} canEditKeys={canManageKeys&&query.isSuccess&&query.data.canManage} scope={scope} memberId={manageChannelsMemberId}
    testMemberId={canManageKeys&&query.isSuccess?testMemberId:undefined}
-   providerWorkspace={providerWorkspace} providerRoute={providerRoute} directoryOrganization={directoryOrganization} searchHref={searchHref} focusModelId={focusModel?.reference.id} blocked={locked||!!dialog} onSelect={onSelectModel} onSaved={()=>onSaved?onSaved():query.refetch()}
+   retryConnection={canManageKeys&&query.data?.canManage&&testMemberId===manageChannelsMemberId&&temporaryReadFailure(query.error)?()=>void query.refetch():undefined}
+   providerWorkspace={providerWorkspace} providerRoute={providerRoute} directoryOrganization={directoryOrganization} searchHref={searchHref} focusModelId={focusModel?.reference.id} blocked={locked||unconfirmed||!!dialog} onSelect={onSelectModel} onSaved={()=>onSaved?onSaved():query.refetch()}
    onCredentials={(connection,action,onKeySaved)=>{if(canManageKeys&&query.data?.canManage)setDialog({connection,action,onKeySaved})}} />}
   {!unconfirmed&&canManageKeys&&!providerWorkspace&&(query.isError||showProvisioned)&&<Card data-service-credentials="" className={styles.panel}><h2 ref={heading} tabIndex={-1}>{directoryOrganization?"其他服务密钥":"服务密钥"}</h2><p>一份服务密钥可供多个模型共用。保存时不会调用模型或扣点。</p>
    {query.isPending?<p>正在读取渠道连接…</p>:query.isError?<p role="alert">渠道连接读取失败，暂不可保存。</p>:<>

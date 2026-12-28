@@ -1,9 +1,9 @@
 "use client";
 
-import {useEffect,useMemo,useRef,useState} from "react";
+import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {useDeferredModelCategories} from "./model-abilities";
 import {useModelPriceRecovery} from "./use-model-price-recovery";
-import {useManagedChannels} from "./model-workspace-data";
+import {temporaryReadFailure,useManagedChannels} from "./model-workspace-data";
 import Link from "next/link";
 import {ArrowLeft,PencilLine} from "lucide-react";
 import {Button} from "@/components/ui/button";
@@ -35,7 +35,7 @@ const names={"openai-mini-v1":"OpenAI 官方","openai-compatible-mini-v1":"OpenA
 type Props={
  scope:ModelRouteScope;
  memberId:string;
- testMemberId?:string;
+ testMemberId?:string;onChoosingDefault?:(active:boolean)=>void;retryConnection?:()=>void;
  focusModelId?:string;
  providerWorkspace?:boolean;
  activeChannelId?:string;
@@ -49,7 +49,7 @@ type Props={
  onSelect?:(channel:ManagedConnection,reference:{id:string;version:string})=>void;
 };
 
-export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,providerWorkspace=false,activeChannelId,canEditKeys=true,providerRoute,directoryOrganization,searchHref,blocked,onSaved,onCredentials,onSelect}:Props){
+export function ManagedModelChannels({scope,memberId,testMemberId,retryConnection,onChoosingDefault,focusModelId,providerWorkspace=false,activeChannelId,canEditKeys=true,providerRoute,directoryOrganization,searchHref,blocked,onSaved,onCredentials,onSelect}:Props){
  const query=useManagedChannels(scope,!blocked);
  const pending=useResourcePending({expectedUserId:scope.userId,expectedOrganizationId:scope.organizationId},
   ["model-route-pricing","managed-channels",memberId],managedChannelPending,{storage:"session",maxLength:2048});
@@ -73,7 +73,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
  const keyInput=useRef<HTMLInputElement>(null);
  const intent=pending.command;
  const canReconcile=!!intent&&intent.memberId===memberId&&intent.organizationId===scope.organizationId&&intent.userId===scope.userId;
- const commandBlocked=blocked||busy||!pending.ready||!!intent||pending.error||query.isFetching||query.isError;
+ const commandBlocked=blocked||busy||!pending.ready||!!intent||pending.error||query.fetchStatus!=="idle"||query.isError;
  const channels=query.data?.channels??[];
  const focused=channels.find(channel=>channel.models.some(model=>model.id===focusModelId));
  const route=providerRoute?.location;
@@ -83,13 +83,22 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
  const canReadModels=!!memberId&&testMemberId===memberId&&canEditKeys&&!query.isError;
  const [testing,setTesting]=useState(false);
  const [choosingDefault,setChoosingDefault]=useState(false);
+ const trackDefault=useCallback((active:boolean)=>{
+  setChoosingDefault(active);
+  onChoosingDefault?.(active);
+ },[onChoosingDefault]);
  const work=useMemo(()=>query.data?.channels.map(connection=>({
   connection,pendingAbilityPrices:query.data?.textProviders?.[connection.connectionId]?.pendingAbilityPrices,
  })),[query.data]);
  const recovery=useModelPriceRecovery(scope,memberId,"enterprise",work,
   canReadModels&&!commandBlocked&&!testing&&!choosingDefault&&!dialog&&!confirmDetach&&!freshKey&&
   (!route||route.step==="list"||route.step==="detail"&&!!selectedChannel),()=>{void query.refetch()});
- const locked=commandBlocked||recovery.busy;
+ // Keep only the existing disabled editor through temporary errors. Never use
+ // this path for initial loads, authorization failures or background recovery.
+ const retryList=temporaryReadFailure(query.error)?()=>void query.refetch():undefined;
+ const retainDraft=choosingDefault&&!!query.data&&(!query.isError||!!retryList)&&
+  (!!retryConnection||canEditKeys&&testMemberId===memberId&&!!retryList);
+ const locked=commandBlocked||recovery.busy||retainDraft;
  function selectChannel(id:string,onboarding=false) {
   if(onboarding)setCategory("all");
   setSelected(id);setCreated(onboarding?id:undefined);
@@ -210,7 +219,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
  const activeBinding=query.data?.bindings.find(binding=>binding.enabled&&binding.connectionId===selectedChannel?.connectionId);
  const queryTarget=query.data?.modelQueryTargets?.find(target=>target.connectionId===selectedChannel?.connectionId);
  const isBailian=selectedChannel?.registration?.template===enterpriseBailianCatalogTemplate;
- const textProviders=canReadModels?query.data?.textProviders:undefined;
+ const textProviders=canReadModels||retainDraft?query.data?.textProviders:undefined;
  const modelInventory=canReadModels?query.data?.modelInventory:undefined;
  const view=selectedChannel&&enterpriseCategoryView(selectedChannel,query.data?.bindings??[],textProviders?.[selectedChannel.connectionId],modelInventory?.[selectedChannel.connectionId]);
  const textProvider=view?.provider;
@@ -276,7 +285,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
        state:ready?(onSelect?"可选用":"已核验 · 由企业配置人选用"):status?"已登记 · 暂不可选":"已登记"};
      })}/>;
  const textModels=selectedChannel&&textProvider&&<EnterpriseTextModels
-  category={category} onCategoryChange={setCategory} onBusyChange={setTesting} onChoosingDefault={setChoosingDefault}
+  category={category} onCategoryChange={setCategory} onBusyChange={setTesting} onChoosingDefault={trackDefault} retryRead={retainDraft?retryConnection??retryList:undefined}
   key={JSON.stringify([scope,memberId,selectedChannel.connectionId,selectedChannel.revision])}
   scope={scope} member={memberId} connection={selectedChannel} provider={textProvider} canSelect={!!onSelect} disabled={locked}
   consumeFreshKey={freshKey?.connectionId===selectedChannel.connectionId&&freshKey.member===memberId&&freshKey.revision===selectedChannel.revision?
@@ -342,7 +351,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
  </>:legacyDetails;
  return <>
   <DetailFrame className={providerRoute||providerWorkspace?providerStyles.detailFrame:styles.panel}>
-   {providerWorkspace?query.isPending?<p role="status">正在读取企业渠道…</p>:query.isError?
+   {providerWorkspace?query.isPending?<p role="status">正在读取企业渠道…</p>:query.isError&&!retainDraft?
     <Card className={styles.panel}><p role="alert">暂时无法读取企业渠道。</p><Button variant="outline" onClick={()=>void query.refetch()}>重新读取</Button></Card>:
     <ProviderModelWorkspace channels={channels} channel={selectedChannel} textProvider={textProvider} inventoryCount={inventory?.length} model={textTemplate&&activeBinding&&!preset?openAIQueryModel:undefined}
      missing={!!activeChannelId&&!selectedChannel} ready={query.data?.bindingReadiness?selectable:undefined} tools={tools} blocked={locked}

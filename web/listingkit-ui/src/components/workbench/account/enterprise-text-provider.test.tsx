@@ -1,10 +1,19 @@
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
-import {act,cleanup,render,screen,waitFor} from "@testing-library/react";
+import {act,cleanup,render,screen,waitFor,within} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
 import {ManagedModelChannels} from "./managed-model-channels";
 import {ProviderSelectionAvailability} from "./enterprise-text-models";
+import {ModelRoutePricingPage} from "./model-route-pricing";
 import {managedChannels} from "@/lib/contracts/managed-model-channels";
+
+let contextError:{status:number}|null=null;
+const retryContext=vi.fn();
+vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>({
+ permissions:["workbench.agent.configure","workbench.ai.credentials.manage","workbench.ai.channels.manage","workbench.ai.connection.test"],
+ roles:[],user:{id:scope.userId},effectiveOrganization:{id:organizationId,name:"企业甲"},effectiveMemberId:memberId,
+ registerOrganizationSwitchGuard:()=>()=>{},isLoading:false,isSwitching:false,error:contextError,retry:retryContext,blockingError:null,selectionRequired:false,
+})}));
 
 const scope={organizationId:"org-a",userId:"operator"},memberId="member";
 const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",organizationId=scope.organizationId;
@@ -22,7 +31,7 @@ beforeEach(()=>{
  Object.defineProperty(navigator,"locks",{configurable:true,value:{request:async(name:string,options:unknown,run:(lock:object)=>Promise<void>)=>run({name})}});
 });
 afterEach(()=>{
- cleanup();clients.splice(0).forEach(client=>client.clear());localStorage.clear();sessionStorage.clear();
+ contextError=null;retryContext.mockReset();cleanup();clients.splice(0).forEach(client=>client.clear());localStorage.clear();sessionStorage.clear();
  Reflect.deleteProperty(navigator,"locks");vi.unstubAllGlobals();
 });
 it("keeps the draft version on rotation and uses current proof only on an enabled managed account",()=>{
@@ -629,4 +638,89 @@ it("drops an obsolete category after a successful empty detail response",async()
  await waitFor(()=>expect(screen.getByRole("button",{name:"类型待确认"})).toHaveTextContent("类型待确认1"));
  expect(screen.getByRole("button",{name:"图片生成"})).toHaveTextContent("图片生成0");
  expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
+});
+
+it.each(["/managed-channels","/connections","/enterprise","/enterprise/text-choice","/abilities","retry-list","retry-choice","retry-accounts","retry-settings","retry-abilities","retry-context","revoke","revoke-choice","new-price"])("keeps the owned default draft during stale reconnect reads of %s",async slow=>{
+ const client=new QueryClient({defaultOptions:{queries:{staleTime:30_000,retry:false}}});clients.push(client);
+ const user=userEvent.setup(),hold=Promise.withResolvers<void>();
+ const option={model,category:"text",source:"enterprise",billingMode:"usage_only",channel:"openai-direct",channelName:"官方账号",
+  reference:{id:"um-a",version:"owned-v1-"+connectionId+"."+entry.version},ready:true,quote:"quote-a"};
+ let reconnecting=false,waiting=false;
+ const delayed:Record<string,string>={"retry-list":"/managed-channels","retry-choice":"/enterprise/text-choice","retry-accounts":"/connections","retry-settings":"/enterprise","revoke":"/connections","retry-abilities":"/abilities","retry-context":"/enterprise","revoke-choice":"/enterprise/text-choice","new-price":"/enterprise/text-choice"};
+ const writes=vi.fn();
+ let fail=slow.startsWith("retry-");
+ const read=vi.fn(async(url:string,init?:RequestInit)=>{
+  if(init?.method&&init.method!=="GET"){writes(url);throw Error("Unrequested write")}
+  const path=url.split("?")[0];
+  if(reconnecting&&path.endsWith(delayed[slow]??slow)){
+   waiting=true;await hold.promise;
+   if(fail&&slow!=="retry-context")return Response.json({code:"UNAVAILABLE"},{status:503});
+   if(slow.startsWith("revoke"))return Response.json({code:"FORBIDDEN"},{status:403});
+   if(slow==="new-price")return Response.json({organizationId,view:{revision:"NONE",options:[{...option,quote:"new-price"}]}});
+  }
+  if(path.endsWith("/enterprise"))return Response.json({status:"UNCONFIGURED",revision:null,preview:null,textChoiceEnabled:true});
+  if(path.endsWith("/connections"))return Response.json({organizationId,canManage:true,connections:[connection]});
+  if(path.endsWith("/managed-channels"))return Response.json({...list,textProviders:{[connectionId]:{...provider,
+   models:[{...entry,ready:true,abilities:["text"]}]}}});
+  if(path.endsWith("/enterprise/text-choice"))return Response.json({organizationId,view:{revision:"NONE",options:[option]}});
+  if(path.endsWith("/abilities"))return Response.json({organizationId,actorId:scope.userId,memberId,connectionId,
+   model,modelVersion:entry.version,credentialRevision:"1",revision:"NONE",text:true,abilities:[]});
+  return Response.json({code:"SEARCH_NOT_ENABLED"},{status:503});
+ });
+ vi.stubGlobal("fetch",read);
+ try{
+  const page=()=><QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId={scope.userId} workspaceNavigation enterpriseSection="provider-models"/></QueryClientProvider>;
+  const root=render(page());
+  await user.click(await screen.findByRole("button",{name:"设为默认文本模型"},{timeout:4000}));
+  const dialog=await screen.findByRole("dialog",{name:"切换企业文本模型"});
+  const search=within(dialog).getByRole("searchbox");
+  await user.type(search,"gpt");
+  await user.click(within(dialog).getByRole("radio"));
+  const confirm=within(dialog).getByRole("button",{name:"确认切换"});
+  expect(confirm).toBeEnabled();
+  await act(async()=>window.dispatchEvent(new Event("offline")));
+  expect(confirm).toBeDisabled();
+  // Expire the production 30s cache before the actual offline -> online transition.
+  await act(async()=>{
+   for(const q of client.getQueryCache().getAll())q.setState({dataUpdatedAt:Date.now()-31_000});
+   reconnecting=true;window.dispatchEvent(new Event("online"));
+   // Ability detail uses explicit invalidation, not automatic reconnect.
+   if(slow.endsWith("abilities"))void client.invalidateQueries({queryKey:["model-abilities"]});
+  });
+  await waitFor(()=>expect(waiting).toBe(true));
+  await waitFor(()=>expect(client.isFetching()).toBe(1));
+  expect(dialog).toBeVisible();
+  await waitFor(()=>expect(confirm).toBeDisabled());
+  expect(within(dialog).getByRole("radio")).toBeChecked();
+  if(slow==="retry-context"){
+   contextError={status:503};root.rerender(page());
+   retryContext.mockImplementation(()=>{contextError=null;root.rerender(page())});
+  }
+  hold.resolve();
+  if(slow.startsWith("revoke")){
+   await waitFor(()=>expect(dialog).not.toBeInTheDocument());
+   expect(writes).not.toHaveBeenCalled();
+   return;
+  }
+  if(slow==="new-price"){
+   expect(await within(dialog).findByRole("alert")).toHaveTextContent("报价已变化");
+   expect(within(dialog).getByRole("radio")).not.toBeChecked();
+   expect(confirm).toBeDisabled();
+   expect(writes).not.toHaveBeenCalled();
+   return;
+  }
+  if(fail){
+   const retry=await within(dialog).findByRole("button",{name:"重新核对"});
+   expect(confirm).toBeDisabled();
+   fail=false;
+   await user.click(retry);
+  }
+  await waitFor(()=>expect(confirm).toBeEnabled());
+  expect(dialog).toBeVisible();
+  expect(search).toHaveValue("gpt");
+  expect(within(dialog).getByRole("radio")).toBeChecked();
+  expect(writes).not.toHaveBeenCalled();
+  await user.click(within(dialog).getByRole("button",{name:"取消"}));
+  expect(dialog).not.toBeInTheDocument();
+ }finally{hold.resolve();window.dispatchEvent(new Event("online"))}
 });

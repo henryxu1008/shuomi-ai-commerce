@@ -67,7 +67,9 @@ const chatLabels: Record<ChatStatus, string> = {
 export function ModelServicesOverview({ current, checking, chat, credentials, platformPricesHref, disabled, onSelectModel, onCredentials, onRefresh, compact=false, linkDefaults=false, imageDefaults=false, defaultEditor, workspace }: Props) {
   const text=useTextChoice(workspace?.scope??defaultEditor?.scope, !!current?.textChoiceEnabled&&!checking&&!disabled);
   const choice=text.isSuccess&&!text.isFetching&&text.data.view.revision===current?.revision?.id?text.data.view.current:undefined;
-  const rows = categoryOrder.filter(category=>category!=="image-generation"||!imageDefaults&&!!current).map(category => {
+  // A background read hides stale summaries, but must not remove an open editor.
+ const hasDefaults=!!current||!!defaultEditor||!!workspace?.imageChoice;
+ const rows = categoryOrder.filter(category=>category!=="image-generation"||!imageDefaults&&hasDefaults).map(category => {
     const published = current?.preview?.models.find(option => option.category === category);
     // The preview can omit the payer. Use only the same published choice and never infer fees from a name.
     const same=category==="text"&&current?.textChoiceEnabled&&published?.ready&&choice?.ready&&
@@ -176,7 +178,9 @@ function WorkspaceOverview({workspace:{scope,member,textChoice,plainChat,more,im
       identity={model?<>{!ready&&model.model!=="UNKNOWN"&&<small>原配置</small>}<ModelName model={model}/></>:checking?"正在读取…":unavailable?"未能读取":preset?qualification:"尚未选择"}
       source={model?.source} fee={ready?businessFeeLabel(model):undefined} note={note||undefined} status={label}
       ready={ready} attention={!ready&&!checking}
-      action={category==="text"&&textChoice?textChoice:blocked?undefined:category!=="text"&&!credentialProblem&&!priceProblem&&imageChoice?imageChoice(category):<Link className={panel.link}
+      action={category==="text"&&textChoice?textChoice:
+       category!=="text"&&!credentialProblem&&!priceProblem&&imageChoice?imageChoice(category):
+       blocked?undefined:<Link className={panel.link}
        aria-label={action.label+businessNames[category].title} href={action.href} prefetch={false}>{action.label}<ChevronRight size={16} aria-hidden/></Link>}/>;
     })}
     <BusinessServiceRow title="联网搜索" description="Chat 查询公开资料" category="search"
