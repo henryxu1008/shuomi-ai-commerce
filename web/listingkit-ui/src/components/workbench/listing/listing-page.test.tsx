@@ -8,9 +8,9 @@ import {sheinImportFixture} from "@/test/shein-import-fixture";
 import ListingStage from "@/app/workbench/listing/[stage]/page";
 vi.mock("next/server",()=>({connection:vi.fn()}));
 const mediaPreview=vi.hoisted(()=>vi.fn());
-const state=vi.hoisted(()=>({context:{} as Record<string,unknown>,preparation:vi.fn(),preparations:vi.fn(),stages:vi.fn(),sources:vi.fn(),history:vi.fn(),stores:vi.fn(),storeById:vi.fn(),options:vi.fn(),write:vi.fn(),detail:vi.fn(),target:vi.fn(),publication:vi.fn(),operation:vi.fn(),items:vi.fn(),attempt:vi.fn(),record:vi.fn(),plans:vi.fn(),plan:vi.fn(),preview:vi.fn(),rules:vi.fn(),completion:vi.fn()}));
+const state=vi.hoisted(()=>({context:{} as Record<string,unknown>,preparation:vi.fn(),preparations:vi.fn(),stages:vi.fn(),sources:vi.fn(),history:vi.fn(),stores:vi.fn(),storeById:vi.fn(),options:vi.fn(),write:vi.fn(),detail:vi.fn(),target:vi.fn(),publication:vi.fn(),operation:vi.fn(),items:vi.fn(),control:vi.fn(),attempt:vi.fn(),record:vi.fn(),plans:vi.fn(),plan:vi.fn(),preview:vi.fn(),rules:vi.fn(),completion:vi.fn()}));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>state.context}));
-vi.mock("@/lib/api/supply-chain",async original=>({...await original<object>(),readSupplyPreparation:state.preparation,listSupplyPreparations:state.preparations,listSupplyStages:state.stages,listSupplySources:state.sources,listSupplyOperations:state.history,supplyCommand:state.write,readSupplyOptimizationOptions:state.options,readSupplySource:state.detail,readSupplyTarget:state.target,readSupplySavedTarget:state.target,readSupplyPublication:state.publication,readSupplyOperation:state.operation,listSupplyOperationItems:state.items,readSupplyUploadAttempt:state.attempt,readSupplyRecord:state.record,listUploadPlans:state.plans,readUploadPlan:state.plan,previewUploadPlan:state.preview,supplyRules:state.rules,readSupplyCompletionDraft:state.completion,supplyInventory:vi.fn().mockResolvedValue({assets:[]}),previewShopifyDraftMedia:mediaPreview}));
+vi.mock("@/lib/api/supply-chain",async original=>({...await original<object>(),readSupplyPreparation:state.preparation,listSupplyPreparations:state.preparations,listSupplyStages:state.stages,listSupplySources:state.sources,listSupplyOperations:state.history,supplyCommand:state.write,readSupplyOptimizationOptions:state.options,readSupplySource:state.detail,readSupplyTarget:state.target,readSupplySavedTarget:state.target,readSupplyPublication:state.publication,readSupplyOperation:state.operation,listSupplyOperationItems:state.items,controlSupplyOperation:state.control,readSupplyUploadAttempt:state.attempt,readSupplyRecord:state.record,listUploadPlans:state.plans,readUploadPlan:state.plan,previewUploadPlan:state.preview,supplyRules:state.rules,readSupplyCompletionDraft:state.completion,supplyInventory:vi.fn().mockResolvedValue({assets:[]}),previewShopifyDraftMedia:mediaPreview}));
 vi.mock("./temu-target-editor",()=>({TemuTargetEditor:({existing}:{existing?:{temu:{mode:string}}})=><p>TEMU 原生资料 {existing?.temu.mode}</p>}));
 vi.mock("./bulk-review-panel",()=>({BulkListingReviewPanel:({items}:{items:unknown[]})=><p>实际批量提案 {items.length} 件</p>}));
 vi.mock("@/lib/api/workbench-stores",async original=>({...await original<typeof import("@/lib/api/workbench-stores")>(),listWorkbenchStores:state.stores,getWorkbenchStore:state.storeById}));
@@ -812,6 +812,140 @@ it("shows the current stage and returns to the same batch and store", async () =
  expect(screen.getByRole("link", { name: "刊登管理" })).toHaveAttribute("href", waitingHref);
 });
 
+const firstOperation="44444444-4444-4444-8444-444444444444",secondOperation="55555555-5555-4555-8555-555555555555";
+function operationFixture(id:string){
+ return {id,input:{preparationId:prep,storeId:store,action:"upload"},count:2,completed:0,status:"running",execution:"started",createdAt:"2026-10-08T00:00:00Z"};
+}
+async function renderHistory(initialPlan?:string){
+ const user=userEvent.setup();
+ state.history.mockResolvedValue({items:[operationFixture(firstOperation),operationFixture(secondOperation)],total:2});
+ state.operation.mockReset().mockImplementation(async(_,id)=>operationFixture(id));
+ state.items.mockReset().mockImplementation(async(_,id)=>id===firstOperation?{
+  items:[{sourceId:source,recordId:prep,status:"unknown",resultReference:source,note:"第一条待核实"},
+   {sourceId:store,recordId:source,status:"review",resultReference:prep}],nextCursor:source
+ }:{items:[{sourceId:prep,status:"pending",note:"第二条明细"}]});
+ state.control.mockReset();
+ render(<ListingPage initialPreparation={prep} initialStore={store} initialStage="review" initialOperation={firstOperation} initialPlan={initialPlan}/>);
+ await screen.findByText("第一条待核实");
+ const progress=within(screen.getByRole("heading",{name:"操作进度"}).parentElement!);
+ return {user,progress,choose:(id:string)=>user.selectOptions(progress.getByRole("combobox",{name:"历史操作"}),id)};
+}
+function expectFirstHidden(progress:ReturnType<typeof within>){
+ expect(progress.queryByText("操作编号："+firstOperation)).toBeNull();
+ expect(progress.queryByText("第一条待核实")).toBeNull();
+ expect(progress.queryByRole("button",{name:/取消未开始商品|确认原执行已启动|查看待核实结果|查看 \/ 审核|下一页/})).toBeNull();
+}
+it("removes all previous operation actions immediately on switching, failed read and clearing",async()=>{
+ const {progress,choose}=await renderHistory();
+ const pending=Promise.withResolvers<never>();
+ state.operation.mockReturnValueOnce(pending.promise);
+ await choose(secondOperation);
+ expectFirstHidden(progress);
+ expect(progress.getByText("正在读取操作详情…")).toBeVisible();
+ await act(async()=>pending.reject(new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502)));
+ expect(await progress.findByText(/操作详情读取失败/)).toBeVisible();
+ expectFirstHidden(progress);
+ await choose(firstOperation);
+ await progress.findByText("第一条待核实");
+ await choose("");
+ expectFirstHidden(progress);
+ expect(progress.queryByText(/正在读取操作详情|操作详情读取失败/)).toBeNull();
+ expect(state.control).not.toHaveBeenCalled();
+ expect(state.write).not.toHaveBeenCalled();
+});
+it.each(["cancel","ensure"])("targets only the selected operation for %s once its items arrive",async action=>{
+ const {user,progress,choose}=await renderHistory();
+ const page=Promise.withResolvers<{items:unknown[]}>();
+ state.items.mockReturnValueOnce(page.promise);
+ await choose(secondOperation);
+ expectFirstHidden(progress);
+ await act(async()=>page.resolve({items:[{sourceId:source,status:"pending",note:"第二条明细"}]}));
+ await progress.findByText("第二条明细");
+ state.control.mockResolvedValueOnce(operationFixture(secondOperation));
+ await user.click(progress.getByRole("button",{name:action==="cancel"?"取消未开始商品":"确认原执行已启动"}));
+ expect(state.control).toHaveBeenCalledExactlyOnceWith({userId:"actor-a",organizationId:"org-a"},secondOperation,action,expect.any(AbortSignal));
+});
+it.each(["success","failure"])("does not replace the selected operation on a late control %s",async outcome=>{
+ const {user,progress,choose}=await renderHistory();
+ const pending=Promise.withResolvers<ReturnType<typeof operationFixture>>();
+ state.control.mockReturnValueOnce(pending.promise);
+ await user.click(progress.getByRole("button",{name:"取消未开始商品"}));
+ expect(state.control).toHaveBeenCalledExactlyOnceWith(expect.anything(),firstOperation,"cancel",expect.any(AbortSignal));
+ await choose(secondOperation);
+ await progress.findByText("第二条明细");
+ const readCount=state.operation.mock.calls.length;
+ await act(async()=>{
+  if(outcome==="success")pending.resolve({...operationFixture(firstOperation),status:"cancelled"});
+  else pending.reject(new SupplyAPIError("OUTCOME_UNKNOWN",503));
+ });
+ expect(progress.getByText("操作编号："+secondOperation)).toBeVisible();
+ expect(progress.getByText("第二条明细")).toBeVisible();
+ expect(state.operation).toHaveBeenCalledTimes(readCount);
+ expect(progress.getByRole("button",{name:"取消未开始商品"})).toBeEnabled();
+ if(outcome==="failure")expect(screen.getByText(/结果待核实/)).toHaveTextContent(firstOperation);
+ expect(state.control).toHaveBeenCalledTimes(1);
+});
+it("drops late operation items, resets the cursor on a switch and rejects mismatched detail",async()=>{
+ const {user,progress,choose}=await renderHistory();
+ const old=Promise.withResolvers<{items:unknown[]}>();
+ state.items.mockReturnValueOnce(old.promise);
+ await user.click(progress.getByRole("button",{name:"下一页"}));
+ expect(state.items.mock.calls.at(-1)?.[2].after).toBe(source);
+ expectFirstHidden(progress);
+ await choose(secondOperation);
+ await progress.findByText("第二条明细");
+ expect(state.items.mock.calls.at(-1)?.[2].after).toBeUndefined();
+ await act(async()=>old.resolve({items:[{sourceId:source,note:"迟到明细"}]}));
+ expect(progress.queryByText("迟到明细")).toBeNull();
+ state.operation.mockResolvedValueOnce(operationFixture(secondOperation));
+ await choose(firstOperation);
+ expect(await progress.findByText(/操作详情读取失败/)).toBeVisible();
+ expectFirstHidden(progress);
+ expect(progress.queryByText("操作编号："+secondOperation)).toBeNull();
+});
+
+it("uses the same operation switch guard when opening the original operation from a saved plan",async()=>{
+ const plan={id:source,input:{preparationId:prep,storeId:store,publicationMode:"platform"},count:1,revision:7,createdAt:"2026-10-08T00:00:00Z"};
+ state.plan.mockResolvedValue(plan);
+ state.preview.mockResolvedValue({plan,items:[{item:{sourceId:source,uploadOperationId:secondOperation},step:"unknown",facts:{}}],
+  count:1,actionable:0,counts:{unknown:1},hash:"b".repeat(64)});
+ const {user,progress}=await renderHistory(plan.id);
+ await user.click(await screen.findByRole("button",{name:"检查进度并继续"}));
+ const pending=Promise.withResolvers<ReturnType<typeof operationFixture>>();
+ state.operation.mockReturnValueOnce(pending.promise);
+ await user.click(await screen.findByRole("button",{name:"查看原操作"}));
+ expectFirstHidden(progress);
+ await act(async()=>pending.resolve(operationFixture(secondOperation)));
+ expect(await progress.findByText("第二条明细")).toBeVisible();
+ expect(progress.getByRole("combobox",{name:"历史操作"})).toHaveValue(secondOperation);
+ expect(state.control).not.toHaveBeenCalled();
+ expect(state.write).not.toHaveBeenCalled();
+});
+it("retains the selected operation on a linked page refresh and removes it when cleared",async()=>{
+ const previous=window.location.href;
+ try{
+  window.history.replaceState(null,"","/workbench/listing/review?preparation="+prep+"&store="+store+"&operation="+firstOperation);
+  const {progress,choose}=await renderHistory();
+  await choose(secondOperation);
+  await progress.findByText("第二条明细");
+  expect(new URL(window.location.href).searchParams.get("operation")).toBe(secondOperation);
+  await choose("");
+  expect(Object.fromEntries(new URL(window.location.href).searchParams)).toEqual({preparation:prep,store});
+ }finally{
+  window.history.replaceState(null,"",previous);
+ }
+});
+it("keeps an off-page operation explicit and cannot control it on the uploaded page",async()=>{
+ state.history.mockResolvedValue({items:[operationFixture(secondOperation)],total:2});
+ state.operation.mockReset().mockResolvedValue(operationFixture(firstOperation));
+ state.items.mockReset().mockResolvedValue({items:[]});
+ state.control.mockReset();
+ render(<ListingPage initialPreparation={prep} initialStore={store} initialStage="uploaded" initialOperation={firstOperation}/>);
+ await screen.findByText("操作编号："+firstOperation);
+ expect(screen.getByRole("combobox",{name:"历史操作"})).toHaveValue(firstOperation);
+ expect(screen.queryByRole("button",{name:/取消未开始商品|确认原执行已启动/})).toBeNull();
+ expect(state.control).not.toHaveBeenCalled();
+});
 it("keeps the selected saved operation when changing a dedicated stage",async()=>{
  const operation="44444444-4444-4444-8444-444444444444";
  state.operation.mockReset().mockResolvedValue({id:operation,input:{preparationId:prep,expectedRevision:1,storeId:store,action:"adapt"},count:205,completed:0,status:"pending",execution:"started",createdAt:"2026-10-08T00:00:00Z"});

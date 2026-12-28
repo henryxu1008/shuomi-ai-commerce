@@ -143,7 +143,9 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
  const readOnly=tab==="已上传";
  const [resolveItem,setResolveItem]=useState<SupplyOperationItem>();
  const [historyAfter,setHistoryAfter]=useState<string>();
- const [operation,setOperation]=useState<SupplyOperation>(),[operationId,setOperationId]=useState(initialOperation??""),[operationItems,setOperationItems]=useState<SupplyOperationItem[]>([]),[itemAfter,setItemAfter]=useState<string>(),[itemNext,setItemNext]=useState<string>();
+ const [operationId,setOperationId]=useState(initialOperation??""),[itemAfter,setItemAfter]=useState<string>();
+ const selectedOperationId=useRef(operationId);
+ const [controlFailure,setControlFailure]=useState<{id:string;message:string}>();
  const [stagePage,setStagePage]=useState<SupplyStagePage>(),[keyword,setKeyword]=useState(""),[search,setSearch]=useState(""),[sourceKind,setSourceKind]=useState<CollectionSourceKind|"">("");
  const [choices,setChoices]=useState(new Map<string,{version:string;title:string}>());
  const clearChoices=()=>setChoices(new Map());
@@ -190,9 +192,9 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
   if(intent.route==="resolve-upload"){const v=uploadResolutionSchema.parse(result);setNotice(v.message??"已核实原上传");setResolveItem(undefined);setSaved(n=>n+1);setReload(n=>n+1);return;}
   if(intent.route==="cancel-upload-plan"){setReload(n=>n+1);setNotice("计划后续步骤已停止。已创建的原操作继续保留，可查看其进度与待核实结果。");return;}
   if(intent.route==="create-upload-plan"){const p=uploadPlanReceiptSchema.parse(result).plan;setPlanId(p.id);setNewPlanId(p.id);savePlanSelection(p);setSaved(n=>n+1);return;}
-  if(intent.route==="continue-upload-plan"){const v=uploadPlanAdvanceSchema.parse(result);setOperationId(v.operationIds[0]);setSaved(n=>n+1);setReload(n=>n+1);setNotice("原计划已继续，待补全或待审核的商品处理后可再次核对。");return;}
+  if(intent.route==="continue-upload-plan"){const v=uploadPlanAdvanceSchema.parse(result);chooseOperation(v.operationIds[0]);setSaved(n=>n+1);setReload(n=>n+1);setNotice("原计划已继续，待补全或待审核的商品处理后可再次核对。");return;}
   setNotice("原操作结果已保存");setSaved(n=>n+1);
-  if(intent.route==="create-operation"){const receipt=operationReceiptSchema.safeParse(result);const op=receipt.success?receipt.data.operation:operationSchema.parse(result);setOperationId(op.id);setOperation(op);setItemAfter(undefined)}
+  if(intent.route==="create-operation"){const receipt=operationReceiptSchema.safeParse(result);const op=receipt.success?receipt.data.operation:operationSchema.parse(result);chooseOperation(op.id)}
   if(intent.route==="save-target"){
    setEditor(undefined);setReload(n=>n+1);
    if(readOnly&&isWalmartRepairSave(intent,storeId)){
@@ -287,13 +289,54 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
   });
   return ()=>c.abort();
  },[historyRequest]);
- function clearOperationSelection(){
-  setHistoryAfter(undefined);setOperationId("");setOperation(undefined);
-  setItemAfter(undefined);setItemNext(undefined);setOperationItems([]);setResolveItem(undefined);
+ function chooseOperation(id:string){
+  // An in-flight control keeps its original target even if the user changes the selection.
+  selectedOperationId.current=id;
+  setOperationId(id);
+  setItemAfter(undefined);
+  setResolveItem(undefined);
+  const url=new URL(window.location.href);
+  if(id===(url.searchParams.get("operation")??""))return;
+  if(id)url.searchParams.set("operation",id);
+  else url.searchParams.delete("operation");
+  window.history.replaceState(null,"",url);
  }
- useEffect(()=>{if(!operationId)return;const c=new AbortController();let live=true;
-  void Promise.all([readSupplyOperation(scope,operationId,c.signal),listSupplyOperationItems(scope,operationId,{after:itemAfter,limit:100},c.signal)]).then(([op,page])=>{if(live){if(op.input.preparationId!==preparationId||op.input.storeId!==storeId){setError("REVISION_CONFLICT");return}setOperation(op);setOperationItems(page.items);setItemNext(page.nextCursor)}}).catch(e=>{if(live)setError(codeOf(e))});return()=>{live=false;c.abort()};
- },[scope,operationId,preparationId,storeId,itemAfter,reload,saved]);
+ function clearOperationSelection(){
+  setHistoryAfter(undefined);
+  setControlFailure(undefined);
+  chooseOperation("");
+ }
+ const operationRequest=useMemo(()=>operationId?
+  {scope,preparationId,storeId,operationId,after:itemAfter,reload,saved}:undefined,
+  [scope,preparationId,storeId,operationId,itemAfter,reload,saved]);
+ const [detail,setDetail]=useState<{
+  request:NonNullable<typeof operationRequest>;
+  result?:{operation:SupplyOperation;page:Awaited<ReturnType<typeof listSupplyOperationItems>>};
+  error?:string;
+ }>();
+ const currentDetail=detail?.request===operationRequest?detail:undefined;
+ const operation=currentDetail?.result?.operation;
+ const operationItems=currentDetail?.result?.page.items??[],itemNext=currentDetail?.result?.page.nextCursor;
+ useEffect(()=>{
+  if(!operationRequest)return;
+  const c=new AbortController(),{scope,preparationId,storeId,operationId,after}=operationRequest;
+  void Promise.all([
+   readSupplyOperation(scope,operationId,c.signal),
+   listSupplyOperationItems(scope,operationId,{after,limit:100},c.signal),
+  ]).then(([operation,page])=>{
+   if(c.signal.aborted)return;
+   if(operation.id!==operationId||operation.input.preparationId!==preparationId||operation.input.storeId!==storeId){
+    setDetail({request:operationRequest,error:"操作与当前选择不一致，请刷新核对。"});
+    return;
+   }
+   setDetail({request:operationRequest,result:{operation,page}});
+  }).catch(e=>{
+   if(c.signal.aborted)return;
+   const error=supplyAccessChanged(e)?"请确认登录状态、当前企业和查看权限后刷新。":"请刷新后重试。";
+   setDetail({request:operationRequest,error});
+  });
+  return ()=>c.abort();
+ },[operationRequest]);
  function saveSelection(batch:string,store:string){const url=new URL(window.location.href);for(const [key,value] of [["preparation",batch],["store",store]]){if(value)url.searchParams.set(key,value);else url.searchParams.delete(key)}url.searchParams.delete("operation");window.history.replaceState(null,"",url);}
  function choosePreparation(id:string){if(!id)setPageError(undefined);newPlan();saveSelection(id,storeId);setPreparationId(id);setPreparation(undefined);setAfter(undefined);clearChoices();clearOperationSelection();setKeyword("");setSearch("");setSourceKind("");setStagePage(undefined);setEditor(undefined);setUploaded(undefined);setReview(undefined)}
  function invalidateBatches(){
@@ -349,7 +392,26 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
   }
  }
  async function openPlanReview(source:string,operation:string){const selection=selectionRef.current;try{const page=await listSupplyOperationItems(scope,operation,{limit:100});const item=page.items.find(i=>i.sourceId===source);if(!item||item.status!=="review")throw new Error("review");if(selectionRef.current!==selection)return;setReview(item);}catch(e){setError(codeOf(e))}}
- async function control(action:"ensure"|"cancel"){if(!operation||blocked)return;setControlBusy(true);const c=new AbortController();controlRequest.current=c;try{const value=await controlSupplyOperation(scope,operation.id,action,c.signal);if(!c.signal.aborted){setOperation(value);setReload(n=>n+1)}}catch(e){if(!c.signal.aborted)setError(codeOf(e))}finally{if(!c.signal.aborted)setControlBusy(false)}}
+ async function control(action:"ensure"|"cancel"){
+  if(!operation||operation.id!==selectedOperationId.current||blocked||controlRequest.current)return;
+  const c=new AbortController();
+  controlRequest.current=c;
+  setControlBusy(true);
+  setControlFailure(undefined);
+  try{
+   await controlSupplyOperation(scope,operation.id,action,c.signal);
+   if(!c.signal.aborted&&operation.id===selectedOperationId.current)setReload(n=>n+1);
+  }catch(e){
+   if(!c.signal.aborted){
+    const message=codeOf(e)==="OUTCOME_UNKNOWN"?"结果待核实，请查看原操作进度。":
+     supplyAccessChanged(e)?"请确认登录状态、当前企业和操作权限。":"未能完成请求，请刷新核对原操作进度。";
+    setControlFailure({id:operation.id,message});
+   }
+  }finally{
+   controlRequest.current=null;
+   if(!c.signal.aborted)setControlBusy(false);
+  }
+ }
  const visible=amazonStore?rows.filter(row=>(!sourceKind||row.summary.source.source.kind===sourceKind)&&(tab==="全部"||tab==="已上传"&&row.full?.amazonResult?.submission==="accepted"||tab==="待上传"&&row.full?.amazonResult?.submission!=="accepted")):needsStore?[]:rows;
  const unavailable=stagePage?.items.filter(item=>!item.summary).length??0;
  const incomplete=unavailable>0||rows.some(row=>row.failed);
@@ -391,7 +453,7 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
    {repairHandoff?<Button asChild variant="outline"><Link href={repairHandoff} prefetch={false}>去待上传核对修复版</Link></Button>:null}
   {!readOnly&&!amazonStore?<UploadPlanPanel key={planId} scope={scope}
    stores={canReadStores?stores:[]} historyBlocked={!!pageError||!!prepError?.denied}
-   onNew={tab==="全部"||tab==="待上传"?()=>{newPlan();if(!preparationId)setBatchPicker(true)}:undefined} storePlatform={selectedStore?.platform} storeName={selectedStore?.name} planId={planId} autoPreview={newPlanId} reload={reload+saved} command={supply} blocked={blocked} canSubmit={canSubmit} onOpen={id=>{setPlanId(id);setNewPlanId("")}} onLoaded={loadPlan} onItem={id=>void openItem(id,"plan")} onOperation={id=>{setOperationId(id);setItemAfter(undefined)}} onReview={(source,op)=>void openPlanReview(source,op)}/>:null}
+   onNew={tab==="全部"||tab==="待上传"?()=>{newPlan();if(!preparationId)setBatchPicker(true)}:undefined} storePlatform={selectedStore?.platform} storeName={selectedStore?.name} planId={planId} autoPreview={newPlanId} reload={reload+saved} command={supply} blocked={blocked} canSubmit={canSubmit} onOpen={id=>{setPlanId(id);setNewPlanId("")}} onLoaded={loadPlan} onItem={id=>void openItem(id,"plan")} onOperation={chooseOperation} onReview={(source,op)=>void openPlanReview(source,op)}/>:null}
   {configuration&&!readOnly?<><ListingConfiguration>
     <ListingConfigurationStep step={1} description="从我的数据选择采集批次或自有商品。"><p className="break-words">{batchName??"请选择商品"}</p>{preparation?<p>完整批次 {preparation.count} 件</p>:null}<Button variant="outline" disabled={selectionBlocked} onClick={()=>setBatchPicker(true)}>{preparationId?"更换商品批次":"选择商品"}</Button><p>{isShopify?"在商品列表中选择一件商品。":"固定本次所选成员，原始商品资料不变。也可在列表勾选商品后创建所选计划。"}</p></ListingConfigurationStep>
     <ListingConfigurationStep step={2} description="先确定平台、站点及经营模式，再校验资料。"><p aria-label="当前目标平台" className="rounded-lg bg-muted px-3 py-2 text-sm">{platformLabel}</p><label className="grid gap-2 text-sm">目标店铺<Select value={storeId} disabled={!canReadStores||blocked||!!planId} onChange={e=>chooseStore(e.target.value)}><option value="">选择店铺</option>{stores.map(s=><option key={s.id} value={s.id}>{storeTargetLabel(s)} · {storeTargetStatus(s)}</option>)}</Select></label>{!canReadStores?<p className="text-xs text-warning-foreground">需要店铺查看权限。</p>:null}{storeTotal>100?<Pager next={storePage*100<storeTotal?"next":undefined} after={storePage>1?"previous":undefined} onNext={()=>changeStorePage(storePage+1)} onFirst={()=>changeStorePage(1)}/>:null}{planId&&<p className="mt-auto text-xs text-muted-foreground">已保存计划固定目标店铺，更换目标请新建计划。</p>}</ListingConfigurationStep>
@@ -456,13 +518,17 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
      currentHistory?.error?<p role="alert" className="text-sm text-destructive">操作历史读取失败。{currentHistory.error}</p>:
      !currentHistory?.page?<p role="status" className="text-sm text-muted-foreground">正在读取操作历史…</p>:
      currentHistory.page.items.length?<label className="grid gap-2 text-sm">历史操作
-      <Select value={operationId} onChange={e=>{setOperationId(e.target.value);setItemAfter(undefined)}}>
+      <Select value={operationId} onChange={e=>chooseOperation(e.target.value)}>
        <option value="">选择操作</option>
+       {operationId&&!currentHistory.page.items.some(o=>o.id===operationId)&&<option value={operationId}>当前操作（不在本页）</option>}
        {currentHistory.page.items.map(o=><option key={o.id} value={o.id}>{operationLabels[o.input.action]} · {new Date(o.createdAt).toLocaleString("zh-CN")} · {operationLabels[o.status]} {o.completed}/{o.count}</option>)}
       </Select>
      </label>:<p className="text-sm text-muted-foreground">{historyAfter?"本页没有更多操作记录。":"当前批次在这家店铺还没有操作记录。"}</p>}
     <Pager next={currentHistory?.page?.nextCursor} after={historyAfter} onNext={()=>setHistoryAfter(currentHistory?.page?.nextCursor)} onFirst={()=>setHistoryAfter(undefined)}/>
-    {operation?<><p className="text-sm">{operationLabels[operation.input.action]} · {operationLabels[operation.status]} · {operation.completed}/{operation.count}</p><p className="break-all text-xs text-muted-foreground">操作编号：{operation.id}</p>{!readOnly&&operation.status!=="completed"&&operation.status!=="cancelled"?<div className="flex gap-2"><Button variant="outline" disabled={blocked} onClick={()=>void control("ensure")}>确认原执行已启动</Button><Button variant="outline" disabled={blocked} onClick={()=>void control("cancel")}>取消未开始商品</Button></div>:null}<Table><TableHeader><TableRow><TableHead>商品编号</TableHead><TableHead>结果</TableHead><TableHead>说明</TableHead></TableRow></TableHeader><TableBody>{operationItems.map(i=><TableRow key={i.sourceId}><TableCell className="max-w-48 break-all text-xs">{i.sourceId}</TableCell><TableCell>{i.confirmedShopify?"已核实 Shopify 商品":i.confirmedProduct?"原执行 UNKNOWN，已核实成功":i.confirmedTemuProduct?"原执行 UNKNOWN，已保留创建回执":itemLabels[i.status]}</TableCell><TableCell>{i.note}{i.confirmedShopify?<p className="mt-1 break-all text-xs">Shopify 商品编号 {i.confirmedShopify.id.split("/").at(-1)}</p>:null}{i.confirmedProduct?<p className="mt-1 break-all text-xs text-success-foreground">SPU：{i.confirmedProduct.spu_name}</p>:null}{i.confirmedTemuProduct?<TemuCreatedProduct value={i.confirmedTemuProduct}/>:null}{i.confirmedWalmart?<p className="break-all text-xs">已受理 Feed：{i.confirmedWalmart.feedId}；处理结果请在商品中查询。</p>:null}{i.confirmedTikTok?<TikTokCreatedProduct value={i.confirmedTikTok}/>:null}{operation?.input.action==="upload"&&i.status==="unknown"&&selectedStore?.platform!=="shopify"&&!i.confirmedProduct&&!i.confirmedTemuProduct&&!i.confirmedTikTok&&!i.confirmedWalmart&&!i.confirmedShopify&&i.recordId&&i.resultReference?<Button variant="outline" size="sm" disabled={blocked||!canSubmit} onClick={()=>setResolveItem(i)}>查看待核实结果</Button>:null}{!readOnly&&i.status==="review"&&i.recordId&&i.resultReference?<Button variant="outline" size="sm" disabled={blocked} onClick={()=>setReview(i)}>查看 / 审核</Button>:null}</TableCell></TableRow>)}</TableBody></Table><Pager next={itemNext} after={itemAfter} onNext={()=>setItemAfter(itemNext)} onFirst={()=>setItemAfter(undefined)}/></>:null}
+    {controlFailure&&<p role="alert" className="break-all text-sm text-destructive">操作编号：{controlFailure.id}。{controlFailure.message}</p>}
+   {operationId&&!currentDetail&&<p role="status" className="text-sm text-muted-foreground">正在读取操作详情…</p>}
+   {currentDetail?.error&&<p role="alert" className="text-sm text-destructive">操作详情读取失败。{currentDetail.error}</p>}
+   {operation?<><p className="text-sm">{operationLabels[operation.input.action]} · {operationLabels[operation.status]} · {operation.completed}/{operation.count}</p><p className="break-all text-xs text-muted-foreground">操作编号：{operation.id}</p>{!readOnly&&operation.status!=="completed"&&operation.status!=="cancelled"?<div className="flex gap-2"><Button variant="outline" disabled={blocked} onClick={()=>void control("ensure")}>确认原执行已启动</Button><Button variant="outline" disabled={blocked} onClick={()=>void control("cancel")}>取消未开始商品</Button></div>:null}<Table><TableHeader><TableRow><TableHead>商品编号</TableHead><TableHead>结果</TableHead><TableHead>说明</TableHead></TableRow></TableHeader><TableBody>{operationItems.map(i=><TableRow key={i.sourceId}><TableCell className="max-w-48 break-all text-xs">{i.sourceId}</TableCell><TableCell>{i.confirmedShopify?"已核实 Shopify 商品":i.confirmedProduct?"原执行 UNKNOWN，已核实成功":i.confirmedTemuProduct?"原执行 UNKNOWN，已保留创建回执":itemLabels[i.status]}</TableCell><TableCell>{i.note}{i.confirmedShopify?<p className="mt-1 break-all text-xs">Shopify 商品编号 {i.confirmedShopify.id.split("/").at(-1)}</p>:null}{i.confirmedProduct?<p className="mt-1 break-all text-xs text-success-foreground">SPU：{i.confirmedProduct.spu_name}</p>:null}{i.confirmedTemuProduct?<TemuCreatedProduct value={i.confirmedTemuProduct}/>:null}{i.confirmedWalmart?<p className="break-all text-xs">已受理 Feed：{i.confirmedWalmart.feedId}；处理结果请在商品中查询。</p>:null}{i.confirmedTikTok?<TikTokCreatedProduct value={i.confirmedTikTok}/>:null}{operation?.input.action==="upload"&&i.status==="unknown"&&selectedStore?.platform!=="shopify"&&!i.confirmedProduct&&!i.confirmedTemuProduct&&!i.confirmedTikTok&&!i.confirmedWalmart&&!i.confirmedShopify&&i.recordId&&i.resultReference?<Button variant="outline" size="sm" disabled={blocked||!canSubmit} onClick={()=>setResolveItem(i)}>查看待核实结果</Button>:null}{!readOnly&&i.status==="review"&&i.recordId&&i.resultReference?<Button variant="outline" size="sm" disabled={blocked} onClick={()=>setReview(i)}>查看 / 审核</Button>:null}</TableCell></TableRow>)}</TableBody></Table><Pager next={itemNext} after={itemAfter} onNext={()=>setItemAfter(itemNext)} onFirst={()=>setItemAfter(undefined)}/></>:null}
    </Card>:null}
   </>:null}
   {ruleDetails?<CollectionDialog title="标准适配规则" onClose={()=>setRuleDetails(false)}><p className="text-sm">标准规则读取当前店铺对应应用的官方要求，包括类目、属性、品牌、售价或供货价、库存及图片。选择具体商品后，可在“查看 / 补全”中读取该类目的详细字段。</p><p className="text-sm text-muted-foreground">规则只生成目标平台资料，保留原始商品信息。各平台字段分别按实际经营模式与官方规格校验。</p><Button variant="outline" onClick={()=>{setRuleDetails(false);setConfiguration(false)}}>查看商品资料</Button></CollectionDialog>:null}
