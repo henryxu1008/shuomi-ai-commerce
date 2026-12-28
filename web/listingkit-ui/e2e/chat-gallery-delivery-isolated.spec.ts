@@ -233,6 +233,44 @@ for(const width of [1440,390]){
   loseReply=!live||width===1440;
   await card.getByRole("button",{name:"确认并保存套图"}).click();
   await expect(card.getByRole("alert")).toHaveText("保存结果还不能确认，请核对这一次保存。");
+  if(!live){
+    const saved=recent!.receipt;
+    const key="shuomi-chat-gallery:v1:"+JSON.stringify(["org","user","member",conversation,message]);
+    const retained=()=>page.evaluate(k=>sessionStorage.getItem(k),key);
+    const original=await retained();
+    expect(JSON.parse(original!).actionId).toBe(saved.actionId);
+    const check=card.getByRole("button",{name:"核对保存结果"});
+    const mutations:string[]=[];
+    page.on("request",r=>{if(r.method()==="POST"&&r.url().startsWith(origin+delivery))mutations.push(r.url())});
+    // The original save commits after the status lookup missed. The overview
+    // is independently authorized and may include that exact receipt.
+    async function checkAfterMiss(receipt:GalleryReceipt|undefined){
+      await page.route(origin+delivery+"/actions/"+saved.actionId,r=>r.fulfill({status:404,json:{code:"NOT_FOUND"}}),{times:1});
+      await page.route(origin+delivery,r=>receipt?r.fulfill({json:{receipt}}):
+        r.fulfill({status:403,json:{code:"FORBIDDEN"}}),{times:1});
+      await check.click();
+    }
+    const differentCopy={...saved,slots:saved.slots.map(slot=>slot.role==="benefits"?
+      {...slot,copy:{...slot.copy,title:"Other title"}}:slot)};
+    for(const invalid of [undefined,{...saved,actionId:id("9")},{...saved,basisDigest:"f".repeat(64)},differentCopy]){
+      await checkAfterMiss(invalid);
+      await expect(check).toBeEnabled();
+      await expect(card.getByRole("alert")).toBeVisible();
+      await expect(card.getByText("已保存 · 第 1 版")).toHaveCount(0);
+      await expect(card.getByRole("button",{name:"继续原保存"})).toHaveCount(0);
+      expect(await retained()).toBe(original);
+    }
+    await checkAfterMiss({...saved,state:"pending",recoveryAllowed:true});
+    await expect(card.getByRole("button",{name:"处理待确认"})).toBeVisible();
+    await expect(card.getByRole("alert")).toHaveCount(0);
+    expect(await retained()).toBe(original);
+    await checkAfterMiss(saved);
+    await expect(card.getByText("已保存 · 第 1 版")).toBeVisible();
+    await expect(check).toHaveCount(0);
+    expect(await retained()).toBeNull();
+    expect(mutations).toEqual([]);
+    expect(confirmRequests).toBe(1);
+  }
   if(live&&width===1440){
     expect(writes).toHaveLength(0);
     await card.getByRole("button",{name:"核对保存结果"}).click();
@@ -242,6 +280,9 @@ for(const width of [1440,390]){
   }
   if(live&&width===390)await page.evaluate(()=>sessionStorage.clear());
   await page.reload();
+  // A successful manual check released the local marker, so reopening
+  // this card is explicit. An unresolved save still expands automatically.
+  if(!live)await card.getByRole("button",{name:"查看套图"}).click();
   if(live&&width===390){
     await card.getByRole("button",{name:"查看套图"}).click();
     await expect(card.getByRole("status").getByText("这套图的保存结果待确认。")).toBeVisible();
@@ -266,7 +307,7 @@ for(const width of [1440,390]){
   await expect(card.getByText("已保存 · 第 1 版")).toBeVisible();
   const old=recent!;
   expect(writes).toEqual([old.receipt.actionId]);
-  // Reload reads the exact lost-reply action and must not resubmit or generate.
+  // Reload reads the original action and must not resubmit or generate.
   await card.getByRole("button",{name:/卖点说明/}).click();
   const knownReason=card.getByRole("combobox",{name:"发现了什么问题？"});
   async function openGuide(){

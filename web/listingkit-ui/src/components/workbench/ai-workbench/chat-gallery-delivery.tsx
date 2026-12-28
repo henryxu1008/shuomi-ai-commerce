@@ -38,6 +38,14 @@ function copyOf(receipt?:GalleryReceipt):Copies {
   for(const slot of receipt?.slots??[])out[slot.role]=slot.copy;
   return out;
 }
+function sameReviewedCopy(a:GalleryCopy,b:GalleryCopy) {
+  // The server omits empty lines and zero coordinates from its JSON.
+  const lines=a.lines??[],expected=b.lines??[];
+  return a.title===b.title&&lines.length===expected.length&&lines.every((line,i)=>{
+    const other=expected[i]!;
+    return line.text===other.text&&(line.x??0)===(other.x??0)&&(line.y??0)===(other.y??0);
+  });
+}
 function restore(key:string) {
   try {
     const raw=sessionStorage.getItem(key);
@@ -335,7 +343,10 @@ export function ChatGalleryDelivery({binding,canEdit,family}:{binding:GalleryBin
     if(value.actionId!==submitted.actionId || value.basisDigest!==submitted.basisDigest ||
       value.parentActionId!==submitted.parentActionId || value.slots.length!==submitted.slots.length ||
       JSON.stringify(approved)!==JSON.stringify(intended) ||
-      !value.slots.every((slot,i)=>slot.role===submitted.slots[i]?.role&&slot.digest===submitted.slots[i]?.digest))
+      !value.slots.every((slot,i)=>{
+        const reviewed=submitted.slots[i];
+        return reviewed&&slot.role===reviewed.role&&slot.digest===reviewed.digest&&sameReviewedCopy(slot.copy,reviewed.copy);
+      }))
         throw new AIWorkbenchError("GALLERY_CHANGED");
     setMayResume(false);
     if(value.state!=="pending"){save(storageKey);setPending(undefined)}
@@ -398,7 +409,11 @@ export function ChatGalleryDelivery({binding,canEdit,family}:{binding:GalleryBin
         const current=await readGallery(binding,signal);
         const last=current.receipt;
         const parent=last?.state==="ready"?last.actionId:last?.parentActionId;
-        if(!signal.aborted&&canEdit&&current.basis&&last?.state!=="pending"&&last?.actionId!==action&&parent===pending.parentActionId){
+        if(last?.actionId===action){
+          // The save committed between the two authorized reads. Apply the
+          // same original-request checks as for an action lookup hit.
+          value=last;
+        }else if(!signal.aborted&&canEdit&&current.basis&&last?.state!=="pending"&&parent===pending.parentActionId){
           if(withDetail(current.basis,pending.basisDigest)?.digest===pending.basisDigest){
             setMayResume(true);setProblem("未找到这一次的保存记录。可以用原内容继续，不会新建另一条操作。");
             return;
@@ -422,8 +437,7 @@ export function ChatGalleryDelivery({binding,canEdit,family}:{binding:GalleryBin
           if(!signal.aborted){setOverview(fresh);setCopies(copyOf(fresh.receipt));
             setProblem("旧预览已安全结束。重新预览后再保存。");}
           return;
-        }
-        throw error;
+        }else throw error;
       }
       if(signal.aborted)return;
       applyKnownAction(value,action);
