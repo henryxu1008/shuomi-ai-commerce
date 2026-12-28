@@ -76,6 +76,7 @@ type VerifiedPlatformPurpose struct {
 }
 
 type PlatformChannelView struct {
+	PendingAbilityPrices           []PendingAbilityPrice        `json:"pendingAbilityPrices,omitempty"`
 	PendingTextPrices              []PendingTextPrice           `json:"pendingTextPrices,omitempty"`
 	ModelAbilities                 []ModelAbilities             `json:"modelAbilities,omitempty"`
 	TextProvider                   *PlatformTextProvider        `json:"textProvider,omitempty"`

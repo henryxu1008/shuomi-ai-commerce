@@ -354,13 +354,29 @@ func (c *Catalog) ResolveAbility(ctx context.Context, provider, model, ability s
 
 const priceFetchBusy = "price-fetch-busy"
 
+// SupportsAbility checks the existing price adapter, not a specific model's
+// admission. Callers still need a matching receipt and a current observation.
+func (c *Catalog) SupportsAbility(provider, ability string) bool {
+	if c == nil || c.books[provider] == nil {
+		return false
+	}
+	switch ability {
+	case "", "text":
+		return true
+	case "vision":
+		return provider == "openai" || provider == "bailian"
+	case "generation", "editing":
+		return provider == "openai" || provider == "bailian" || ai.PresetImageProvider(provider)
+	}
+	return false
+}
+
 func (c *Catalog) resolveAbility(ctx context.Context, provider, model, ability string, allow func(context.Context) bool) (Observation, string) {
 	var r Observation
 	b := c.books[provider]
 	image := ability == "generation" || ability == "editing"
 	vision := ability == "vision"
-	if b == nil || (image || vision) && provider != "openai" && provider != "bailian" && !(image && ai.PresetImageProvider(provider)) ||
-		!image && !vision && ability != "" && ability != "text" {
+	if !c.SupportsAbility(provider, ability) {
 		return r, "unsupported-protocol"
 	}
 	if allow == nil || !allow(ctx) {

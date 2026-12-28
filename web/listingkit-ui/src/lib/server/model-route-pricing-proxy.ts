@@ -1,5 +1,5 @@
 import {z} from "zod";
-import {abilitiesReply,isOwnedAbilityReply,matchesPublication,publishAbility} from "../contracts/model-abilities";
+import {abilitiesReply,abilityPriceQuery,isOwnedAbilityReply,matchesAbilityPrice,matchesPublication,publishAbility,recoveredAbilityPrice} from "../contracts/model-abilities";
 import {miniInput,miniKey,miniReply,miniSearch} from "../contracts/platform-fixed-mini";
 import {textTestInput,textTestReply,textTestSearch} from "../contracts/platform-text-test";
 import {modelSettingsEndpoint,modelSettingsReply,parseSettingsTarget,saveModelSettingsDraft,sameSettings} from "../contracts/platform-model-settings-draft";
@@ -31,11 +31,13 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
  const compatibleDirectory=write&&family==="managed-channels"&&parts.length===3&&directoryConnectionID.safeParse(op).success&&parts[2]==="compatible-model-directory";
  const textAccount=(family==="platform-channels"||family==="managed-channels")&&parts.length===3&&directoryConnectionID.safeParse(op).success;
  const readAbilities=request.method==="GET"&&textAccount&&parts[2]==="abilities";
+ const recovery=readAbilities&&url.searchParams.size===4?abilityPriceQuery.safeParse(Object.fromEntries(url.searchParams)).data:undefined;
  const grantAbility=write&&family==="platform-channels"&&parts.length===4&&directoryConnectionID.safeParse(op).success&&parts[2]==="abilities"&&parts[3]==="publish";
  const abilityMember=readAbilities||grantAbility?request.headers.get("X-Expected-Member-ID"):null;
  if(readAbilities||grantAbility){
   if(readAbilities&&!hasTrustedSameOriginRecovery(request))return routeFailure(403,"FORBIDDEN");
   if(!routeFact.safeParse(abilityMember).success||(readAbilities?
+   recovery?recovery.recover==="text"&&family!=="managed-channels":
    url.searchParams.size!==1||!platformTextModelId.safeParse(url.searchParams.get("model")).success:
    url.search!==""||!miniKey.safeParse(request.headers.get("Idempotency-Key")).success))return routeFailure(400,"INVALID");
  }
@@ -76,7 +78,8 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
  const fxControl=platform&&write&&parts.length===3&&op==="automatic-fx"&&["start","prepare"].includes(parts[2]),uncertain=grantAbility||diagnostic&&write||settingsDraft?.mode==="save"||publish||fxControl||!!flow?.input||!!managed?.input||!!publicSearch?.input||!!openAIProbe?.write;
  const modelQuery=credentials&&write&&parts.length===3&&parts[2]==="model-query"&&routeFact.safeParse(parts[1]).success;
  let output:z.ZodType;
- if(readAbilities||grantAbility)output=abilitiesReply;
+ if(recovery)output=recoveredAbilityPrice;
+ else if(readAbilities||grantAbility)output=abilitiesReply;
  else if(diagnostic)output=diagnosticReply;
  else if(responsesPrecheck)output=openAIResponsesPrecheckReply;
  else if(settingsDraft)output=modelSettingsReply;
@@ -111,7 +114,9 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
   output=write?bailianSellingPointsGenerationVerificationReceipt:currentBailianSellingPointsGenerationVerification;
  }
  const sellerRead=!!sellerMode&&request.method==="GET", requestedVerification=url.searchParams.get("verificationReference");
- if(url.search.length>512||(credentials||managed||flow||publicSearch||provider||bailianDirectory)&&!sellerRead&&url.search!==""||request.url.endsWith("?")||request.headers.has("content-encoding"))return routeFailure(400,"INVALID");
+ // Only a validated recovery target carries both encoded model and version.
+ const oversized=recovery?url.search.slice(1).length>1024:url.search.length>512;
+ if(oversized||(credentials||managed||flow||publicSearch||provider||bailianDirectory)&&!sellerRead&&url.search!==""||request.url.endsWith("?")||request.headers.has("content-encoding"))return routeFailure(400,"INVALID");
  const openAIReadModel=openAIProbe&&!write?parseOpenAIProbeReadModel(url.searchParams):undefined;
  if(openAIProbe&&!openAIProbe.receiptKey&&(write?url.search!=="":!openAIReadModel))return routeFailure(400,"INVALID");
  for(const [k,v] of url.searchParams){
@@ -167,10 +172,17 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
    return routeFailure(response.status>=400&&response.status<600?response.status:502,uncertain&&(response.status>=500||!code)?"OUTCOME_UNKNOWN":code??"UNAVAILABLE")
   }
   const parsed=output.parse(payload) as Record<string,unknown>;
+  if(recovery){
+   const reply=recoveredAbilityPrice.parse(parsed);
+   if(reply.organizationId!==org||reply.actorId!==userId||reply.memberId!==abilityMember||reply.connectionId!==op||
+    !matchesAbilityPrice(reply,recovery))throw new Error();
+   return Response.json(reply,{headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
+  }
   if(readAbilities||grantAbility){
    const reply=abilitiesReply.parse(parsed);
    if(reply.organizationId!==org||reply.actorId!==userId||reply.memberId!==abilityMember||reply.connectionId!==op||
     family==="managed-channels"&&!isOwnedAbilityReply(reply)||
+    family==="platform-channels"&&(reply.textPricePending||reply.textRate)||
     (grantAbility?!matchesPublication(reply,publishAbility.parse(JSON.parse(body!))):reply.model!==url.searchParams.get("model")))throw new Error();
    return Response.json(reply,{headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
   }

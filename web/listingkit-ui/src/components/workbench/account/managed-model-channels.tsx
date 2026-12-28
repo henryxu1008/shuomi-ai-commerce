@@ -1,7 +1,8 @@
 "use client";
 
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useMemo,useRef,useState} from "react";
 import {useDeferredModelCategories} from "./model-abilities";
+import {useModelPriceRecovery} from "./use-model-price-recovery";
 import {useManagedChannels} from "./model-workspace-data";
 import Link from "next/link";
 import {ArrowLeft,PencilLine} from "lucide-react";
@@ -72,13 +73,22 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
  const keyInput=useRef<HTMLInputElement>(null);
  const intent=pending.command;
  const canReconcile=!!intent&&intent.memberId===memberId&&intent.organizationId===scope.organizationId&&intent.userId===scope.userId;
- const locked=blocked||busy||!pending.ready||!!intent||pending.error||query.isFetching||query.isError;
+ const commandBlocked=blocked||busy||!pending.ready||!!intent||pending.error||query.isFetching||query.isError;
  const channels=query.data?.channels??[];
  const focused=channels.find(channel=>channel.models.some(model=>model.id===focusModelId));
  const route=providerRoute?.location;
  const inSetup=route?.step==="setup"||route?.step==="add";
  const selectedChannel=channels.find(channel=>channel.connectionId===(route?(route.step==="detail"?route.connectionId:undefined):
   selected??focused?.connectionId??(providerWorkspace?activeChannelId??channels[0]?.connectionId:undefined)));
+ const canReadModels=!!memberId&&testMemberId===memberId&&canEditKeys&&!query.isError;
+ const [testing,setTesting]=useState(false);
+ const work=useMemo(()=>query.data?.channels.map(connection=>({
+  connection,pendingAbilityPrices:query.data?.textProviders?.[connection.connectionId]?.pendingAbilityPrices,
+ })),[query.data]);
+ const recovery=useModelPriceRecovery(scope,memberId,"enterprise",work,
+  canReadModels&&!commandBlocked&&!testing&&!dialog&&!confirmDetach&&!freshKey&&
+  (!route||route.step==="list"||route.step==="detail"&&!!selectedChannel),()=>{void query.refetch()});
+ const locked=commandBlocked||recovery.busy;
  function selectChannel(id:string,onboarding=false) {
   if(onboarding)setCategory("all");
   setSelected(id);setCreated(onboarding?id:undefined);
@@ -199,7 +209,6 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
  const activeBinding=query.data?.bindings.find(binding=>binding.enabled&&binding.connectionId===selectedChannel?.connectionId);
  const queryTarget=query.data?.modelQueryTargets?.find(target=>target.connectionId===selectedChannel?.connectionId);
  const isBailian=selectedChannel?.registration?.template===enterpriseBailianCatalogTemplate;
- const canReadModels=!!memberId&&testMemberId===memberId&&canEditKeys&&!query.isError;
  const textProviders=canReadModels?query.data?.textProviders:undefined;
  const modelInventory=canReadModels?query.data?.modelInventory:undefined;
  const view=selectedChannel&&enterpriseCategoryView(selectedChannel,query.data?.bindings??[],textProviders?.[selectedChannel.connectionId],modelInventory?.[selectedChannel.connectionId]);
@@ -266,7 +275,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
        state:ready?(onSelect?"可选用":"已核验 · 由企业配置人选用"):status?"已登记 · 暂不可选":"已登记"};
      })}/>;
  const textModels=selectedChannel&&textProvider&&<EnterpriseTextModels
-  category={category} onCategoryChange={setCategory}
+  category={category} onCategoryChange={setCategory} onBusyChange={setTesting}
   key={JSON.stringify([scope,memberId,selectedChannel.connectionId,selectedChannel.revision])}
   scope={scope} member={memberId} connection={selectedChannel} provider={textProvider} canSelect={!!onSelect} disabled={locked}
   consumeFreshKey={freshKey?.connectionId===selectedChannel.connectionId&&freshKey.member===memberId&&freshKey.revision===selectedChannel.revision?
@@ -279,7 +288,12 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
     memberId,operation:"text-drafts",connectionId:selectedChannel.connectionId,bailianDraft},JSON.stringify(input.data));
    return revision?{revision}:{failure:"未确认添加成功，请查看保存结果。"};
   }}
-  refresh={async()=>{const latest=await query.refetch();await onSaved();return !latest.error}}/>;
+  refresh={async model=>{
+   const latest=await query.refetch();
+   const connection=latest.data?.channels.find(c=>c.connectionId===selectedChannel.connectionId);
+   if(model&&connection&&!latest.error)recovery.afterTest({connection,pendingAbilityPrices:latest.data?.textProviders?.[connection.connectionId]?.pendingAbilityPrices},model);
+   await onSaved();return !latest.error;
+  }}/>;
  const bindingInModelList=providerWorkspace&&!textProvider&&!inventory;
  const legacyDetails=selectedChannel&&(isBailian?<EnterpriseBailianDraftEditor
     key={JSON.stringify([scope.organizationId,scope.userId,memberId,testMemberId,selectedChannel.connectionId,selectedChannel.revision,bailianDirectory,bailianDraft?.revision,selectedChannel.readOnly])}

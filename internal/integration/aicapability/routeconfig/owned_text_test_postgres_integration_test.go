@@ -213,6 +213,65 @@ Standard
 	require.Equal(t, "verified", v.Status, "%+v", v)
 	require.Empty(t, v.EnterprisePrice)
 	require.EqualValues(t, 44, v.CostMicros)
+	// An ordinary receipt must survive a cold price cache. Looking up the
+	// current rate needs neither the provider credential nor a second send.
+	cold := *s
+	offline := true
+	cold.TextTests, e = NewTextTests(cfg, ledger, f, provider, unifiedDirectoryRoundTrip(func(req *http.Request) (*http.Response, error) {
+		if offline {
+			return nil, io.ErrUnexpectedEOF
+		}
+		return public.RoundTrip(req)
+	}))
+	require.NoError(t, e)
+	channel := cred.ManagedConnection{OrganizationID: org, ConnectionID: conn, Registration: &account.reg, Revision: 1, Enabled: true, KeyPresent: true}
+	list := func() OwnedTextProvider {
+		providers, err := cold.OwnedTextProviders(ctx, org, []cred.ManagedConnection{channel})
+		require.NoError(t, err)
+		return providers[conn]
+	}
+	beforeDocs := docs.Load()
+	require.Equal(t, []PendingAbilityPrice{{model, rev.ID, []string{"text"}}}, list().PendingAbilityPrices)
+	recoverRate := func(kind, version string, revision int64) (string, error) {
+		return cold.RecoverAbilityPrice(ctx, op, conn, model, kind, version, revision, true, allow)
+	}
+	revoked.Store(true)
+	_, e = recoverRate("text", rev.ID, 1)
+	require.ErrorIs(t, e, ErrModelQueryForbidden)
+	revoked.Store(false)
+	for _, entry := range []struct {
+		kind, version string
+		credential    int64
+	}{
+		{"vision", rev.ID, 1}, {"text", "replaced", 1}, {"text", rev.ID, 2},
+	} {
+		status, err := recoverRate(entry.kind, entry.version, entry.credential)
+		require.NoError(t, err)
+		require.Equal(t, "changed", status)
+	}
+	require.Equal(t, beforeDocs, docs.Load())
+	status, err := recoverRate("text", rev.ID, 1)
+	require.NoError(t, err)
+	require.Equal(t, "pending", status)
+	require.True(t, list().Models[0].Ready)
+	pending, err := cold.AccountAbilities(ctx, op, conn, model, true, allow)
+	require.NoError(t, err)
+	require.True(t, pending.Text && pending.TextPricePending)
+	require.Nil(t, pending.TextRate)
+	offline = false
+	for i := 0; i < 2; i++ {
+		status, err = recoverRate("text", rev.ID, 1)
+		require.NoError(t, err)
+		require.Equal(t, "current", status)
+	}
+	require.Empty(t, list().PendingAbilityPrices)
+	require.Equal(t, beforeDocs+2, docs.Load())
+	detail, err := cold.AccountAbilities(ctx, op, conn, model, true, allow)
+	require.NoError(t, err)
+	require.False(t, detail.TextPricePending)
+	require.Equal(t, &DirectoryRate{"USD", 750000, 4500000, 75000}, detail.TextRate)
+	require.EqualValues(t, 1, sends.Load())
+	require.EqualValues(t, 1, counts.Load())
 	// A second tab can have received a valid quote before the first test.
 	for _, in := range []*FixedMiniInput{nil, second} {
 		skipped, err := s.OwnedTextTest(ctx, op, conn, model, secondKey, false, in, allow)

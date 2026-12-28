@@ -150,7 +150,11 @@ func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, p
 	sellingPointsRead := c.Request.Method == http.MethodGet &&
 		(action == "bailian-selling-points-plan-verification-read" || action == "bailian-selling-points-content-verification-read")
 	probeRead := (action == "abilities" || action == "text-test-read" || action == "openai-responses-precheck" || action == "openai-text-probe-read" || action == "openai-fixed-mini-diagnostic-read" || action == "openai-plain-chat-verification-read" || action == "bailian-plain-chat-verification-read") && c.Request.Method == http.MethodGet
-	if c.Request.URL.ForceQuery || c.Request.URL.RawQuery != "" && (!(sellingPointsRead || probeRead || action == "settings-draft-read") || len(c.Request.URL.RawQuery) > 512) {
+	maxQuery := 512
+	if probeRead && action == "abilities" {
+		maxQuery = 1024
+	} // Recovery includes both revisions and an encoded model ID.
+	if c.Request.URL.ForceQuery || c.Request.URL.RawQuery != "" && (!(sellingPointsRead || probeRead || action == "settings-draft-read") || len(c.Request.URL.RawQuery) > maxQuery) {
 		modelRouteFailure(c, d.ErrInvalid)
 		return
 	}
@@ -436,7 +440,9 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		canWrite := authz.AllowedOrganization(ctx, m.authorizer, actor, id.EffectiveOrganizationID, id.Roles, authz.PermissionListingKitAdminWrite)
 		out["canWrite"] = canWrite
 		if canWrite && m.organizationResolver != nil {
-			scoped.ProjectPendingTextPrices(ctx, qualified.PlatformOpenAITextProbeOperator{Organization: id.EffectiveOrganizationID, Project: m.services.PlatformChannels.ProjectID, Actor: actor, Member: id.EffectiveMemberID}, rows)
+			op := qualified.PlatformOpenAITextProbeOperator{Organization: id.EffectiveOrganizationID, Project: m.services.PlatformChannels.ProjectID, Actor: actor, Member: id.EffectiveMemberID}
+			scoped.ProjectPendingTextPrices(ctx, op, rows)
+			scoped.ProjectPendingAbilityPrices(ctx, op, rows)
 		}
 		if service.TextTests != nil {
 			out["textTestAvailable"] = true

@@ -17,7 +17,7 @@ import {ModelAbilities,testBudget,useDeferredModelCategories} from "./model-abil
 import {formatImageTokenRates,formatPresetImagePrice} from "@/lib/contracts/model-abilities";
 import {documentedProviderServices} from "@/lib/contracts/provider-services";
 import {PlatformTextTest} from "./platform-text-test";
-import {useTextPriceRecovery} from "./use-text-price-recovery";
+import {useModelPriceRecovery} from "./use-model-price-recovery";
 import {PlatformSelectedModelCheck,selectedModelOrigin} from "./platform-selected-model-check";
 import {PlatformAccountWorkspace} from "./platform-account-workspace";
 import {PlatformProviderAccounts} from "./platform-provider-accounts";
@@ -1599,10 +1599,10 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
  const [testingOrEditing,setTestingOrEditing]=useState(false);
  const [editingPreferences,setEditingPreferences]=useState(false);
  const managingModels=!providerRoute||route?.step==="list"||route?.step==="detail"&&!!row;
- const recovery=useTextPriceRecovery(scope,member,list.data?.channels,
+ const recovery=useModelPriceRecovery(scope,member,"platform",list.data?.channels,
   !!list.data?.canWrite&&!disabled&&!command.blocked&&!testingOrEditing&&!editingPreferences&&!list.isError&&!list.isFetching&&
   managingModels&&!editor&&!addingPrice&&!serviceSetup&&!imagePurpose&&!imageEdit&&textView!=="add",
-  ()=>{void list.refetch();void price.refetch()});
+  priceBook=>{void list.refetch();if(priceBook)void price.refetch()});
  const blocked=disabled||command.blocked||recovery.busy;
  const allowAccountManagement=!workspace||!!providerRoute;
  const commandFeedback=<>

@@ -56,7 +56,7 @@ Output images at 1K (1024x1024px) consume 1,120 tokens and are equivalent to $0.
 // Each owner has its own fake credential and transports. Only the invocation
 // ledger is real (disposable PostgreSQL), including replay and proof lookup.
 func TestPresetImageAccountRoundTripPostgres(t *testing.T) {
-	_, ledger := ownedTestLedger(t)
+	db, ledger := ownedTestLedger(t)
 	const org, project, model, template = "enterprise", "model-test", "new-image", "google-gemini-content-v1"
 	profile, ok := providerpreset.PlatformTextProfile(template)
 	require.True(t, ok)
@@ -155,6 +155,8 @@ func TestPresetImageAccountRoundTripPostgres(t *testing.T) {
 				require.Error(t, s.PublishAbility(ctx, op, conn, uuid.NewString(), wrong, allow))
 				require.NoError(t, s.PublishAbility(ctx, op, conn, uuid.NewString(), change, allow))
 			}
+			checkMediaPriceRecovery(t, db, s, op, account, change, docs)
+			require.Equal(t, 1, calls)
 			rows, e := s.Catalog.ReadAbilityImages(ctx, org)
 			require.NoError(t, e)
 			require.Len(t, rows, 1)

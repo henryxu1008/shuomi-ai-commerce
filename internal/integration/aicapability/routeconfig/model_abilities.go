@@ -23,6 +23,8 @@ type AccountAbilities struct {
 	CommerceActionCurrent     bool             `json:"commerceActionCurrent,omitempty"`
 	CommerceDocumentsPending  bool             `json:"commerceDocumentsPending,omitempty"`
 	TextVerified              bool             `json:"textVerified,omitempty"`
+	TextPricePending          bool             `json:"textPricePending,omitempty"`
+	TextRate                  *DirectoryRate   `json:"textRate,omitempty"`
 	PriceUnavailable          bool             `json:"priceUnavailable,omitempty"`
 	ConnectionID              string           `json:"connectionId"`
 	Model                     string           `json:"model"`
@@ -46,7 +48,7 @@ func (v *AccountAbilities) projectHints(h DirectoryHint) {
 		return kind == "generation" && h.Generation || kind == "editing" && h.Editing || kind == "vision" && h.Vision
 	}
 	v.Abilities = slices.DeleteFunc(v.Abilities, func(a AccountAbility) bool {
-		return len(a.Organizations) == 0 && (a.Reason == "unsupported-protocol" || a.Reason == "price-missing") && !supports(a.Ability)
+		return !a.PricePending && len(a.Organizations) == 0 && (a.Reason == "unsupported-protocol" || a.Reason == "price-missing") && !supports(a.Ability)
 	})
 	for _, kind := range []string{"generation", "editing", "vision"} {
 		if !supports(kind) {
@@ -63,6 +65,7 @@ type AccountAbility struct {
 	ImageTokens        *testrates.ImageTokenRate `json:"imageTokens,omitempty"`
 	Ability            string                    `json:"ability"`
 	Verified           bool                      `json:"verified"`
+	PricePending       bool                      `json:"pricePending,omitempty"`
 	PublicationBlocked bool                      `json:"publicationBlocked,omitempty"`
 	Stale              bool                      `json:"stale,omitempty"`
 	Organizations      []string                  `json:"organizations"`
@@ -254,8 +257,7 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 	imageOnly := hint != (DirectoryHint{}) && !hint.Text && !hint.Vision || m.OwnedGRSaiImageAccount()
 	if m.Provider == "bailian" || m.Provider == "openai" || ai.PresetImageProvider(m.Provider) {
 		for _, kind := range []string{"generation", "editing", "vision"} {
-			candidate := t
-			candidate = s.withAbility(candidate, kind)
+			candidate := s.withAbility(t, kind)
 			a := AccountAbility{Ability: kind, Organizations: []string{}}
 			var openedProof string
 			for _, g := range publication.Grants {
@@ -264,13 +266,18 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 					a.Organizations = append(a.Organizations, g.Organization)
 				}
 			}
-			if kind == "vision" && imageOnly && !hint.Vision && len(a.Organizations) == 0 {
+			if kind == "vision" && imageOnly && !hint.Vision && len(a.Organizations) == 0 && s.abilityRateEvidence(ctx, candidate) == "" {
 				continue
 			}
 			rate, why := p.rates.ResolveAbility(ctx, m.Provider, model, kind, canReadPrices)
+			// A settled test can survive a missing document. Only the normal
+			// current-price path below can populate Verified and Proof.
+			if why == "price-missing" || why == "price-unavailable" {
+				a.PricePending = s.abilityRateEvidence(ctx, candidate) != ""
+			}
 			if rate.ImageCandidate {
 				imageOnly = true
-				if rate.ImageTokens != (testrates.ImageTokenRate{}) {
+				if !a.PricePending && rate.ImageTokens != (testrates.ImageTokenRate{}) {
 					a.ImageTokens = &rate.ImageTokens
 					a.Currency = "USD"
 				}
@@ -281,7 +288,7 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 				}
 				// A failed attempt at finding an image or vision price
 				// is not evidence that the model supports that modality.
-				if len(a.Organizations) == 0 && !rate.ImageCandidate {
+				if !a.PricePending && len(a.Organizations) == 0 && !rate.ImageCandidate {
 					continue
 				}
 				a.Reason = "price-missing"
@@ -348,11 +355,15 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 			}
 		}
 	}
+	v.Text = hint.Text
+	v.projectHints(hint)
+	if owned {
+		v.projectOwnedTextPrice(ctx, s, t, op)
+		v.Text = v.Text || v.TextPricePending || v.TextRate != nil
+	}
 	if !live(ctx) {
 		return zero, d.ErrConflict
 	}
-	v.Text = hint.Text
-	v.projectHints(hint)
 	return v, nil
 }
 

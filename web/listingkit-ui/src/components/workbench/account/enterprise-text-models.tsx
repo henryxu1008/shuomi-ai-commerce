@@ -35,10 +35,10 @@ type Props={
  category?:ModelCategory;onCategoryChange?:(category:ModelCategory)=>void;
  disabled:boolean;canSelect:boolean;consumeFreshKey?:()=>void;
  register:(model:string,revision:string)=>Promise<RegistrationOutcome>;
- refresh:()=>Promise<boolean>;
+ refresh:(model?:string)=>Promise<boolean>;onBusyChange?:(busy:boolean)=>void;
 };
 
-export function EnterpriseTextModels({scope,member,connection,provider,category="all",onCategoryChange,disabled,canSelect,consumeFreshKey,register,refresh}:Props){
+export function EnterpriseTextModels({scope,member,connection,provider,category="all",onCategoryChange,disabled,canSelect,consumeFreshKey,register,refresh,onBusyChange}:Props){
  const [picker,setPicker]=useState<"load"|"open">();
  const [selected,setSelected]=useState<string>();
  const [search,setSearch]=useState("");
@@ -95,7 +95,7 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
      <div className={styles.actions}>
       {item.commerceCapacityVerified&&canUsePurpose&&<Button variant="outline" size="sm" asChild><Link prefetch={false} href={providerPurposeHref(scope.organizationId,connectionId,item,true)}>配置经营用途</Link></Button>}
       {commerceActionTestOnly&&commerceStep&&<PlatformTextTest owner="enterprise" steps={[commerceStep]} scope={scope} member={member} connectionId={connectionId}
-       revision={revision} model={item.model} modelVersion={item.version} disabled={disabled||!!unavailable} onVerified={refresh}/>}
+       revision={revision} model={item.model} modelVersion={item.version} disabled={disabled||!!unavailable} onBusyChange={onBusyChange} onVerified={refresh}/>}
      </div>
     </div>;
    const controls=<div className={styles.sectionHeader}>
@@ -115,7 +115,7 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
     {current===item&&canTestCommerce&&(category==="all"||category==="text"||category==="unknown")&&strictControls}
     {current===item&&!commerceActionTestOnly&&(unavailable?(category==="text"||category==="all"&&matchesCategory(item.abilities,"text")?controls:null):
      <ModelAbilities owner="enterprise" canChoose={canUsePurpose} category={category} provider={connection.provider} scope={scope} member={member} connectionId={connectionId} revision={revision}
-      textStep={!notice&&template!=="grsai-product-image-v1"?{terms,verified:item.ready}:undefined} commerceStep={commerceStep} refreshModel={refresh}
+      textStep={!notice&&template!=="grsai-product-image-v1"?{terms,verified:item.ready}:undefined} commerceStep={commerceStep} refreshModel={()=>refresh(item.model)} onBusyChange={onBusyChange}
       model={item.model} modelVersion={item.version} disabled={disabled} currency={currency} maxCostMicros={provider.maxCostMicros}>{template==="grsai-product-image-v1"?null:controls}</ModelAbilities>)}
    </article>;
   })}

@@ -814,6 +814,9 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 			fixture.URL.Path = strings.ReplaceAll(req.URL.Path, "/models/"+model+".md", "/models/future-openai.md")
 			doc := strings.ReplaceAll(officialPricingFixture(t, fixture), "future-openai", model)
 			body := strings.ReplaceAll(doc, "Default snapshot: \x60"+model, "Default snapshot: \x60"+snapshot)
+			if snapshot == "" {
+				body = strings.Replace(doc, "- Default snapshot: `"+model+"`\n", "", 1)
+			}
 			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/markdown"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 		})
 		counts, sends := 0, 0
@@ -980,6 +983,22 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 			require.NoError(t, e)
 			require.Equal(t, owned.Reference(), q.Reference)
 		}
+		// Missing alias information is not evidence that the provider changed
+		// a snapshot. It must not revoke the protocol or renew the old rate.
+		prior, err := f.prices.Current(ctx)
+		require.NoError(t, err)
+		snapshot = ""
+		setup()
+		require.NoError(t, f.platform.RefreshEnterprisePrices(ctx))
+		unchanged, err := f.prices.Current(ctx)
+		require.NoError(t, err)
+		require.Equal(t, prior.ID, unchanged.ID)
+		skip, err := f.platform.PlatformTextTest(ctx, op, conn, model, uuid.NewString(), false, nil, auth)
+		require.NoError(t, err)
+		require.Equal(t, "already-verified", skip.Reason)
+		require.Nil(t, skip.Offer)
+		require.Equal(t, 2, sends)
+
 		snapshot = model + "-2026-11-03"
 		setup()
 		require.NoError(t, f.platform.RefreshEnterprisePrices(ctx))

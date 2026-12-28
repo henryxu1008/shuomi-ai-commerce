@@ -672,6 +672,45 @@ it.each(["blocked","withdraw","renew"])("prevents an out-of-date image grant fro
  expect(t.calls).toHaveLength(0);
 });
 
+it("retains a passed platform image test and withdrawal while its reference price is pending, then rechecks only that ability",async()=>{
+ const t=setupEnterpriseBailian("account");
+ Object.assign(t.row,{textProvider:{currency:"CNY",maxCostMicros:70000},pendingAbilityPrices:[{model:t.model,modelVersion:t.target.modelVersion,abilities:["generation"]}]});
+ const old=t.fetch.getMockImplementation()!;
+ const online=vi.spyOn(navigator,"onLine","get").mockReturnValue(false);
+ const recover=vi.fn();
+ t.fetch.mockImplementation(async(url,init={})=>{
+  if(!url.includes("/abilities?"))return old(url,init);
+  const query=new URL(url,"http://localhost").searchParams;
+  if(query.has("recover")){
+   recover(query.get("recover"),init.method);
+   Object.assign(t.row,{pendingAbilityPrices:undefined});
+   return Response.json({...imageScope,...t.target,ability:"generation",status:"current"});
+  }
+  return Response.json({...imageScope,...t.target,revision:"v1",text:false,availableOrganizations:[tenant],
+   abilities:[{ability:"generation",organizations:[tenant],...recover.mock.calls.length?
+    {verified:true,proof:"proof",imageMicros:120000,currency:"CNY"}:{verified:false,stale:true,pricePending:true,reason:"price-missing"}}]});
+ });
+ try{
+  t.mount();
+  expect(await screen.findByText(/测试通过.*待.*参考价/)).toBeVisible();
+  expect(screen.getByText(/已保留 1 家企业的开放范围/)).toBeVisible();
+  expect(screen.getByRole("button",{name:"测试模型"})).toBeDisabled();
+  const edit=screen.getByRole("button",{name:/调整开放企业/});
+  await waitFor(()=>expect(edit).toBeEnabled());
+  await t.user.click(edit);
+  expect(screen.getByText(/仅可收回/)).toBeVisible();
+  vi.useFakeTimers();
+  online.mockReturnValue(true);
+  await act(async()=>{window.dispatchEvent(new Event("online"));await vi.advanceTimersByTimeAsync(500)});
+  expect(recover).not.toHaveBeenCalled();
+  vi.useRealTimers();
+  await t.user.click(within(screen.getByRole("dialog")).getByRole("button",{name:/关闭/}));
+  expect(await screen.findByText(/¥0\.12 \/ 张/)).toBeVisible();
+  expect(recover.mock.calls).toEqual([["generation","GET"]]);
+  expect(t.calls).toHaveLength(0);expect(t.publish).not.toHaveBeenCalled();
+ }finally{vi.useRealTimers();online.mockRestore()}
+});
+
 it("checks only the original image receipt when the result is unknown and live pricing disappears",async()=>{
  const t=setupEnterpriseBailian("account");
  Object.assign(t.row,{textProvider:{currency:"CNY",maxCostMicros:70000}});

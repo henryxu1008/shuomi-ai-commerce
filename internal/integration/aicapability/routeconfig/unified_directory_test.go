@@ -107,6 +107,10 @@ func TestDetailKeepsOnlyConfirmedEndpointAndExistingGrants(t *testing.T) {
 	unconfirmed := AccountAbilities{Abilities: []AccountAbility{{Ability: "editing", Reason: "unsupported-protocol"}, {Ability: "generation", Reason: "price-missing"}}}
 	unconfirmed.projectHints(DirectoryHint{})
 	require.Empty(t, unconfirmed.Abilities)
+	pending := AccountAbility{Ability: "vision", Reason: "price-missing", PricePending: true, Organizations: []string{}}
+	confirmed := AccountAbilities{Abilities: []AccountAbility{pending}}
+	confirmed.projectHints(DirectoryHint{Editing: true})
+	require.Contains(t, confirmed.Abilities, pending)
 	for _, orgs := range [][]string{{}, {"org"}} {
 		v := AccountAbilities{Abilities: []AccountAbility{
 			{Ability: "generation", Reason: "unsupported-protocol", Organizations: orgs},

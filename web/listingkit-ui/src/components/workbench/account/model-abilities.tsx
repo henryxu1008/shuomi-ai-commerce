@@ -6,7 +6,7 @@ import {providerPurposeHref} from "@/lib/contracts/provider-workspace-navigation
 import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {Button} from "@/components/ui/button";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
-import {abilitiesReply,abilityLabels,formatImageTokenRates,formatPresetImagePrice,imageSpendStopped,isOwnedAbilityReply,matchesPublication,type AbilitiesReply,type AbilityItem,type PublishAbility} from "@/lib/contracts/model-abilities";
+import {abilitiesReply,abilityLabels,formatImageTokenRates,formatPresetImagePrice,formatTextRate,imageSpendStopped,isOwnedAbilityReply,matchesPublication,type AbilitiesReply,type AbilityItem,type PublishAbility} from "@/lib/contracts/model-abilities";
 import {formatCurrencyMicros} from "@/lib/contracts/model-route-pricing";
 import {AccountDialog} from "./account-dialog";
 import {PlatformTextTest,type TestStep} from "./platform-text-test";
@@ -35,6 +35,7 @@ const reasons={
  "image-spend-stopped":imageSpendStopped,
 };
 function price(row:AbilityItem){
+ if(row.pricePending)return;
  if(row.presetPrice)return formatPresetImagePrice(row.presetPrice);
  if(row.imageTokens)return formatImageTokenRates(row.imageTokens);
  const unit=row.currency==="CNY"?"¥":"US$";
@@ -140,10 +141,11 @@ export function ModelAbilities({children,heading,category="all",textStep,commerc
  const rows=data.abilities.filter(row=>matchesCategory([row.ability],selected));
  // Filtering changes the detail cards, never the checks bound to this model.
  const steps:TestStep[]=[];
- if(data.text&&textStep)steps.push({...textStep,verified:owned?textStep.verified:textStep.verified||data.textVerified===true});
+ if(data.text&&textStep)steps.push({...textStep,verified:textStep.verified||(owned?data.textPricePending:data.textVerified)===true});
  const action=owned?commerceStep:data.commerceActionTestEnabled?commerceTestStep(target,data.commerceActionCurrent):undefined;
  if(data.text&&action)steps.push(action);
- for(const row of data.abilities)steps.push({ability:row.ability,terms:terms(row,target),verified:row.verified,unavailable:testBlock(row)});
+ for(const row of data.abilities)steps.push({ability:row.ability,terms:terms(row,target),
+  verified:row.verified||row.pricePending,unavailable:row.pricePending?undefined:testBlock(row)});
  async function refreshAfterTest(){
   const updated=await refreshModel();
   // The first automatic price link may change the query key. The new
@@ -160,6 +162,8 @@ export function ModelAbilities({children,heading,category="all",textStep,commerc
    {showText&&!owned&&action?.verified&&<span role="status">{data.commerceDocumentsPending?
     "经营动作已验证，正在自动核对规格和费率。确认前暂停使用，无需重复测试。":"经营动作已验证（含商品录入）。"}</span>}
   </div>
+  {showText&&owned&&data.textPricePending&&<p role="status" className={css.block}>文字回复已通过，参考价待恢复。</p>}
+  {showText&&owned&&data.textRate&&<p className={css.block}>文字参考价 · {formatTextRate(data.textRate)}</p>}
   {showText&&(!data.abilities.length&&!data.priceUnavailable?children:<section aria-label="文本生成">
    <div className={css.title}>文本生成</div>
    {children}
@@ -177,7 +181,7 @@ export function ModelAbilities({children,heading,category="all",textStep,commerc
    return <section key={row.ability} className={css.block} aria-label={label}>
     <div className={css.row}>
      <h3>{label}</h3>
-     <span className={css.state} data-ready={row.verified&&!unavailable}>{unavailable?"暂不可测试":row.verified?"测试通过":"待测试"}</span>
+     <span className={css.state} data-ready={row.verified&&!unavailable}>{row.pricePending?"测试通过 · 待恢复参考价":unavailable?"暂不可测试":row.verified?"测试通过":"待测试"}</span>
      {fee&&<span className={css.fee}>{fee}</span>}
     </div>
     {fxUnavailable?<p>{row.currency==="CNY"?"当前图片业务额度不足或预计费用超过每张 70 点，暂不能向企业开放。":"缺少有效美元汇率或预计费用超出每张 70 点的业务上限，暂不能向企业开放。"}</p>:
@@ -186,7 +190,8 @@ export function ModelAbilities({children,heading,category="all",textStep,commerc
      "业务使用由企业直接付费，不扣点。单张实际费用如"+(row.imageTokens?"超出估算":"超过 "+(row.currency==="USD"?"US$0.10":"¥0.70"))+"，超额由企业承担":
      "企业使用时按实际用量结算，每张最多扣 70 点。超额由平台承担"}，并暂停该账号的图片调用。</p>}
     {!owned&&renderAccess&&(canGrant||count>0)&&<div className={css.row}>
-     <span>{inactive?"开放范围已失效 · 原有 "+count+" 家企业":count?"已设置开放 "+count+" 家企业":"尚未向企业开放"}</span>
+     <span>{row.pricePending?"已保留 "+count+" 家企业的开放范围，参考价核对前暂停使用。":
+      inactive?"开放范围已失效 · 原有 "+count+" 家企业":count?"已设置开放 "+count+" 家企业":"尚未向企业开放"}</span>
      <Button variant="outline" size="sm" aria-label={label+(count?" · 调整开放企业":" · 设置开放企业")} disabled={busy}
       onClick={()=>{setNotice(undefined);setEditing(row)}}>{count?"调整开放企业":"设置开放企业"}</Button>
     </div>}
@@ -200,6 +205,7 @@ export function ModelAbilities({children,heading,category="all",textStep,commerc
    </section>;
   })}
   {notice&&matchesCategory([notice.ability],selected)&&<p className={css.block} role="status">{notice.message}</p>}
+  {(showText&&data.textPricePending||rows.some(row=>row.pricePending))&&<p className={css.block}>联网后会自动核对参考价，无需重复测试。若仍未恢复，请稍后刷新页面。</p>}
   {(data.priceUnavailable||!showText&&!rows.length||rows.some(row=>row.reason==="price-missing"||row.reason==="image-fx-unavailable"||!price(row)))&&
    <Button size="sm" variant="link" disabled={busy} onClick={()=>void refresh()}>重新读取参考价</Button>}
   {!owned&&editing&&renderAccess&&<AccessDialog data={data} row={editing} disabled={busy||!rows.includes(editing)}

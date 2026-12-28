@@ -1,7 +1,7 @@
 import {providerOperations,isPresetRegistrationTemplate,directoryConnectionID} from "./channel-credentials";
 import {z} from "zod";
 import {routeFact} from "./model-route-pricing";
-import {modelAbilities} from "./platform-model-channels";
+import {modelAbilities,pendingAbilityPrices} from "./platform-model-channels";
 import {channelAPIKey,channelBaseUrl,channelName,channelRegistration,channelTemplate,legacyChannelTemplate,managedConnection,modelQueryTargets,presetRegistrationTemplates,presetRegistrationIntent,hasPresetCreateIdentity,validPresetCreateRequest,isPlatformTextSetupTemplate} from "./channel-credentials";
 import {beijingWorkspace,enterpriseBailianCatalogTemplate,enterpriseBailianConnection,enterpriseBailianModelID} from "./enterprise-bailian-catalog";
 
@@ -26,9 +26,10 @@ const textModel=bailianDraft.extend({
 const textProvider=z.strictObject({
  currency:z.enum(["USD","CNY"]),maxCostMicros:z.number().int().positive(),revision:routeFact,canRegister:z.boolean(),
  commerceActionTestOnly:z.literal(true).optional(),commerceActionTestEnabled:z.literal(true).optional(),
- models:z.array(textModel).max(32),
+ models:z.array(textModel).max(32),pendingAbilityPrices:pendingAbilityPrices.optional(),
 }).refine(v=>(v.revision==="NONE"?v.models.length===0:v.models.at(-1)?.version===v.revision)&&
  (!v.canRegister||v.models.length<32)&&new Set(v.models.map(m=>m.model)).size===v.models.length&&
+ (!v.pendingAbilityPrices||v.pendingAbilityPrices.every(row=>v.models.some(m=>m.model===row.model&&m.version===row.modelVersion)))&&
  (!v.commerceActionTestOnly||v.commerceActionTestEnabled)&&
  v.models.every(model=>(!v.commerceActionTestOnly||!model.ready)&&(v.commerceActionTestEnabled||!model.commerceActionVerified)));
 export type EnterpriseTextProvider=z.infer<typeof textProvider>;

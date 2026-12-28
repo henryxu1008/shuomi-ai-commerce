@@ -17,19 +17,25 @@ type PendingTextPrice struct {
 	ModelVersion string `json:"modelVersion"`
 }
 
-func priceExists(book *d.PlatformPricesSnapshot, conn, model string) bool {
+// Recovery may finish a structured Bailian test's original draft promotion.
+// A published row always wins, even if an older estimate still exists.
+func (p *TextTests) priceBlocksRecovery(book *d.PlatformPricesSnapshot, t textTestTarget) bool {
 	if book == nil {
 		return false
 	}
-	if findAuto(book, conn, model) != nil {
-		return true
-	}
+	m := t.meta
 	for _, row := range book.Prices {
-		if row.PlatformConnectionID == conn && row.Model == model {
+		if row.PlatformConnectionID == m.ConnectionID && row.Model == t.model {
 			return true
 		}
 	}
-	return false
+	a := findAuto(book, m.ConnectionID, t.model)
+	if a == nil {
+		return false
+	}
+	return !p.cfg.BailianEnterpriseText || t.source != providerpreset.PlatformBailianTextSetup ||
+		m.Channel != t.source || m.Provider != cred.BailianResponsesProvider || a.CredentialRevision != m.Revision ||
+		a.ModelVersion != t.version || a.Draft == nil || a.Draft.Currency != "CNY" || a.PriceID != "" || a.PriceVersion != ""
 }
 
 func (l priceLink) unpriced(model string) bool {
@@ -82,7 +88,7 @@ func (s *PlatformChannels) ProjectPendingTextPrices(ctx context.Context, op Plat
 			if len(rows[i].PendingTextPrices) >= 128 || ctx.Err() != nil {
 				break
 			}
-			if priceExists(head.Payload.PlatformPrices, conn, candidate.model) {
+			if s.TextTests.priceBlocksRecovery(head.Payload.PlatformPrices, candidate) {
 				continue
 			}
 			t, err := s.textTestTarget(ctx, conn, candidate.model)
@@ -117,14 +123,19 @@ func snapshotChanged(previous string, rate testrates.Observation) bool {
 	return previous != "" && rate.ConfirmedSnapshot != "" && previous != rate.ConfirmedSnapshot
 }
 
-// For old receipts without a snapshot, require the original offer identifier for
-// comparison, never use an expired observation to write or authorize a price.
+// Without explicit snapshot evidence, require the exact original offer. Its
+// expiry is used only for comparison, never to authorize a new price.
 func (p *TextTests) matchesPriceSnapshot(t textTestTarget, e *ai.TextTestEvidence, rate testrates.Observation) bool {
 	if !t.enterpriseOpenAI {
 		return true
 	}
 	if e.TextSnapshot != "" {
-		return rate.ConfirmedSnapshot == e.TextSnapshot && textSnapshot(rate) == e.TextSnapshot
+		if rate.ConfirmedSnapshot != "" {
+			return rate.ConfirmedSnapshot == e.TextSnapshot && textSnapshot(rate) == e.TextSnapshot
+		}
+		if e.TextSnapshot != t.model || rate.Snapshot != "" || rate.PublicModel != t.model {
+			return false
+		}
 	}
 	rate.Until = e.Expires
 	original, reason := p.quote(t, e.RequestKey, rate)
@@ -155,7 +166,7 @@ func (s *PlatformChannels) priceState(ctx context.Context, t textTestTarget, exp
 	if a != nil && a.Draft == nil && a.PriceID != "" && a.PriceID == link.price && a.ModelVersion == t.version && a.CredentialRevision == t.meta.Revision {
 		return "linked"
 	}
-	if !link.unpriced(t.model) || priceExists(book, t.meta.ConnectionID, t.model) {
+	if !link.unpriced(t.model) || s.TextTests.priceBlocksRecovery(book, t) {
 		return "conflict"
 	}
 	if expected != t.version {
