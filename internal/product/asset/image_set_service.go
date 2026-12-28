@@ -108,7 +108,7 @@ func (s *ImageSetService) WithPreviewCapacity(acquire func(context.Context) (fun
 }
 
 func (s *ImageSetService) Preview(ctx context.Context, input ImageSetCommand) (ImageSetPreview, error) {
-	commit, err := s.prepare(ctx, input, false, nil)
+	commit, _, err := s.prepare(ctx, input, false, nil)
 	if err != nil {
 		return ImageSetPreview{}, err
 	}
@@ -123,12 +123,19 @@ func (s *ImageSetService) Select(ctx context.Context, input ImageSetCommand) (Ap
 	defer cancel()
 	release := func() {}
 	defer func() { release() }()
-	commit, err := s.prepare(ctx, input, true, func(held func()) { release = held })
+	commit, replay, err := s.prepare(ctx, input, true, func(held func()) { release = held })
 	if err != nil {
 		return ApprovalReceipt{}, err
 	}
 	if commit.ImageSet.Digest != input.SelectionDigest {
 		return ApprovalReceipt{}, ErrApprovalConflict
+	}
+	if replay {
+		receipt := ApprovalReceipt{ActionID: commit.ActionID, AssetIDs: make([]string, len(commit.Assets))}
+		for i, approved := range commit.Assets {
+			receipt.AssetIDs[i] = approved.ID
+		}
+		return receipt, nil
 	}
 	return s.repository.CommitApproval(ctx, commit)
 }
@@ -140,61 +147,99 @@ func ImageSetRequestDigest(input ImageSetCommand) string {
 	return approvalDigest(input)
 }
 
-func (s *ImageSetService) prepare(ctx context.Context, input ImageSetCommand, mutate bool, keepFence func(func())) (ApprovalCommit, error) {
+func (s *ImageSetService) selectionSource(ctx context.Context, request SourceSelectionRequest) (SourceSelection, error) {
+	source, err := s.sources.ReadSourceSelection(ctx, request)
+	if err != nil {
+		return SourceSelection{}, err
+	}
+	if source.ContextKind != request.ContextKind || source.ItemID != request.ItemID ||
+		source.OriginalPublicationID != request.OriginalPublicationID || source.OriginalSnapshotVersion != request.OriginalSnapshotVersion ||
+		source.EffectiveCatalogVersion != request.EffectiveCatalogVersion || source.ApplyReceiptID != request.ApplyReceiptID || source.TargetPlatform != request.TargetPlatform {
+		return SourceSelection{}, ErrApprovalConflict
+	}
+	if !validIdentityPart(source.TenantID) || !validIdentityPart(source.ActorID) || !validIdentityPart(source.MemberID) || !validIdentityPart(source.ProductKey) {
+		return SourceSelection{}, ErrSourceApprovalForbidden
+	}
+	return source, nil
+}
+
+func (s *ImageSetService) prepare(ctx context.Context, input ImageSetCommand, mutate bool, keepFence func(func())) (ApprovalCommit, bool, error) {
 	if ctx == nil || !validIdentityPart(input.ActionID) || len(input.Choices) < 1 || len(input.Choices) > MaxApprovedImages || !input.ExpectedHead.Valid() {
-		return ApprovalCommit{}, ErrInvalidApproval
+		return ApprovalCommit{}, false, ErrInvalidApproval
 	}
 	// Leave the bounded material reader its window within the request budget.
 	// A shorter caller deadline still takes precedence.
 	fenceContext := ctx
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	source, err := s.sources.ReadSourceSelection(ctx, input.Source)
+	source, err := s.selectionSource(ctx, input.Source)
 	if err != nil {
-		return ApprovalCommit{}, err
-	}
-	if source.ContextKind != input.Source.ContextKind || source.ItemID != input.Source.ItemID || source.OriginalPublicationID != input.Source.OriginalPublicationID || source.OriginalSnapshotVersion != input.Source.OriginalSnapshotVersion || source.EffectiveCatalogVersion != input.Source.EffectiveCatalogVersion || source.ApplyReceiptID != input.Source.ApplyReceiptID || source.TargetPlatform != input.Source.TargetPlatform {
-		return ApprovalCommit{}, ErrApprovalConflict
-	}
-	if !validIdentityPart(source.TenantID) || !validIdentityPart(source.ActorID) || !validIdentityPart(source.MemberID) || !validIdentityPart(source.ProductKey) {
-		return ApprovalCommit{}, ErrSourceApprovalForbidden
+		return ApprovalCommit{}, false, err
 	}
 	requestDigest := ImageSetRequestDigest(input)
-	existing, err := s.approvals.ReadApprovalCommit(ctx, source.TenantID, input.ActionID)
-	if err == nil {
-		if existing.ImageSet == nil || existing.ImageSet.RequestDigest != requestDigest || existing.ProductKey != source.ProductKey || existing.TargetPlatform != source.TargetPlatform || existing.SourceSnapshotVersion != source.EffectiveCatalogVersion {
+	readReceipt := func() (ApprovalCommit, error) {
+		existing, err := s.approvals.ReadApprovalCommit(ctx, source.TenantID, input.ActionID)
+		if err != nil {
+			return ApprovalCommit{}, err
+		}
+		if existing.TenantID != source.TenantID || existing.ActionID != input.ActionID || existing.ProductKey != source.ProductKey ||
+			existing.TargetPlatform != source.TargetPlatform || existing.SourceSnapshotVersion != source.EffectiveCatalogVersion ||
+			existing.ImageSet == nil || existing.ImageSet.RequestDigest != requestDigest ||
+			existing.ImageSet.Source != input.Source || existing.ImageSet.ExpectedHead != input.ExpectedHead {
 			return ApprovalCommit{}, ErrApprovalConflict
 		}
 		return existing, nil
 	}
-	if !errors.Is(err, ErrApprovedAssetsNotReady) {
-		return ApprovalCommit{}, err
+	if existing, err := readReceipt(); !errors.Is(err, ErrApprovedAssetsNotReady) {
+		return existing, err == nil, err
 	}
 	if !input.PolicyAdoption.Valid() {
-		return ApprovalCommit{}, ErrInvalidApproval
+		return ApprovalCommit{}, false, ErrInvalidApproval
 	}
 	if !mutate && s.previewCapacity != nil {
 		release, err := s.previewCapacity(ctx)
 		if err != nil {
-			return ApprovalCommit{}, err
+			return ApprovalCommit{}, false, err
 		}
 		defer release()
 	}
 	if mutate && s.executionPolicy != nil {
 		if err := s.executionPolicy(ctx, source, input); err != nil {
-			return ApprovalCommit{}, err
+			return ApprovalCommit{}, false, err
 		}
 	}
 	commit, prepareErr := s.prepareNewSelection(ctx, source, input, requestDigest)
+	if errors.Is(prepareErr, ErrApprovalConflict) {
+		// This action may have advanced the head after the initial miss.
+		// Only its exact receipt can supersede the conflict, even if another
+		// action has since advanced the head again.
+		existing, err := readReceipt()
+		if err == nil {
+			current, err := s.selectionSource(ctx, input.Source)
+			if err != nil {
+				return ApprovalCommit{}, false, err
+			}
+			if current.TenantID != source.TenantID || current.ActorID != source.ActorID || current.MemberID != source.MemberID {
+				return ApprovalCommit{}, false, ErrSourceApprovalForbidden
+			}
+			if current.ProductKey != source.ProductKey {
+				return ApprovalCommit{}, false, ErrApprovalConflict
+			}
+			return existing, true, nil
+		}
+		if !errors.Is(err, ErrApprovedAssetsNotReady) {
+			return ApprovalCommit{}, false, err
+		}
+	}
 	// Keep the use gate authoritative for new actions even when the pure
 	// preparation detects stale inventory or invalid candidate data.
 	if guard, ok := s.candidates.(ImageSelectionUseGuard); ok {
 		release, err := guard.AcquireImageSetSelection(fenceContext, source, input)
 		if err != nil {
-			return ApprovalCommit{}, err
+			return ApprovalCommit{}, false, err
 		}
 		if release == nil {
-			return ApprovalCommit{}, ErrRepositoryUnavailable
+			return ApprovalCommit{}, false, ErrRepositoryUnavailable
 		}
 		if keepFence == nil || prepareErr != nil {
 			release()
@@ -202,7 +247,7 @@ func (s *ImageSetService) prepare(ctx context.Context, input ImageSetCommand, mu
 			keepFence(release)
 		}
 	}
-	return commit, prepareErr
+	return commit, false, prepareErr
 }
 
 func (s *ImageSetService) prepareNewSelection(ctx context.Context, source SourceSelection, input ImageSetCommand, requestDigest string) (ApprovalCommit, error) {
