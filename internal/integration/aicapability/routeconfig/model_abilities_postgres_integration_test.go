@@ -168,7 +168,7 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 		docs := unifiedDirectoryRoundTrip(func(r *http.Request) (*http.Response, error) {
 			require.Empty(t, r.Header.Get("Authorization"))
 			if kind == "vision" {
-				return visionDocuments(t).RoundTrip(r)
+				return visionDocuments(t, "future-text-2026-01-01").RoundTrip(r)
 			}
 			if provider == "openai" {
 				return ownedTestResponse("text/markdown", mockImagePriceSheet(t, r.URL.Path)), nil
@@ -185,7 +185,7 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 			calls++
 			if kind == "vision" {
 				require.Equal(t, "/v1/responses", r.URL.Path)
-				return ownedTestResponse("application/json", `{"id":"resp_fake","object":"response","model":"future-text","service_tier":"default","status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"RED"}]}],"usage":{"input_tokens":500,"output_tokens":2,"total_tokens":502}}`), nil
+				return ownedTestResponse("application/json", `{"id":"resp_fake","object":"response","model":"future-text-2026-01-01","service_tier":"default","status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"RED"}]}],"usage":{"input_tokens":500,"output_tokens":2,"total_tokens":502}}`), nil
 			}
 			if provider == "openai" {
 				require.Equal(t, map[string]string{"editing": "https://api.openai.com/v1/images/edits", "generation": "https://api.openai.com/v1/images/generations"}[kind], r.URL.String())
@@ -484,6 +484,58 @@ func checkMediaPriceRecovery(t *testing.T, db *gorm.DB, s *PlatformChannels, op 
 	require.NoError(t, err)
 	require.Equal(t, "already-verified", check.Reason)
 	require.Nil(t, check.Offer)
+	if kind == "vision" {
+		// Keep the same protocol and prices but omit the tested alias mapping.
+		// A missing mapping must not issue a fresh offer or authorize use.
+		snapshot := ""
+		cards := 0
+		s.TextTests.rates = testrates.New(unifiedDirectoryRoundTrip(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/api/docs/models/future-text.md" {
+				cards++
+			}
+			return visionDocuments(t, snapshot).RoundTrip(r)
+		}))
+		missing := detail()
+		r, ok := s.TextTests.rates.CurrentAbility("openai", model, kind, time.Now())
+		require.True(t, ok)
+		require.Empty(t, r.Snapshot)
+		require.Empty(t, r.ConfirmedSnapshot)
+		check, err := s.TestAccountAbility(ctx, op, conn, model, uuid.NewString(), kind, false, nil, allow, owned)
+		require.NoError(t, err)
+		require.Nil(t, check.Offer)
+		require.Equal(t, "already-verified", check.Reason)
+		require.True(t, missing.PricePending)
+		require.Equal(t, "price-missing", missing.Reason)
+		require.False(t, missing.Verified)
+		require.Empty(t, missing.Proof)
+		require.Zero(t, missing.Input)
+		require.Zero(t, missing.Output)
+		if !owned {
+			grant := change
+			grant.ExpectedRevision = d.NoRevision
+			grant.Organizations = []string{s.PresetEnterpriseOrganization()}
+			require.ErrorIs(t, s.PublishAbility(ctx, op, conn, uuid.NewString(), grant, allow), d.ErrConflict)
+		}
+		require.Equal(t, []PendingAbilityPrice{{Model: model, ModelVersion: target.version, Abilities: []string{kind}}}, list())
+		unavailable, err = s.admittedAbilities(ctx, s.PresetEnterpriseOrganization(), kind)
+		require.NoError(t, err)
+		require.Empty(t, unavailable)
+		require.Equal(t, 1, cards, "normal reads still use the cache")
+		require.Equal(t, "pending", recoverPrice(kind, target.version, target.meta.Revision))
+		snapshot = "future-text-2026-01-01"
+		require.Equal(t, "current", recoverPrice(kind, target.version, target.meta.Revision))
+		require.Equal(t, change.ExpectedProof, detail().Proof)
+		require.Empty(t, list())
+		require.Equal(t, 3, cards, "recovery can confirm an omitted alias without waiting for expiry")
+		s.TextTests.rates = testrates.New(visionDocuments(t, "future-text-2026-01-02"))
+		require.Equal(t, "changed", recoverPrice(kind, target.version, target.meta.Revision))
+		changed := detail()
+		require.False(t, changed.PricePending || changed.Verified)
+		require.Empty(t, list())
+		manual, err := s.TestAccountAbility(ctx, op, conn, model, uuid.NewString(), kind, false, nil, allow, owned)
+		require.NoError(t, err)
+		require.NotNil(t, manual.Offer)
+	}
 	require.Equal(t, keys, account.reads.Load())
 	require.Equal(t, before, ledger())
 }

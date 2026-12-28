@@ -292,6 +292,25 @@ Standard
 	var n int
 	require.NoError(t, db.Raw("SELECT count(*) FROM ai_invocations WHERE tenant_id=? AND billing_mode='usage_only' AND settlement_due_at IS NULL AND shared_usage_observed_at IS NOT NULL AND shared_dispatch_account=? AND estimated_cost_known=false", org, ai.OwnedTextTestAccount(org, "openai")).Scan(&n).Error)
 	require.Equal(t, 1, n)
+	// The newer attempt has the same target, but no settled success. A cold
+	// lookup must not pick the earlier success by filtering on outcome first.
+	previous := target.meta
+	for _, outcome := range []ai.InvocationOutcome{ai.InvocationFailed, ai.InvocationDispatched, ai.InvocationSucceeded} {
+		t.Run("newer-"+string(outcome), func(t *testing.T) {
+			tx := db.Begin()
+			require.NoError(t, tx.Error)
+			defer tx.Rollback()
+			res := tx.Exec(`INSERT INTO ai_invocations SELECT (jsonb_populate_record(NULL::ai_invocations,to_jsonb(i)||
+				jsonb_build_object('invocation_id',?::text,'started_at',started_at+interval '1 second','outcome',?::text,
+				    'shared_usage_observed_at',NULL,'settlement_due_at',now()))).*
+				FROM ai_invocations i WHERE credential_reference=? AND outcome='succeeded'`, ai.TextTestInvocationID(uuid.NewString()), outcome, previous.Reference)
+			require.NoError(t, res.Error)
+			require.EqualValues(t, 1, res.RowsAffected)
+			svc := cold
+			svc.TextTests = &TextTests{cfg: cfg, ledger: store.NewGormInvocationRecorder(tx), rates: testrates.New(public)}
+			require.Empty(t, svc.pendingAbilityPrices(ctx, []categoryModel{{target: target, text: true}}))
+		})
+	}
 	account.meta.Revision++
 	account.meta = account.meta.WithIdentity()
 	current, e := s.ownedTextTarget(ctx, org, conn, model)

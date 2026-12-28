@@ -6,6 +6,7 @@ import (
 
 	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/testrates"
 )
 
 type PendingAbilityPrice struct {
@@ -30,11 +31,18 @@ func (s *PlatformChannels) abilityRateEvidence(ctx context.Context, t textTestTa
 		return ""
 	}
 	if t.ability == "" {
-		proof, err := p.ownedProof(ctx, t)
-		if err != nil {
+		// The ordinary eligibility reader can reuse older settled evidence.
+		// For recovery, first select the latest attempt, then verify settlement.
+		f, ok, err := s.abilityReceipt(ctx, t, p.cfg.Version, p.cfg.Operator.Project)
+		if err != nil || !ok {
 			return ""
 		}
-		return proof.Version
+		proof := f.PlatformVerification.TextTest.Owned
+		if proof == nil || proof.Template != t.source || proof.InferenceSHA != ownedInferenceSHA(m) ||
+			t.enterpriseOpenAI && p.rates.OwnedTextSnapshotChanged(t.model, proof.Snapshot) {
+			return ""
+		}
+		return f.InvocationID
 	}
 	if !ValidMediaAbility(t.ability) {
 		return ""
@@ -51,8 +59,16 @@ func (s *PlatformChannels) pendingAbilityPrice(ctx context.Context, t textTestTa
 	if p == nil || !p.rates.SupportsAbility(t.meta.Provider, t.ability) {
 		return false
 	}
-	_, ok := p.rates.CurrentAbility(t.meta.Provider, t.model, t.ability, time.Now().UTC())
-	return !ok && s.abilityRateEvidence(ctx, t) != ""
+	if r, ok := p.rates.CurrentAbility(t.meta.Provider, t.model, t.ability, time.Now().UTC()); ok {
+		if !t.unconfirmedVision(r) {
+			return false
+		}
+		evidence, err := s.mediaEvidence(ctx, t, &r)
+		if err != nil || !evidence.snapshotPending {
+			return false
+		}
+	}
+	return s.abilityRateEvidence(ctx, t) != ""
 }
 
 // The list is a local projection. The authorized single-ability read below
@@ -170,7 +186,13 @@ func (s *PlatformChannels) RecoverAbilityPrice(ctx context.Context, op PlatformO
 		current, e := target(c)
 		return e == nil && current == t && s.abilityRateEvidence(c, current) == proof
 	}
-	rate, why := p.rates.ResolveAbility(ctx, t.meta.Provider, t.model, kind, live)
+	var rate testrates.Observation
+	var why string
+	if kind == "vision" && t.meta.Provider == "openai" && s.pendingAbilityPrice(ctx, t) {
+		rate, why = p.rates.ResolveVisionSnapshot(ctx, t.model, live)
+	} else {
+		rate, why = p.rates.ResolveAbility(ctx, t.meta.Provider, t.model, kind, live)
+	}
 	if !live(ctx) {
 		if !allowed(ctx) {
 			return "", ErrModelQueryForbidden
@@ -191,11 +213,14 @@ func (s *PlatformChannels) RecoverAbilityPrice(ctx context.Context, op PlatformO
 		return "blocked", nil
 	}
 	if kind != "" {
-		exact, err := s.abilityProof(ctx, t, &current)
+		evidence, err := s.mediaEvidence(ctx, t, &current)
 		if err != nil {
 			return "", err
 		}
-		if exact != proof {
+		if evidence.snapshotPending {
+			return "pending", nil
+		}
+		if evidence.proof != proof {
 			return "changed", nil
 		}
 		if !owned && !s.permitsAbilityPublication(ctx, kind, current) {

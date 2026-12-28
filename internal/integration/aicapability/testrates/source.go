@@ -345,7 +345,16 @@ func (c *Catalog) Resolve(ctx context.Context, provider, model string, allow fun
 }
 
 func (c *Catalog) ResolveAbility(ctx context.Context, provider, model, ability string, allow func(context.Context) bool) (Observation, string) {
-	r, reason := c.resolveAbility(ctx, provider, model, ability, allow)
+	return publicRateResult(c.resolveAbility(ctx, provider, model, ability, allow, false))
+}
+
+// ResolveVisionSnapshot checks the missing alias on a tested OpenAI vision
+// model. Reuse the price sheet and any complete, current card as usual.
+func (c *Catalog) ResolveVisionSnapshot(ctx context.Context, model string, allow func(context.Context) bool) (Observation, string) {
+	return publicRateResult(c.resolveAbility(ctx, "openai", model, "vision", allow, true))
+}
+
+func publicRateResult(r Observation, reason string) (Observation, string) {
 	if reason == priceFetchBusy {
 		reason = "price-unavailable"
 	}
@@ -371,7 +380,7 @@ func (c *Catalog) SupportsAbility(provider, ability string) bool {
 	return false
 }
 
-func (c *Catalog) resolveAbility(ctx context.Context, provider, model, ability string, allow func(context.Context) bool) (Observation, string) {
+func (c *Catalog) resolveAbility(ctx context.Context, provider, model, ability string, allow func(context.Context) bool, needVisionSnapshot bool) (Observation, string) {
 	var r Observation
 	b := c.books[provider]
 	image := ability == "generation" || ability == "editing"
@@ -382,7 +391,8 @@ func (c *Catalog) resolveAbility(ctx context.Context, provider, model, ability s
 	if allow == nil || !allow(ctx) {
 		return r, "account-changed"
 	}
-	if old, ok := c.CurrentAbility(provider, model, ability, c.now()); ok && old.Until.Sub(c.now()) >= 20*time.Second {
+	if old, ok := c.CurrentAbility(provider, model, ability, c.now()); ok && old.Until.Sub(c.now()) >= 20*time.Second &&
+		(!needVisionSnapshot || old.Snapshot != "" || old.ConfirmedSnapshot != "") {
 		return old, ""
 	}
 	if !b.fetching.TryLock() {
@@ -438,6 +448,9 @@ func (c *Catalog) resolveAbility(ctx context.Context, provider, model, ability s
 		b.observeCard(name, r.Detail, openAICard{})
 		md := parseOpenAI(detail)
 		snapshot, supported := md.imageSnapshot(name, ability, tokens)
+		if !supported && md.missingImageSnapshot(name, ability, tokens) {
+			return r, "price-missing"
+		}
 		if !supported || model != name && model != snapshot {
 			return r, "unsupported-protocol"
 		}

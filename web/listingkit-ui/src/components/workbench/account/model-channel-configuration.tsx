@@ -3,7 +3,7 @@
 import {platformImageServiceLabel,platformImageSettingsEntries,accountImageServices,type PlatformImageService} from "./platform-image-settings-entries";
 import {disabledSearch,usePlatformSearchCredential} from "./search-service-settings";
 
-import {Fragment,useId,useEffect,useRef,useState,type ReactNode} from "react";
+import {Fragment,useId,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from "react";
 import Link from "next/link";
 import {abilityLabel,categoryLabel,changePlatformCategory,matchesCategory,type ModelCategory} from "./model-category";
 import {modelServicesPath,platformModelPricesPath,platformModelServicesPath,withPlatformServiceType} from "@/lib/contracts/model-services-navigation";
@@ -731,8 +731,9 @@ export function EnterpriseRegisteredChat({scope,member,disabled=false,onSaved,in
  </Card>;
 }
 
-export function EnterpriseTextChoice({scope,member,focusId,providerEntry,onSaved,workspace=false,inline=false,card,canAdd=false,purposesEnabled=false,disabled=false}:{
+export function EnterpriseTextChoice({scope,member,focusId,providerEntry,onSaved,onBusyChange,workspace=false,inline=false,card,canAdd=false,purposesEnabled=false,disabled=false}:{
  scope:ModelRouteScope;member:string;focusId?:string;providerEntry?:ProviderModelHint;onSaved:()=>Promise<unknown>;
+ onBusyChange?:(busy:boolean)=>void;
  workspace?:boolean;inline?:boolean;card?:React.ReactNode;canAdd?:boolean;purposesEnabled?:boolean;disabled?:boolean;
 }) {
  const [choosing,setChoosing]=useState(false);
@@ -749,6 +750,12 @@ export function EnterpriseTextChoice({scope,member,focusId,providerEntry,onSaved
   await onSaved();
   if(refreshed.error)throw refreshed.error;
  },"enterprise-text");
+ const selecting=choosing||command.busy||command.hasPending;
+ useLayoutEffect(()=>{
+  if(!selecting||!onBusyChange)return;
+  onBusyChange(true);
+  return ()=>onBusyChange(false);
+ },[selecting,onBusyChange]);
  useEffect(()=>{
   if(!focusId||!view||!button.current||button.current.disabled||requestedChoice.current===focusId)return;
   requestedChoice.current=focusId;

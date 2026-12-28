@@ -82,11 +82,12 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
   selected??focused?.connectionId??(providerWorkspace?activeChannelId??channels[0]?.connectionId:undefined)));
  const canReadModels=!!memberId&&testMemberId===memberId&&canEditKeys&&!query.isError;
  const [testing,setTesting]=useState(false);
+ const [choosingDefault,setChoosingDefault]=useState(false);
  const work=useMemo(()=>query.data?.channels.map(connection=>({
   connection,pendingAbilityPrices:query.data?.textProviders?.[connection.connectionId]?.pendingAbilityPrices,
  })),[query.data]);
  const recovery=useModelPriceRecovery(scope,memberId,"enterprise",work,
-  canReadModels&&!commandBlocked&&!testing&&!dialog&&!confirmDetach&&!freshKey&&
+  canReadModels&&!commandBlocked&&!testing&&!choosingDefault&&!dialog&&!confirmDetach&&!freshKey&&
   (!route||route.step==="list"||route.step==="detail"&&!!selectedChannel),()=>{void query.refetch()});
  const locked=commandBlocked||recovery.busy;
  function selectChannel(id:string,onboarding=false) {
@@ -275,7 +276,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
        state:ready?(onSelect?"可选用":"已核验 · 由企业配置人选用"):status?"已登记 · 暂不可选":"已登记"};
      })}/>;
  const textModels=selectedChannel&&textProvider&&<EnterpriseTextModels
-  category={category} onCategoryChange={setCategory} onBusyChange={setTesting}
+  category={category} onCategoryChange={setCategory} onBusyChange={setTesting} onChoosingDefault={setChoosingDefault}
   key={JSON.stringify([scope,memberId,selectedChannel.connectionId,selectedChannel.revision])}
   scope={scope} member={memberId} connection={selectedChannel} provider={textProvider} canSelect={!!onSelect} disabled={locked}
   consumeFreshKey={freshKey?.connectionId===selectedChannel.connectionId&&freshKey.member===memberId&&freshKey.revision===selectedChannel.revision?

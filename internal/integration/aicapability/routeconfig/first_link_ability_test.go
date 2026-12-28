@@ -97,6 +97,13 @@ func TestFirstPriceLinkPreservesIndependentAbilities(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, grant, proof)
 				require.Equal(t, original.version, tested)
+				// An exact model has no separate alias to recover.
+				exact := rate
+				exact.Snapshot, exact.ConfirmedSnapshot = "", ""
+				evidence, err := s.mediaEvidence(ctx, linked, &exact)
+				require.NoError(t, err)
+				require.Equal(t, proof, evidence.proof)
+				require.False(t, evidence.snapshotPending)
 				checkLinkedVisionGrant(t, s, repo, original, grant)
 			} else {
 				prior, err := s.commerceTestQualification(ctx, original, "")
@@ -137,7 +144,7 @@ func checkLinkedVisionGrant(t *testing.T, s *PlatformChannels, repo *testLinkRep
 	accounts := categoryAccounts{scopedDirectoryStore{cred.PlatformOwner: account}}
 	s.Catalog.Managed = &ManagedDefinitions{Metadata: accounts, Registrations: accounts}
 	s.FixedMiniPurposes = &FixedMiniPurposes{org, conn, m.Revision, "price"}
-	s.TextTests.rates = testrates.New(visionDocuments(t))
+	s.TextTests.rates = testrates.New(visionDocuments(t, target.model))
 	grant := d.ModelAbilityGrant{Model: target.model, Ability: target.ability, Organization: org, Version: "published", Proof: proof}
 	scope := d.ModelAbilityScope(conn)
 	reader := &bailianVerificationFixture{heads: map[d.Scope]d.Revision{
@@ -160,7 +167,7 @@ func checkLinkedVisionGrant(t *testing.T, s *PlatformChannels, repo *testLinkRep
 	require.Empty(t, current)
 }
 
-func visionDocuments(t *testing.T) http.RoundTripper {
+func visionDocuments(t *testing.T, snapshot string) http.RoundTripper {
 	return unifiedDirectoryRoundTrip(func(r *http.Request) (*http.Response, error) {
 		var body string
 		switch r.URL.Path {
@@ -170,7 +177,11 @@ func visionDocuments(t *testing.T) http.RoundTripper {
 				"| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| other | $2 | $10 | $0.10 | $2.5 | $5 | $4 | $15 | $0.2 | $5 | $10 |\n\n" +
 				"| Model | Input | Output | Cached input |\n| --- | --- | --- | --- |\n| future-text | $0.75 | $4.50 | $0.075 |\n"
 		case "/api/docs/models/future-text.md":
-			body = "Model ID: `future-text`\n\n## Model details\n\n- Default snapshot: `future-text`\n- Input modalities: text, image\n- Output modalities: text\n\n" +
+			line := ""
+			if snapshot != "" {
+				line = "- Default snapshot: `" + snapshot + "`\n"
+			}
+			body = "Model ID: `future-text`\n\n## Model details\n\n" + line + "- Input modalities: text, image\n- Output modalities: text\n\n" +
 				"## Pricing\n\n### Text tokens\n\n| Metric | Price | Unit |\n| --- | ---: | --- |\n| Input | $0.75 | 1M tokens |\n| Cached input | $0.075 | 1M tokens |\n| Output | $4.5 | 1M tokens |\n\n" +
 				"## Endpoints\n\n| Endpoint | Route | Support |\n| --- | --- | --- |\n| Responses | `v1/responses` | Supported |\n"
 		default:

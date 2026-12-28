@@ -5,7 +5,7 @@ import type {z} from "zod";
 import {useIsFetching,useQueryClient} from "@tanstack/react-query";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
 import {type platformChannelList,recoveredTextPrice} from "@/lib/contracts/platform-model-channels";
-import {matchesAbilityPrice,recoveredAbilityPrice} from "@/lib/contracts/model-abilities";
+import {type AbilitiesReply,matchesAbilityPrice,recoveredAbilityPrice} from "@/lib/contracts/model-abilities";
 
 type Channel=Pick<z.infer<typeof platformChannelList>["channels"][number],"connection"|"pendingTextPrices"|"pendingAbilityPrices">;
 type Recovery=z.infer<typeof recoveredAbilityPrice>;
@@ -28,6 +28,7 @@ export function useModelPriceRecovery(scope:ModelRouteScope,member:string,owner:
  const [attempts,setAttempts]=useState<Record<string,Attempt>>({});
  const [running,setRunning]=useState<string>();
  const confirmed=useRef(new Set<string>());
+ const previous=useRef(new Set<string>());
  const client=useQueryClient();
  const readingDetail=useIsFetching({queryKey:["model-abilities",owner,organizationId,userId,member]})>0;
  const reload=useEffectEvent(refresh);
@@ -56,6 +57,26 @@ export function useModelPriceRecovery(scope:ModelRouteScope,member:string,owner:
   // it. Once absent, a later expiry of the same rate gets a fresh retry budget.
   const listed=new Set(pending.map(item=>item.id));
   for(const id of confirmed.current)if(!listed.has(id))confirmed.current.delete(id);
+  // Shared public rates can clear a second account's pending item. Refresh
+  // only its own open detail, never copy a different account's proof or rate.
+  const prior=previous.current;
+  previous.current=listed;
+  if([...prior].some(id=>!listed.has(id))){
+   const active=client.getQueryCache().findAll({type:"active",queryKey:["model-abilities",owner,organizationId,userId,member]});
+   for(const {queryKey} of active){
+    const data=client.getQueryData<AbilitiesReply>(queryKey);
+    if(!data)continue;
+    const row=channels.find(({connection:c})=>c.connectionId===data.connectionId&&c.revision===data.credentialRevision&&
+     c.enabled&&c.keyPresent&&!c.readOnly);
+    if(!row)continue;
+    const cleared=(ability:Recovery["ability"])=>{
+     const id=keyFor(row,data.model,data.modelVersion,ability);
+     return prior.has(id)&&!listed.has(id);
+    };
+    if(data.textPricePending&&cleared("text")||data.abilities.some(item=>item.pricePending&&cleared(item.ability)))
+     void client.invalidateQueries({queryKey,exact:true});
+   }
+  }
   const queue=pending.filter(item=>!confirmed.current.has(item.id)&&Number.isFinite(item.after)).sort((a,b)=>a.after-b.after);
   if(!queue.length)return;
   // Serialize writes to the shared price book. Retry transient failures at

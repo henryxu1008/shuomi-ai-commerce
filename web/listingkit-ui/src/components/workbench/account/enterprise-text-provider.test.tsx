@@ -17,6 +17,8 @@ const list={organizationId,channels:[connection],bindings:[],bindingTemplates:[]
  canSave:true,canRename:true,canAttach:true,modelQueryTargets:null,textProviders:{[connectionId]:provider}};
 const clients:QueryClient[]=[];
 beforeEach(()=>{
+ Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true;}});
+ Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false;}});
  Object.defineProperty(navigator,"locks",{configurable:true,value:{request:async(name:string,options:unknown,run:(lock:object)=>Promise<void>)=>run({name})}});
 });
 afterEach(()=>{
@@ -88,6 +90,43 @@ it("refreshes an owned text rate and unopened image abilities serially without c
   expect(read.mock.calls.some(([url])=>url.includes("other%2Fimage")&&!url.includes("recover="))).toBe(false);
   expect(saved).not.toHaveBeenCalled();expect(selected).not.toHaveBeenCalled();
  }finally{vi.useRealTimers();visible.mockRestore()}
+});
+
+it.each(["text","vision"])("rereads the open account's own %s detail after another account refreshed their shared public rate",async ability=>{
+ const client=new QueryClient();clients.push(client);
+ const first=connectionId.replace("92ff","12ff"),other={...connection,connectionId:first,
+  registration:{...registration,connectionId:first,name:"OpenAI 另一账号"}};
+ const lookups:string[]=[],details:string[]=[];
+ function account(version:string){
+  return {...provider,revision:version,models:[{...entry,version,ready:true,abilities:ability==="text"?["text"]:["text",ability]}],
+   pendingAbilityPrices:lookups.length?undefined:[{model,modelVersion:version,abilities:[ability]}]};
+ }
+ const read=vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url.endsWith("/managed-channels"))return Response.json({...list,channels:[other,connection],
+   textProviders:{[first]:account("first-version"),[connectionId]:account(entry.version)}});
+  const params=new URL(url,"http://localhost").searchParams;
+  const id=url.includes(first)?first:connectionId;
+  const target={organizationId,actorId:scope.userId,memberId,model,connectionId:id,credentialRevision:"1",modelVersion:id===first?"first-version":entry.version};
+  expect(new Headers(init?.headers).get("X-Expected-Member-ID")).toBe(memberId);
+  if(params.has("recover")){
+   lookups.push(id);
+   expect(params.get("modelVersion")).toBe(target.modelVersion);
+   return Response.json({...target,ability,status:"current"});
+  }
+  details.push(id);
+  const rate={currency:"USD",inputText:1500000,outputText:6000000};
+  return Response.json({...target,text:true,revision:"NONE",abilities:[],...ability==="text"?
+   lookups.length?{textRate:rate}:{textPricePending:true}:
+   {abilities:[{ability,organizations:[],...lookups.length?{verified:true,...rate}:{pricePending:true,verified:false,reason:"price-missing"}}]}});
+ });
+ vi.stubGlobal("fetch",read);
+ render(<QueryClientProvider client={client}><ManagedModelChannels scope={scope} memberId={memberId} testMemberId={memberId}
+  providerWorkspace activeChannelId={connectionId} blocked={false} onSaved={vi.fn()} onCredentials={vi.fn()}/></QueryClientProvider>);
+ await screen.findByText(/联网后会自动核对参考价/);
+ await screen.findByText(/输入 (?:US\$)?1\.5.*输出 (?:US\$)?6/);
+ expect(lookups).toEqual([first]);
+ expect(details).toEqual([connectionId,connectionId]);
+ expect(read.mock.calls.every(([url,init])=>init?.method!=="POST"&&!url.includes("/text-test"))).toBe(true);
 });
 
 it("waits for a user test to finish before recovering the other owned ability and bounds retries",async()=>{
@@ -200,6 +239,50 @@ it.each([false,true])("merges enabled fixed text evidence with the same unverifi
  await user.click(screen.getByRole("button",{name:/OpenAI 官方/}));
  expect(await screen.findByRole("article",{name:mini})).toBeVisible();
  expect(screen.getByRole("button",{name:"文本模型"})).toHaveTextContent("文本模型1");
+});
+
+it("defers automatic price reads while confirming and submitting the owned text default",async()=>{
+ const client=new QueryClient();clients.push(client);
+ const online=vi.spyOn(navigator,"onLine","get").mockReturnValue(false),user=userEvent.setup();
+ const option={model,category:"text",source:"enterprise",billingMode:"usage_only",channel:"openai-direct",channelName:"官方账号",
+  reference:{id:"um-a",version:"owned-v1-"+connectionId+"."+entry.version},ready:true,quote:"quote-a"};
+ const selection=Promise.withResolvers<Response>(),recover=vi.fn(),submit=vi.fn();
+ const pendingAbilityPrices=[{model,modelVersion:entry.version,abilities:["text"]}];
+ const read=vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url.endsWith("/managed-channels"))return Response.json({...list,textProviders:{[connectionId]:{...provider,
+   models:[{...entry,ready:true,abilities:["text"]}],pendingAbilityPrices}}});
+  if(url.endsWith("/enterprise/text-choice"))return Response.json({organizationId,view:{revision:"rev",options:[option]}});
+  if(url.endsWith("/enterprise/text-choice/select")){submit(init);return selection.promise}
+  const target={organizationId,actorId:scope.userId,memberId,connectionId,model,modelVersion:entry.version,credentialRevision:"1"};
+  if(url.includes("recover=text")){recover();return Response.json({...target,ability:"text",status:"pending"})}
+  return Response.json({...target,revision:"NONE",text:true,textPricePending:true,abilities:[]});
+ });
+ vi.stubGlobal("fetch",read);
+ const reconnect=async()=>{
+  vi.useFakeTimers();
+  online.mockReturnValue(true);
+  await act(async()=>{window.dispatchEvent(new Event("online"));await vi.advanceTimersByTimeAsync(500)});
+  vi.useRealTimers();
+  expect(recover).not.toHaveBeenCalled();
+ };
+ try{
+  render(<QueryClientProvider client={client}><ProviderSelectionAvailability value={{text:true,purposes:true}}>
+   <ManagedModelChannels scope={scope} memberId={memberId} testMemberId={memberId} blocked={false} providerWorkspace activeChannelId={connectionId}
+    onSelect={vi.fn()} onSaved={vi.fn()} onCredentials={vi.fn()}/></ProviderSelectionAvailability></QueryClientProvider>);
+  await user.click(await screen.findByRole("button",{name:"设为默认文本模型"}));
+  await user.click(await screen.findByRole("radio"));
+  await reconnect();
+  await user.click(screen.getByRole("button",{name:"确认切换"}));
+  await waitFor(()=>expect(submit).toHaveBeenCalledTimes(1));
+  await user.click(screen.getByRole("button",{name:"取消"}));
+  await reconnect();
+  const input=submit.mock.calls[0][0] as RequestInit;
+  expect(input.signal?.aborted).toBe(false);
+  selection.resolve(Response.json({actorId:scope.userId,organizationId,requestKey:new Headers(input.headers).get("Idempotency-Key"),
+   revision:"saved",reference:option.reference}));
+  await waitFor(()=>expect(recover).toHaveBeenCalledTimes(1));
+  expect(submit).toHaveBeenCalledTimes(1);
+ }finally{vi.useRealTimers();online.mockRestore()}
 });
 
 it.each(["default","content","already","stale","forbidden"])("shows verified model actions in provider detail only for the current candidate (%s)",async state=>{

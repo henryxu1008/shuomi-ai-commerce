@@ -35,10 +35,10 @@ type Props={
  category?:ModelCategory;onCategoryChange?:(category:ModelCategory)=>void;
  disabled:boolean;canSelect:boolean;consumeFreshKey?:()=>void;
  register:(model:string,revision:string)=>Promise<RegistrationOutcome>;
- refresh:(model?:string)=>Promise<boolean>;onBusyChange?:(busy:boolean)=>void;
+ refresh:(model?:string)=>Promise<boolean>;onBusyChange?:(busy:boolean)=>void;onChoosingDefault?:(busy:boolean)=>void;
 };
 
-export function EnterpriseTextModels({scope,member,connection,provider,category="all",onCategoryChange,disabled,canSelect,consumeFreshKey,register,refresh,onBusyChange}:Props){
+export function EnterpriseTextModels({scope,member,connection,provider,category="all",onCategoryChange,disabled,canSelect,consumeFreshKey,register,refresh,onBusyChange,onChoosingDefault}:Props){
  const [picker,setPicker]=useState<"load"|"open">();
  const [selected,setSelected]=useState<string>();
  const [search,setSearch]=useState("");
@@ -102,7 +102,7 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
      <p>{item.textReplyReused?"已通过实际聊天验证文字回复，无需重复测试。":item.ready?"文字回复测试通过":item.credentialRevision!==revision?"密钥已变更，请重新测试。":notice??(item.commerceActionCurrent&&item.commerceCapacityVerified&&!item.commerceDocumentsPending?"其他文字用途待核验，不影响已通过的共用 Chat。":"文字回复待测试")}</p>
      <div className={styles.actions}>
       {item.ready&&canChoose&&(availability?.text?<EnterpriseTextChoice inline workspace scope={scope} member={member}
-       providerEntry={origin} purposesEnabled={availability.purposes} onSaved={refresh}/>:canUsePurpose?<ProviderContentDefault scope={scope} origin={origin}/>:null)}
+       providerEntry={origin} purposesEnabled={availability.purposes} onSaved={refresh} onBusyChange={onChoosingDefault}/>:canUsePurpose?<ProviderContentDefault scope={scope} origin={origin}/>:null)}
       {item.ready&&canUsePurpose&&<Button variant="outline" size="sm" asChild>
        <Link prefetch={false} href={providerPurposeHref(scope.organizationId,connectionId,item)}>按业务选用</Link>
       </Button>}

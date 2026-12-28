@@ -15,6 +15,31 @@ const imageDetailFixture = "# Future\n\nModel ID: `some-picture`\n\n## Model det
 	"### Image tokens\n\n| Metric | Price | Unit |\n|---|---|---|\n| Input | $8 | 1M tokens |\n| Output | $30 | 1M tokens |\n| Cached input | $2 | 1M tokens |\n\n" +
 	"## Endpoints\n\n| Endpoint | Route | Support |\n|---|---|---|\n| Image generation | `v1/images/generations` | Supported |\n| Image edit | `v1/images/edits` | Supported |\n"
 
+func TestImageSnapshotGapIsNotAnEndpointWithdrawal(t *testing.T) {
+	allow := func(context.Context) bool { return true }
+	gap := strings.Replace(imageDetailFixture, "- Default snapshot: `some-picture-2026-01-01`\n", "", 1)
+	for _, kind := range []string{"editing", "generation"} {
+		for _, tc := range []struct{ detail, reason string }{
+			{gap, "price-missing"},
+			{strings.ReplaceAll(gap, "Supported", "Unsupported"), "unsupported-protocol"},
+			{strings.Replace(gap, "Output modalities: image", "Output modalities: text", 1), "unsupported-protocol"},
+			{strings.Replace(imageDetailFixture, "some-picture-2026-01-01", "invalid-snapshot", 1), "unsupported-protocol"},
+		} {
+			c := New(publicTransport(func(req *http.Request) (*http.Response, error) {
+				if req.URL.String() == openAIURL {
+					return publicReply("# Multimodal\n" + verifiedPictures), nil
+				}
+				return publicReply(tc.detail), nil
+			}))
+			candidate, why := c.ResolveAbility(t.Context(), "openai", "some-picture", kind, allow)
+			require.True(t, candidate.ImageCandidate)
+			require.Equal(t, tc.reason, why)
+			_, current := c.CurrentAbility("openai", "some-picture", kind, time.Now())
+			require.False(t, current)
+		}
+	}
+}
+
 func TestImageCandidateHasNoTextPriceOrDispatchToken(t *testing.T) {
 	doc := openAIStandardFixture + `
 Prices per 1M tokens unless noted.
