@@ -129,7 +129,7 @@ func TestBoundedCommercePayerAndFrozenFXPostgres(t *testing.T) {
 	ok, err = rec.ClaimCommerceGoalInvocation(ctx, large, largeGrant)
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.Error(t, rec.CheckCommerceGoalSpend(ctx, large), "a valid USD grant cannot replace a missing point balance")
+	require.NoError(t, rec.CheckCommerceGoalSpend(ctx, large), "positive balance permits a bounded call without reservation")
 	ok, err = rec.ClaimCommerceGoalInvocation(ctx, f, grant)
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -166,6 +166,17 @@ func TestBoundedCommercePayerAndFrozenFXPostgres(t *testing.T) {
 	ok, err = rec.ClaimCommerceGoalInvocation(ctx, next, grant)
 	require.NoError(t, err)
 	require.True(t, ok)
+	// Existing direct settlement absorbs the portion beyond the remaining
+	// balance, without turning that shortfall into a debt or a new allowance.
+	large.Outcome, large.OutputHash, large.UsageKnown, large.FinishedAt = final.Outcome, final.OutputHash, true, final.FinishedAt
+	large.PromptTokens, large.CompletionTokens, large.TotalTokens, large.BillableUsage = 3, 3, 6, final.BillableUsage
+	require.NoError(t, rec.RecordInvocation(ctx, large))
+	usage, err = repo.ReadCommerceGoalUsage(ctx, large.TenantID, large.UserID, large.MemberID, large.AgentRunID)
+	require.NoError(t, err)
+	require.EqualValues(t, 630, usage.ActualMicropoints)
+	require.EqualValues(t, 91, usage.SettledMicropoints)
+	require.EqualValues(t, 539, usage.PlatformMicropoints)
+	require.Error(t, rec.CheckCommerceGoalSpend(ctx, next))
 }
 
 func TestPlatformCommercePayerAndRunProtectionPostgres(t *testing.T) {

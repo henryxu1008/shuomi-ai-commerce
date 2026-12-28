@@ -130,6 +130,12 @@ func (p ModelProfile) countedCommerceShape() bool {
 			p.CommerceExecutionVersion == "" && p.MaximumPromptTokens <= e.Capacity.ContextTokens-p.MaximumCompletionTokens)
 }
 
+// UsesRemoteCommerceCount is limited to protocols that can leave the
+// input-count request pending independently of the generation.
+func (p ModelProfile) UsesRemoteCommerceCount() bool {
+	return p.CommerceExecutionVersion != CommerceExecutionBoundedV1 && p.CountedCommerceAction()
+}
+
 // CountedCommerceAction describes the structural route for either payer. The current
 // authority additionally checks freshness of its receipt and supplier facts.
 func (p ModelProfile) CountedCommerceAction() bool {

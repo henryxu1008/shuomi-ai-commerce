@@ -14,17 +14,19 @@ const CommerceBoundedCapacityV1 = "commerce-local-envelope-v1"
 // For protocols without a Count endpoint we never advertise an inferred
 // context window. This is the local request envelope inside the price tier.
 func NewBoundedCommerceCapacity(provider, channel, model, endpointDigest, inferenceDigest, currency, sourceSHA string, maxInput int64, at time.Time) CommerceModelCapacity {
+	// Some price publications expose the smaller of a prompt cap and a
+	// shared context window. Never add an output allowance to that value.
 	input := min(maxInput, 1<<20)
 	return CommerceModelCapacity{
 		Version: CommerceBoundedCapacityV1, Provider: provider, Channel: channel, PublicModel: model, Snapshot: model,
 		EndpointDigest: endpointDigest, InferenceDigest: inferenceDigest, Currency: currency, SourceSHA: sourceSHA,
-		InputTokens: input, OutputTokens: 4096, ContextTokens: input + 4096, ObservedAt: at.Unix(), ValidUntil: at.Add(CommerceModelCapacityLifetime).Unix(),
+		InputTokens: input, OutputTokens: min(input, 4096), ContextTokens: input, ObservedAt: at.Unix(), ValidUntil: at.Add(CommerceModelCapacityLifetime).Unix(),
 	}
 }
 
 func (c CommerceModelCapacity) Bounded() bool {
 	if c.Version != CommerceBoundedCapacityV1 || !ValidRegisteredPlatformTextModel(c.PublicModel) || c.PublicModel != c.Snapshot ||
-		c.InputTokens < CommerceActionTestInput || c.InputTokens > 1<<20 || c.OutputTokens != 4096 || c.ContextTokens != c.InputTokens+c.OutputTokens ||
+		c.InputTokens < CommerceActionTestInput+CommerceActionTestOutput || c.InputTokens > 1<<20 || c.OutputTokens != min(c.InputTokens, 4096) || c.ContextTokens != c.InputTokens ||
 		c.PriceDocumentSHA != "" || c.ModelCardSHA != "" || !validTextDigest(c.SourceSHA) || !validTextDigest(c.EndpointDigest) || !validTextDigest(c.InferenceDigest) ||
 		c.ObservedAt <= 0 || c.ValidUntil <= c.ObservedAt || c.ValidUntil-c.ObservedAt > int64(CommerceModelCapacityLifetime/time.Second) {
 		return false

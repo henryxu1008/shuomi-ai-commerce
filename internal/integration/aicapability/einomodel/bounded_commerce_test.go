@@ -220,10 +220,23 @@ func TestBoundedCommerceExecution(t *testing.T) {
 					alloc.CostMicrosRemaining, alloc.PointsRemaining = 61440, 10000000
 				}
 				require.True(t, p.BoundedCommerceAction())
+				require.False(t, p.UsesRemoteCommerceCount())
 				require.NoError(t, p.Validate())
 				in := ai.TextInputIdentity{OrganizationID: "tenant", ActorID: "actor", MemberID: "member", AgentRunID: "run", InvocationID: "run:step:1", Operation: ai.OperationCommerceGoalDecision, System: "strict action", Prompt: "synthetic request", Profile: *p, CommerceTaskBudget: grant, Budget: alloc}
 				q, err := ai.QuoteText(in)
 				require.NoError(t, err)
+				if owned {
+					// 16,384 is a shared context, including serialized schema and the reply.
+					larger := in
+					larger.Prompt += strings.Repeat("a", 15000-int(q.EffectiveBudget.BillableInputTokens))
+					near, err := ai.QuoteText(larger)
+					require.NoError(t, err)
+					require.EqualValues(t, 15000, near.EffectiveBudget.BillableInputTokens)
+					require.EqualValues(t, 1384, near.EffectiveBudget.OutputTokens)
+					larger.Prompt += strings.Repeat("b", 1384)
+					_, err = ai.QuoteText(larger)
+					require.Error(t, err)
+				}
 				ledger := &commerceDirectLedger{test: t, scenario: scenario}
 				calls, permits := 0, 0
 				send := openAIProbeTransport(func(req *http.Request) (*http.Response, error) {
