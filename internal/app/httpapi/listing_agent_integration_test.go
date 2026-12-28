@@ -404,7 +404,8 @@ func testSupplyAgentOwners(t *testing.T, mode string, f *acquisitionHTTPFixture,
 		require.NoError(t, err)
 		run, err := content.runtime.Start(executionCtx, request)
 		require.NoError(t, err)
-		require.True(t, agentRunReviewable(run.State))
+		require.Truef(t, agentRunReviewable(run.State), "phase=%s stop=%s steps=%d calls=%d pending=%t",
+			run.State.Phase, run.State.StopReason, run.State.Usage.Steps, calls.Load(), run.State.PendingInvocationID != "")
 		input := agentReviewInput(current.binding, request.PolicyVersion, run.State.Candidate)
 		input.ContentSelection, input.Execution = selection, agentExecutionProvenance(run.State)
 		v, err := content.executionReviews.CreateFromCandidate(executionCtx, "agent:"+run.State.RunID, input)
