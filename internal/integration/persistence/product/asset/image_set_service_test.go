@@ -468,6 +468,102 @@ func TestImageSetReplayDuringInitialReceiptLookup(t *testing.T) {
 	}
 }
 
+type imageSetUseRace struct {
+	methodSelectionReader
+	duringCandidate, duringGuard func()
+}
+
+func (r *imageSetUseRace) ReadImageSetCandidate(ctx context.Context, source productasset.SourceSelection, result productasset.ImageSetResultBinding, choice productasset.ImageSetChoice) (productasset.ImageSetCandidate, error) {
+	if r.duringCandidate != nil {
+		r.duringCandidate()
+		// The approving Run is no longer awaiting approval.
+		return productasset.ImageSetCandidate{}, imageagent.ErrRevisionConflict
+	}
+	return r.setCandidateReader.ReadImageSetCandidate(ctx, source, result, choice)
+}
+
+func (r *imageSetUseRace) AcquireImageSetSelection(ctx context.Context, source productasset.SourceSelection, request productasset.ImageSetCommand) (func(), error) {
+	if r.duringGuard != nil {
+		r.duringGuard()
+		return nil, imageagent.ErrCommandBlocked
+	}
+	return r.methodSelectionReader.AcquireImageSetSelection(ctx, source, request)
+}
+
+func TestImageSetReplayAfterInventoryRead(t *testing.T) {
+	for _, phase := range []string{"candidate", "guard"} {
+		for _, name := range []string{"preview", "select", "absent", "revoked", "changed_request", "changed_digest"} {
+			t.Run(phase+"/"+name, func(t *testing.T) {
+				ctx := t.Context()
+				sources, input := setSelectionFixture()
+				writer, repo := setSelectionService(t, sources, &setCandidateReader{})
+				preview, err := writer.Preview(ctx, input)
+				require.NoError(t, err)
+				input.SelectionDigest = preview.Digest
+				var winner productasset.ApprovalReceipt
+				calls := 0
+				// Both callers saw the same head. B may see an advanced Run or
+				// disabled method only after A commits the selection.
+				advance := func() {
+					calls++
+					if name != "absent" {
+						var err error
+						winner, err = writer.Select(ctx, input)
+						require.NoError(t, err)
+					}
+					if name == "revoked" {
+						sources.selection.MemberID = ""
+					}
+				}
+				method := &imageSetUseRace{}
+				originalErr := imageagent.ErrRevisionConflict
+				if phase == "candidate" {
+					method.duringCandidate = advance
+				} else {
+					method.duringGuard = advance
+					originalErr = imageagent.ErrCommandBlocked
+				}
+				reader := &imageSetReplayStore{Repository: repo, ApprovalCommitReader: repo.(productasset.ApprovalCommitReader)}
+				service, err := productasset.NewImageSetService(sources, reader, repo.(productasset.ImageSetInventoryReader), reader, method, genericMaterialIdentity{})
+				require.NoError(t, err)
+				request := input
+				switch name {
+				case "changed_request":
+					request.Choices = append([]productasset.ImageSetChoice(nil), input.Choices...)
+					request.Choices[1].AssetID = "different-candidate"
+				case "changed_digest":
+					request.SelectionDigest = strings.Repeat("b", 64)
+				}
+				if name == "preview" {
+					request.SelectionDigest = ""
+					got, err := service.Preview(ctx, request)
+					require.NoError(t, err)
+					require.Equal(t, preview, got)
+				} else {
+					got, err := service.Select(ctx, request)
+					switch name {
+					case "select":
+						require.NoError(t, err)
+						require.Equal(t, winner, got)
+					case "absent":
+						require.ErrorIs(t, err, originalErr)
+					case "revoked":
+						require.ErrorIs(t, err, productasset.ErrSourceApprovalForbidden)
+					case "changed_request", "changed_digest":
+						require.ErrorIs(t, err, productasset.ErrApprovalConflict)
+					}
+					if err != nil {
+						require.Zero(t, got)
+					}
+				}
+				require.Equal(t, 1, calls)
+				require.Zero(t, reader.writes)
+				require.False(t, method.held)
+			})
+		}
+	}
+}
+
 func TestImageSetSelectionResolvesSourcesAndCandidatesThenReplaysOriginalReceipt(t *testing.T) {
 	sources, input := setSelectionFixture()
 	candidates := &setCandidateReader{}
