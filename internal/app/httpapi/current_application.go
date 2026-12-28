@@ -23,6 +23,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/shopdiagnosis"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -613,10 +614,9 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 	if p := supplied.productAgent; p != nil && (p.ContentConfigurationOnly || p.ContentImageConfigurationOnly) {
 		chat := supplied.aiWorkbench
 		if p.OwnedResearchSelection && (supplied.marketResearchDB == nil || supplied.productCollections != 1) || !p.ContentOnly || chat == nil || !chat.ContentTasks || chat.ConversationOnly ||
-			len(p.AllowedOrganizationIDs) != 1 || len(chat.AllowedOrganizationIDs) != 1 ||
-			p.AllowedOrganizationIDs[0] != chat.AllowedOrganizationIDs[0] ||
+			!agentconfig.SharedContentScope(p.AllowedOrganizationIDs, chat.AllowedOrganizationIDs, p.ContentTextPolicies, chat.PlanningTextPolicies) ||
 			p.ContentConfigurationOnly && (supplied.imageAgents != 0 || p.ContentImageConfigurationOnly) || supplied.agentCustomizations != 0 {
-			return nil, errors.New("content configuration scope requires one shared content organization without additional consumers")
+			return nil, errors.New("content configuration scope requires matching admitted organizations without additional consumers")
 		}
 		if p.OwnedTitleOptimization && (supplied.listing == nil || p.AssetDB == nil || supplied.listing.AssetDB != p.AssetDB) {
 			return nil, errors.New("title optimization requires the shared approved asset reader")
@@ -624,7 +624,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		if p.ContentImageConfigurationOnly {
 			i := cfg.ImageAgent
 			if supplied.imageAgents != 1 || supplied.fullImages == nil || !i.Admission.Enabled || len(i.Admission.AllowedTenantIDs) != 1 ||
-				i.Admission.AllowedTenantIDs[0] != p.AllowedOrganizationIDs[0] || i.RestrictedOrganization != p.AllowedOrganizationIDs[0] ||
+				i.Admission.AllowedTenantIDs[0] != i.RestrictedOrganization || !slices.Contains(p.AllowedOrganizationIDs, i.RestrictedOrganization) ||
 				i.DeliveryStorage != nil || i.DeliveryTaskStartEnabled || i.DeliveryBatchEnabled {
 				return nil, errors.New("content and image configuration requires a shared manual image consumer")
 			}

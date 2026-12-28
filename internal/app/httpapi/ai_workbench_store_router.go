@@ -6,6 +6,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
@@ -18,18 +19,22 @@ import (
 // governed invocation and resource owners. It never receives model-selected
 // identities or resource parameters.
 type workbenchStoreRouter struct {
-	managedStoreIntent  bool
-	app                 *aiWorkbenchApplication
-	routes              *governed.OrganizationRouteResolver
-	executor            *governed.Executor
-	allowed             map[string]bool
-	choice              storeRouteChoiceResolver
-	choiceExecutor      *governed.Executor
-	choiceOrganizations map[string]bool
-	choiceIntentOnly    bool
-	invocationLedger    ProductAgentInvocationLedger
-	points              *resourceadapter.GormModelInvocationRepository
-	pointAccountingDB   *gorm.DB
+	managedStoreOrganization string
+	app                      *aiWorkbenchApplication
+	routes                   *governed.OrganizationRouteResolver
+	executor                 *governed.Executor
+	allowed                  map[string]bool
+	choice                   storeRouteChoiceResolver
+	choiceExecutor           *governed.Executor
+	choiceOrganizations      map[string]bool
+	choiceIntentOnly         bool
+	invocationLedger         ProductAgentInvocationLedger
+	points                   *resourceadapter.GormModelInvocationRepository
+	pointAccountingDB        *gorm.DB
+}
+
+func (p *workbenchStoreRouter) managedStoreIntent(org string) bool {
+	return org != "" && p.managedStoreOrganization == org
 }
 
 // The existing standalone /intent command shares the Chat policy reader.
@@ -38,13 +43,17 @@ type workbenchStoreRouter struct {
 func (p *workbenchStoreRouter) configureStoreRoute(cfg AIWorkbenchDependencies) error {
 	a := p.app.agent
 	org := cfg.PlainReplyOrganizationID
-	if !cfg.ContentTasks || cfg.ConversationOnly || len(cfg.AllowedOrganizationIDs) != 1 ||
-		!p.app.plainReplyEnabled(org) || !a.managedChatProductOrganization(org) {
-		return p.configureChoice(cfg, a.config.PlatformChannels, a.textAdmission)
+	if err := p.configureChoice(cfg, a.config.PlatformChannels, a.textAdmission); err != nil {
+		return err
 	}
-	p.managedStoreIntent = true
-	delete(p.allowed, org)
-	if cfg.StoreRouteChoice != nil || len(cfg.StoreRouteTextPolicies) != 0 {
+	if !cfg.ContentTasks || cfg.ConversationOnly || !agentconfig.SameOrganizations(a.config.AllowedOrganizationIDs, cfg.AllowedOrganizationIDs) ||
+		!p.app.plainReplyEnabled(org) || !a.managedChatProductOrganization(org) {
+		return nil
+	}
+	p.managedStoreOrganization = org
+	if _, dedicated := cfg.StoreRouteTextPolicies[org]; dedicated || p.choiceSelected(org) {
+		delete(p.allowed, org)
+		delete(p.choiceOrganizations, org)
 		return nil
 	}
 	p.allowed[org] = true
@@ -102,7 +111,7 @@ func (p *workbenchStoreRouter) Authorize(ctx context.Context, scope aiworkbench.
 }
 
 func (p *workbenchStoreRouter) authorizeSend(ctx context.Context, scope aiworkbench.Scope, conversation, member string) error {
-	if !p.managedStoreIntent {
+	if !p.managedStoreIntent(scope.OrganizationID) {
 		return p.Authorize(ctx, scope, conversation, member)
 	}
 	if !p.allowed[scope.OrganizationID] || !p.app.plainReplyEnabled(scope.OrganizationID) {
@@ -166,7 +175,7 @@ func (p *workbenchStoreRouter) storeBudget(ctx context.Context, scope aiworkbenc
 	profile := route.Profile
 	task := textTaskBudget(p.app.agent.config.Limits, profile)
 	snapshot := aicapability.TextProfileSnapshot{Profile: profile}
-	if p.managedStoreIntent {
+	if p.managedStoreIntent(scope.OrganizationID) {
 		if !profile.StoreIntentContract() || !profile.SupportsBoundedTextAllocation() {
 			return aicapability.TextProfileSnapshot{}, aiworkbench.ErrUnavailable
 		}

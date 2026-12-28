@@ -684,7 +684,7 @@ func TestFullImageCurrentRouteRejectsRetiredControlsBeforeSourceRead(t *testing.
 }
 
 func TestRestrictedImageScope(t *testing.T) {
-	entries, err := (productAgentCatalog{contentImageOnly: true}).ReadCatalog(context.Background())
+	entries, err := (productAgentCatalog{contentOnly: true, imageOrganization: "org"}).ReadCatalog(authidentity.WithAuthenticatedIdentity(t.Context(), authidentity.AuthenticatedIdentity{TenantID: "org", EffectiveOrganizationID: "org", UserID: "actor", EffectiveMemberID: "member"}))
 	require.NoError(t, err)
 	var ids []string
 	for _, entry := range entries {

@@ -244,7 +244,7 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 	catalog := f.platform.Catalog
 	catalog.Managed.Catalog, catalog.Catalog = c, c
 	catalog.PurposeEnabled = func(string, ai.Operation) bool { return true }
-	catalog.ExplicitTitleOrganization = org
+	catalog.ExplicitTitleOrganizations = []string{org}
 	catalog.TitleMaximumTokens, catalog.TitleMaximumCostMicros, catalog.TitleCurrency = 40960, 61440, "USD"
 	choices, err := f.service.TextChoices(ctx, org)
 	require.NoError(t, err)

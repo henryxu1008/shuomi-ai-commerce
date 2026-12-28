@@ -11,6 +11,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -61,7 +62,7 @@ func (a *fullImageApplication) artworkAllowed(org string) bool {
 		a.restrictedOrganization == org && a.artworkOrganization == org)
 }
 func (a *fullImageApplication) restrictedArtworkReady(allowed []string) bool {
-	return a != nil && a.restrictedOrganization != "" && len(allowed) == 1 && a.artworkAllowed(allowed[0]) &&
+	return a != nil && a.restrictedOrganization != "" && slices.Contains(allowed, a.restrictedOrganization) && a.artworkAllowed(a.restrictedOrganization) &&
 		a.artwork != nil && !a.executionDisabled && a.service != nil && a.quotes != nil
 }
 
