@@ -81,6 +81,10 @@ func (s privateDraftTrialStore) ReadTargetMerchant(ctx context.Context, scope co
 	}
 	return merchant.Binding(), nil
 }
+func (s privateDraftTrialStore) StageMerchantCurrent(ctx context.Context, scope collection.Scope, expected storecenter.ProductMerchantBinding) bool {
+	_, err := s.RulesMerchant(ctx, scope, expected.StoreID, &expected)
+	return err == nil
+}
 func (s privateDraftTrialStore) RulesMerchant(ctx context.Context, scope collection.Scope, id string, expected *storecenter.ProductMerchantBinding) (listingapp.RulesMerchant, error) {
 	if scope != s.scope || id != s.storeID {
 		return nil, record.ErrForbidden

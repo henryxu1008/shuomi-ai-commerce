@@ -85,7 +85,7 @@ type Application struct {
 	Authorization           preparation.Authorizer
 	PublicationReceipts     submission.OfficialReceiptRepository
 	PublicationStores       RuleStore
-	TargetMerchants         TargetMerchantReader
+	TargetMerchants         StageMerchantReader
 	AuthorizeOptimization   func(context.Context, preparation.OperationInput) error
 	OptimizationOptions     func(context.Context, collection.Query) (OptimizationOptions, error)
 	StageProjection         ReviewProjection

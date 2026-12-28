@@ -8,6 +8,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
+	"slices"
 	"strings"
 	"time"
 )
@@ -15,8 +16,17 @@ import (
 type StageReviewReader interface {
 	Read(context.Context, review.Scope, string) (review.Record, error)
 }
+
+// The application joins the two owner ports. Persistence only supplies
+// a bounded cursor and the composition root binds the same read snapshot.
+type StageReviewVisitor func([]preparation.SourceStageFacts, map[string]review.Record) error
+type StageFactsReader interface {
+	ReadStageWindow(context.Context, preparation.Scope, preparation.StageQuery, StageReviewVisitor) (preparation.StageWindow, error)
+	LatestOptimization(context.Context, preparation.Scope, string, string) (preparation.OperationItem, error)
+}
+
 type ReviewProjection struct {
-	Facts   preparation.StageFactsReader
+	Facts   StageFactsReader
 	Reviews StageReviewReader
 }
 
@@ -39,6 +49,10 @@ func (p ReviewProjection) reviewState(ctx context.Context, scope collection.Scop
 	if err != nil {
 		return "", record.ErrUnavailable
 	}
+	return boundReviewState(v, scope, item, productKey, version)
+}
+
+func boundReviewState(v review.Record, scope collection.Scope, item preparation.OperationItem, productKey string, version uint64) (string, error) {
 	if v.ID != item.ResultReference || v.Org != scope.OrganizationID || v.Owner != scope.ActorID || v.Input.ProductKey != productKey || v.Input.BaseVersion != version {
 		return "", record.ErrConflict
 	}
@@ -108,7 +122,7 @@ func (a *Application) Stages(ctx context.Context, id, storeID, stage string, q c
 		return out, err
 	}
 	out.BatchTotal = prep.Count
-	include := func(string) bool { return true }
+	var sourceIDs []string
 	if len(planIDs) > 1 {
 		return out, preparation.ErrInvalid
 	}
@@ -120,7 +134,7 @@ func (a *Application) Stages(ctx context.Context, id, storeID, stage string, q c
 		if e != nil {
 			return out, e
 		}
-		include, e = uploadPlanStageSelection(plan, id, storeID)
+		sourceIDs, e = uploadPlanStageSelection(plan, id, storeID)
 		if e != nil {
 			return out, e
 		}
@@ -137,81 +151,64 @@ func (a *Application) Stages(ctx context.Context, id, storeID, stage string, q c
 	if !validTargetMerchant(scope, storeID, binding) {
 		return out, record.ErrForbidden
 	}
-	limit := q.Limit
-	if limit == 0 {
-		limit = 20
+	query := preparation.StageQuery{
+		PreparationID: id, StoreID: storeID, ShopifyShopKey: binding.Shopify.ShopKey, SupplierHash: binding.SupplierIdentityHash,
+		SourceIDs: sourceIDs, Stage: stage, SourceKind: sourceKind, Batch: prep.Name, Page: q,
 	}
-	shopifyShopKey := binding.Shopify.ShopKey
-	after := ""
-	cursorFound := q.After == ""
-	last := ""
-	for {
-		facts, e := a.StageProjection.Facts.ListStageFacts(ctx, scope, id, storeID, shopifyShopKey, binding.SupplierIdentityHash, after)
-		if e != nil {
-			return out, e
+	stages := query.Stages()
+	var remaining int64
+	window, err := a.StageProjection.Facts.ReadStageWindow(ctx, scope, query, func(batch []preparation.SourceStageFacts, records map[string]review.Record) error {
+		if a.StageProjection.Reviews == nil {
+			return record.ErrUnavailable
 		}
-		for _, f := range facts {
-			if f.SourceID <= last {
-				return out, record.ErrUnavailable
+		for _, f := range batch {
+			item := f.Optimization
+			state, err := boundReviewState(records[item.ResultReference], scope, item, f.ProductKey, f.EffectiveVersion)
+			if err != nil {
+				return err
 			}
-			last = f.SourceID
-			if !include(f.SourceID) {
-				continue
+			row := StageItem{SourceID: f.SourceID, Stage: f.Stage}
+			if state != "rejected" {
+				row.Stage, row.OperationID, row.Review = "review", f.OptimizationOperationID, &item
 			}
-			current := StageItem{SourceID: f.SourceID, Stage: "waiting"}
-			if f.RecordID != "" {
-				current.Stage = "missing"
-				if f.Ready {
-					current.Stage = "ready"
-				}
-			}
-			// Shopify confirms one draft per source and stable shop. Its receipt is
-			// still current when the same shop is attached to a replacement Store.
-			if f.PublishedRecordID != "" && (shopifyShopKey != "" || f.PublishedRecordID == f.RecordID) {
-				current.Stage = "uploaded"
-			}
-			if f.Optimization.Status != "" && (f.Optimization.RecordID == f.RecordID && f.Optimization.RecordRevision == f.RecordRevision || f.Optimization.RecordID == "" && (f.Optimization.Status == preparation.ItemPending || f.Optimization.Status == preparation.ItemRunning)) {
-				pending, e := a.StageProjection.pending(ctx, scope, f.Optimization, f.ProductKey, f.EffectiveVersion)
-				if e != nil {
-					return out, e
-				}
-				if pending {
-					current.Stage = "review"
-					current.OperationID = f.OptimizationOperationID
-					if f.Optimization.Status == preparation.ItemReview {
-						v := f.Optimization
-						current.Review = &v
-					}
-				}
-			}
-			out.Counts["all"]++
-			out.Counts[current.Stage]++
-			if q.After == f.SourceID {
-				cursorFound = true
-			}
-			if !matchesStageFilter(f, current.Stage, stage, q, sourceKind, prep.Name) {
+			out.Counts[row.Stage]++
+			if !f.MatchesSource || !slices.Contains(stages, row.Stage) {
 				continue
 			}
 			out.Total++
-			if q.After != "" && f.SourceID <= q.After {
+			if f.SourceID <= q.After {
 				continue
 			}
-			if len(out.Items) < limit {
-				out.Items = append(out.Items, current)
-			} else if out.NextCursor == "" {
-				out.NextCursor = out.Items[len(out.Items)-1].SourceID
+			remaining++
+			if len(out.Items) < q.Limit {
+				out.Items = append(out.Items, row)
 			}
 		}
-		if len(facts) < 100 {
-			break
+		return nil
+	})
+	if err != nil {
+		return StagePage{}, err
+	}
+	if window.Counts["all"] != out.BatchTotal {
+		return StagePage{}, record.ErrConflict
+	}
+	for stage, count := range window.Counts {
+		out.Counts[stage] += count
+	}
+	out.Total += window.Total
+	remaining += window.Remaining
+	for _, f := range window.Items {
+		row := StageItem{SourceID: f.SourceID, Stage: f.Stage}
+		if f.Stage == "review" {
+			row.OperationID = f.OptimizationOperationID
 		}
-		after = facts[len(facts)-1].SourceID
+		out.Items = append(out.Items, row)
 	}
-	if !cursorFound {
-		return out, preparation.ErrNotFound
-	}
-	if out.Counts["all"] != out.BatchTotal {
-		return out, record.ErrConflict
+	// Two ordered prefixes suffice even when every earlier proposal was rejected.
+	slices.SortFunc(out.Items, func(a, b StageItem) int { return strings.Compare(a.SourceID, b.SourceID) })
+	out.Items = out.Items[:min(len(out.Items), q.Limit)]
+	if remaining > int64(q.Limit) {
+		out.NextCursor = out.Items[len(out.Items)-1].SourceID
 	}
 	ids := make([]string, 0, len(out.Items))
 	page := make(map[string]*StageItem, len(out.Items))
@@ -233,11 +230,8 @@ func (a *Application) Stages(ctx context.Context, id, storeID, stage string, q c
 	if err != nil {
 		return StagePage{}, err
 	}
-	if shopifyShopKey != "" {
-		current, e := a.TargetMerchants.ReadTargetMerchant(ctx, scope, storeID)
-		if e != nil || current != binding {
-			return StagePage{}, record.ErrForbidden
-		}
+	if !a.TargetMerchants.StageMerchantCurrent(ctx, scope, binding) {
+		return StagePage{}, record.ErrForbidden
 	}
 	fresh, err := a.Authorization.Authorize(ctx, preparation.PermissionRead)
 	if err == nil && fresh != scope {
@@ -249,17 +243,9 @@ func (a *Application) Stages(ctx context.Context, id, storeID, stage string, q c
 	return out, nil
 }
 
-func matchesStageFilter(f preparation.SourceStageFacts, currentStage, stage string, q collection.Query, sourceKind, batch string) bool {
-	return (stage == "all" || stage == currentStage || stage == "waiting" && currentStage == "ready") && (sourceKind == "" || f.SourceKind == sourceKind) && (q.Keyword == "" || strings.Contains(strings.ToLower(f.Title+" "+f.ProductKey+" "+f.SKUs+" "+batch), strings.ToLower(q.Keyword)))
-}
-
-func uploadPlanStageSelection(plan preparation.UploadPlan, prep, store string) (func(string) bool, error) {
+func uploadPlanStageSelection(plan preparation.UploadPlan, prep, store string) ([]string, error) {
 	if plan.Input.PreparationID != prep || plan.Input.StoreID != store {
 		return nil, record.ErrConflict
 	}
-	ids := map[string]bool{}
-	for _, id := range plan.Input.SourceIDs {
-		ids[id] = true
-	}
-	return func(id string) bool { return len(ids) == 0 || ids[id] }, nil
+	return plan.Input.SourceIDs, nil
 }

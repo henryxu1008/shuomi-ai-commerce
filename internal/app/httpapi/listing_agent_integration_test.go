@@ -79,6 +79,10 @@ func (listingAgentUnusedProbe) ProbeTemu(context.Context, asset.ApprovedAsset, i
 	return temugoods.ImageObservation{}, record.ErrNotReady
 }
 
+func (r listingAgentFixtureRules) StageMerchantCurrent(ctx context.Context, scope collection.Scope, expected storecenter.ProductMerchantBinding) bool {
+	got, err := r.ReadTargetMerchant(ctx, scope, expected.StoreID)
+	return err == nil && expected == got
+}
 func (r listingAgentFixtureRules) ReadTargetMerchant(_ context.Context, scope collection.Scope, storeID string) (storecenter.ProductMerchantBinding, error) {
 	if r.merchant.OrganizationID != scope.OrganizationID || r.merchant.StoreID != storeID {
 		return storecenter.ProductMerchantBinding{}, record.ErrForbidden
@@ -209,7 +213,7 @@ func testSupplyAgentOwners(t *testing.T, mode string, f *acquisitionHTTPFixture,
 		target, err = targets.Create(actor, uuid.NewString(), input)
 		require.NoError(t, err)
 	}
-	app := &listingapp.Application{Preparations: preparations, Authorization: prepAuth, PublicationStores: rules, TargetMerchants: rules, StageProjection: listingapp.ReviewProjection{Facts: prepRepo, Reviews: core.store}, Sources: selector, Operations: operations, Records: records, Rules: targetRules, Products: effective, Execution: listingapp.OperationApplication{}}
+	app := &listingapp.Application{Preparations: preparations, Authorization: prepAuth, PublicationStores: rules, TargetMerchants: rules, StageProjection: listingapp.ReviewProjection{Facts: stageFacts{prepRepo}, Reviews: core.store}, Sources: selector, Operations: operations, Records: records, Rules: targetRules, Products: effective, Execution: listingapp.OperationApplication{}}
 	app.Execution.Repository = operationsRepo
 	if strings.HasPrefix(mode, "supply materials") {
 		app.Targets, app.Assets = targets, assets

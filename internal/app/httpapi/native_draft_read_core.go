@@ -9,8 +9,10 @@ import (
 	recordstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/record"
 	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
 	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
+	reviewstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/review"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	"gorm.io/gorm"
@@ -105,6 +107,23 @@ func buildNativeDraftReadCore(ctx context.Context, db *gorm.DB, deps routeAuthDe
 	if err != nil {
 		return empty, err
 	}
-	app := &listingapp.Application{Preparations: preps, Sources: sources, Records: records, Authorization: auth, Products: listingapp.EffectiveProductReader{Reviews: reviews, Snapshots: snapshots}, StageProjection: listingapp.ReviewProjection{Facts: repo, Reviews: reviews}, PublicationReceipts: receipts}
+	app := &listingapp.Application{Preparations: preps, Sources: sources, Records: records, Authorization: auth, Products: listingapp.EffectiveProductReader{Reviews: reviews, Snapshots: snapshots}, StageProjection: listingapp.ReviewProjection{Facts: stageFacts{repo}, Reviews: reviews}, PublicationReceipts: receipts}
 	return nativeDraftReadCore{app, collections, repo}, nil
+}
+
+// Bind Product Review to the exact read-only transaction that owns the
+// cursor. No connection or transaction is exposed to the domain layer.
+type stageFacts struct{ *prepstore.Repository }
+
+func (s stageFacts) ReadStageWindow(ctx context.Context, scope preparation.Scope, q preparation.StageQuery, visit listingapp.StageReviewVisitor) (preparation.StageWindow, error) {
+	return s.Repository.ReadStageWindow(ctx, scope, q, func(tx *gorm.DB, batch []preparation.SourceStageFacts, refs []string) error {
+		if visit == nil {
+			return preparation.ErrUnavailable
+		}
+		records, err := reviewstore.ReadOwnedBatch(ctx, tx, review.Scope{Org: scope.OrganizationID, Actor: scope.ActorID}, refs)
+		if err != nil {
+			return preparation.ErrUnavailable
+		}
+		return visit(batch, records)
+	})
 }

@@ -44,7 +44,11 @@ func TestSavedWalmartFeedBindingUsesLocalAuthorityOnly(t *testing.T) {
 	require.Equal(t, grant.MerchantIdentityHash, binding.SupplierIdentityHash)
 	require.Equal(t, 1, reader.reads)
 
+	stage := subject
+	stage.Purpose = storecenter.ProductPurposeListingTarget
+	require.True(t, access.SavedTargetMerchantCurrent(context.Background(), stage, binding))
 	grant.Status = "revoked"
+	require.False(t, access.SavedTargetMerchantCurrent(context.Background(), stage, binding))
 	_, err = access.ReadSavedWalmartFeedBinding(context.Background(), subject, shop)
 	require.ErrorIs(t, err, ErrProductAccessChanged)
 }
