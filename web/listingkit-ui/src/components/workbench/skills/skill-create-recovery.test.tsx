@@ -71,7 +71,9 @@ it.each(["create", "copy", "team-copy"] as const)("retains the original %s throu
   }
   fireEvent.click(retry);
   await screen.findByText(/当前身份无权操作/);
-  expect(button("核实原操作")).toBeEnabled();
+  expect(screen.queryByRole("button",{name:"核实原操作"})).toBeNull();
+  fireEvent.click(button("重新读取技能权限"));
+  expect(await screen.findByRole("button",{name:"核实原操作"})).toBeEnabled();
   first.unmount();
   sessionStorage.clear(); // An independently opened tab has no opener's session.
   const second = await submit(action);

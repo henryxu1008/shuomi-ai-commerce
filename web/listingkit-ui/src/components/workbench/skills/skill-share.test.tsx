@@ -134,7 +134,9 @@ it("personal sharing preserves consent and the same key after dismissal, lost re
  expect(writes[1]).toEqual(writes[0]);
  expect(writes[1].body).toMatchObject({consent:true,skillId:id,version:2});
  await screen.findByText("当前身份无权操作该技能。");
- fireEvent.click(screen.getByRole("button",{name:"核实原操作"}));
+ expect(screen.queryByRole("button",{name:"核实原操作"})).toBeNull();
+ fireEvent.click(screen.getByRole("button",{name:"重新读取技能权限"}));
+ fireEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
  await waitFor(()=>expect(writes).toEqual([writes[0],writes[0],writes[0]]));
 });
 
