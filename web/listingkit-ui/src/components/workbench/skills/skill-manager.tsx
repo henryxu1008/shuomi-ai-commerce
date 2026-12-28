@@ -13,7 +13,10 @@ import {hasPendingCreate, withSkillCreate, type SkillIntent} from "./pending-cre
 import styles from "./skills.module.css";
 const example="---\nname: product-title-normalization\ndescription: Normalize and translate product titles using saved product facts.\n---\n# Product title normalization\nUse only saved product facts. Keep supported brand, model, material and measurements.\nTranslate to the selected language and remove repeated promotional words.\nDo not invent brands, certifications, sales, profit or missing specifications.\nWhen required facts are missing, return unresolved questions instead of a usable title.\nReturn the original required structured candidate; change only the selected title.\n";
 type RecoverySource={space:s.SkillSpace;ref:ReturnType<typeof s.skillRef>};
-type Intent=SkillIntent&{source?:RecoverySource};
+type Intent=SkillIntent&{source?:RecoverySource;scopeKey:string};
+function originalOfficialCopy(intent:Intent,scopeKey:string){
+ return intent.scopeKey===scopeKey&&intent.method==="POST"&&(intent.path==="personal/copy"||intent.path==="organization/copy")&&intent.source?.space==="official"&&intent.source.ref.ownerKind==="PLATFORM"&&intent.source.ref.ownerId==="official";
+}
 const sourceFor=(space:s.SkillSpace,v:s.SkillVersion):RecoverySource=>({space,ref:s.skillRef(v)});
 async function checkRecoverySource(scope:SkillScope,source:RecoverySource,signal:AbortSignal){
  const {space,ref}=source;
@@ -52,6 +55,7 @@ export function SkillManagerTrigger({scope,space,canConfigure=false}:{scope:Skil
 }
 export function SkillManager({scope:receivedScope,home,canConfigure=false,open=true,onClose,initialSpace=home,presentation="dialog",maintenance=false,initialSkillId,renderPage}:{scope:SkillScope;home:"personal"|"organization";canConfigure?:boolean;open?:boolean;onClose?:()=>void;initialSpace?:s.SkillSpace;presentation?:"dialog"|"page";maintenance?:boolean;initialSkillId?:string;renderPage?:(content:ReactNode, canManageOfficial:boolean)=>ReactNode}){
  const scope=useMemo(()=>({userId:receivedScope.userId,organizationId:receivedScope.organizationId}),[receivedScope.userId,receivedScope.organizationId]);
+ const scopeKey=JSON.stringify([scope.userId,scope.organizationId]);
  const dialog=useRef<HTMLDialogElement>(null),request=useRef<AbortController|null>(null),active=useRef(true),cursorHistory=useRef<Set<string>>(new Set()),id=useId();
  const [space,setSpace]=useState<s.SkillSpace>(initialSpace),[items,setItems]=useState<s.SkillProjection[]>([]),[next,setNext]=useState(""),[info,setInfo]=useState<z.infer<typeof s.skillInfoSchema>|null>(null),[selected,setSelected]=useState<s.SkillProjection|null>(null),[versions,setVersions]=useState<s.SkillVersion[]>([]);
  const [purpose,setPurpose]=useState<"all"|"product-title"|"product-image"|"chat-text">("all"),[search,setSearch]=useState("");
@@ -60,6 +64,7 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
  // The stable read callback must inspect the current intent, not the render that opened the library.
  const pendingRef=useRef<Intent|null>(null);
  const [pendingInputVisible,setPendingInputVisible]=useState(false);
+ const [hiddenCopy,setHiddenCopy]=useState(false);
  function rememberPending(value:Intent|null){pendingRef.current=value;setPending(value)}
  const [organizationCanCreate,setOrganizationCanCreate]=useState(false);
  const [retainedCreate,setRetainedCreate]=useState(false);
@@ -74,21 +79,30 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
  function switchSpace(next:s.SkillSpace){if(next!==space){setPurpose("all");setSearch("");setSpace(next)}}
  const readPage=useCallback(async(cursor="")=>{
   request.current?.abort();const c=new AbortController();request.current=c;setBusy(true);setFailure("");setSelected(null);setEditing(false);setPreview(null);setShares([]);setOrganizationCanCreate(false);
-  setRetainedCreate(hasPendingCreate(scope,space));
+  setRetainedCreate(hasPendingCreate(scope,space));setHiddenCopy(false);
   try{const [configuration,page,organizationInfo]=await Promise.all([skillRequest(scope,`${space}/info`,s.skillInfoSchema,{signal:c.signal}),skillRequest(scope,`${space}?limit=20${cursor?`&cursor=${cursor}`:""}`,s.skillPageSchema,{signal:c.signal}),space==="official"&&scope.organizationId?skillRequest(scope,"organization/info",s.skillInfoSchema,{signal:c.signal}).catch(()=>null):Promise.resolve(null)]);const loaded=[...page.items],seen=cursor&&presentation==="page"?new Set(cursorHistory.current):new Set<string>();if(seen.has(cursor))throw new SkillError("SKILL_UNAVAILABLE");seen.add(cursor);let nextCursor=page.nextCursor;for(let i=1;presentation==="page"&&nextCursor&&i<5;i++){if(seen.has(nextCursor))throw new SkillError("SKILL_UNAVAILABLE");seen.add(nextCursor);const following=await skillRequest(scope,`${space}?limit=20&cursor=${encodeURIComponent(nextCursor)}`,s.skillPageSchema,{signal:c.signal});loaded.push(...following.items);nextCursor=following.nextCursor}if(nextCursor&&seen.has(nextCursor))throw new SkillError("SKILL_UNAVAILABLE");if(c.signal.aborted||!active.current)return;cursorHistory.current=seen;setInfo(configuration);setItems(previous=>presentation==="page"&&cursor?[...previous,...loaded.filter(item=>!previous.some(old=>old.version.skill.id===item.version.skill.id))]:loaded);setNext(nextCursor);setOrganizationCanCreate(organizationInfo?.available===true&&organizationInfo.canCreate);if(space==="personal"&&initialSkillId&&!initialSkillRead.current&&!cursor){
        initialSkillRead.current=true;
        const [value,history]=await Promise.all([skillRequest(scope,`personal/${initialSkillId}/versions/1`,s.skillProjectionSchema,{signal:c.signal}),skillRequest(scope,`personal/${initialSkillId}/versions`,s.skillVersionsSchema,{signal:c.signal})]);
        if(!c.signal.aborted&&active.current){setSelected(value);setVersions(history.items)}
      }
      const retained=pendingRef.current;
+     if(retained&&retained.scopeKey!==scopeKey)throw new SkillError("IDENTITY_CONTEXT_CHANGED");
+     let hiddenOriginalCopy=false;
      if(space==="organization"){
        const admission=await skillRequest(scope,"organization/admission",s.skillAdmissionSchema,{signal:c.signal});
        if(!c.signal.aborted&&active.current)setPolicy(admission);
        if(retained?.path==="organization/admission"&&!admission.canConfigure)throw new SkillError("SKILL_FORBIDDEN");
      }
      if(retained?.source){
-       const mayDisplayInput=await checkRecoverySource(scope,retained.source,c.signal);
-       if(!c.signal.aborted&&active.current)setPendingInputVisible(mayDisplayInput);
+       try{
+         const mayDisplayInput=await checkRecoverySource(scope,retained.source,c.signal);
+         if(!c.signal.aborted&&active.current)setPendingInputVisible(mayDisplayInput);
+       }catch(e){
+         // A revoked official source can legitimately be unreadable after its copy committed.
+         // Do not display that source; only the original scoped key can recheck the command.
+         if(!originalOfficialCopy(retained,scopeKey)||space!=="official"||!(e instanceof SkillError)||e.code!=="SKILL_NOT_FOUND")throw e;
+         hiddenOriginalCopy=true;
+       }
      }
      if(retained?.path.endsWith("/copy")||retained?.path==="organization/shares"){
        const target=retained.path.split("/")[0];
@@ -96,9 +110,18 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
        // Share checks organization use before receipt lookup; copy checks new creation rights after it.
        if(!destination.available||retained.path==="organization/shares"&&!destination.canCreate)throw new SkillError("SKILL_FORBIDDEN");
      }
+     if(hiddenOriginalCopy&&retained?.source){
+       // Even a personal-copy receipt must be offered only in its original UI context.
+       if(!configuration.available||scope.organizationId&&!organizationInfo?.available)throw new SkillError("SKILL_FORBIDDEN");
+       if(!c.signal.aborted&&active.current){
+         const sourceId=retained.source.ref.id;
+         setItems(old=>old.filter(item=>item.version.skill.id!==sourceId));
+         setVersions([]);setSelected(null);setPendingInputVisible(false);setHiddenCopy(true);
+       }
+     }
    }
   catch(e){if(!c.signal.aborted&&active.current){setInfo(null);setItems([]);setNext("");setPolicy(null);setFailure(skillError(e))}}finally{if(!c.signal.aborted&&active.current)setBusy(false)}
- },[scope,space,presentation,initialSkillId]);
+ },[scope,scopeKey,space,presentation,initialSkillId]);
  useEffect(()=>{
   const refresh=()=>setRetainedCreate(hasPendingCreate(scope,space));
   window.addEventListener("storage",refresh);
@@ -112,10 +135,17 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
  function edit(v?:s.SkillProjection){const freshOfficial=maintenance&&space==="official"&&!v;importedBrief.current=false;setSelected(v??null);setFiles(v?.version.package.files??[{path:"SKILL.md",text:freshOfficial?'---\nname: ""\ndescription: ""\nmetadata:\n  listingkit-method-v1: "product-title"\n  listingkit-display-name: ""\n---\n':example}]);setGuided(!v);setGuide(freshOfficial?{name:"",displayName:"",target:"product-title",visualBrief:"",description:"",body:""}:{name:"product-title-normalization",displayName:"",target:"product-title",visualBrief:"",description:"Normalize and translate product titles using saved product facts.",body:example.split("\n---\n")[1]});setCopy(v?.version.allowCopy??freshOfficial);setExport(v?.version.allowExport??freshOfficial);setEditing(true);setMessage("");setFailure("");setPreview(null)}
  async function validate(){if(maintenance&&guided&&guide.target==="product-image"&&(!guide.visualBrief.trim()||new TextEncoder().encode(guide.visualBrief).length>4096)){setFailure("请填写图片生成说明，内容不能超过 4 KB。");return}setBusy(true);setFailure("");try{const p=s.skillInputSchema.parse({files,allowCopy,allowExport});const r=await skillRequest(scope,`${space}/validate`,s.skillValidationSchema,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(p)});if(active.current)setMessage(maintenance?(guided?"格式检查通过。":"格式检查通过。保存草稿后请确认用途及图片生成说明。"):`格式检查通过 · ${r.fileCount} 个文件；尚未测试模型质量。`)}catch(e){if(active.current)setFailure(skillError(e))}finally{if(active.current)setBusy(false)}}
  async function mutate(intent:Intent,schema:z.ZodType=s.skillReceiptSchema){
-  if(busy||fileRead.current||pending&&intent!==pending)return;
+  if(busy||fileRead.current||intent.scopeKey!==scopeKey||pending&&intent!==pending)return;
   const c=new AbortController();
   request.current?.abort();request.current=c;setBusy(true);setFailure("");setMessage("");setPreview(null);
   try{
+   if(hiddenCopy){
+    if(!pending||!originalOfficialCopy(intent,scopeKey))throw new SkillError("SKILL_FORBIDDEN");
+    if(scope.organizationId){
+     const current=await skillRequest(scope,"organization/info",s.skillInfoSchema,{signal:c.signal});
+     if(!current.available)throw new SkillError("SKILL_FORBIDDEN");
+    }
+   }
    await withSkillCreate(scope,intent,!!pending,async marker=>{
     if(c.signal.aborted||!active.current)return;
     try{
@@ -145,10 +175,13 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
     }
    },c.signal);
   }catch(error){
-   if(!c.signal.aborted&&active.current)setFailure(error instanceof CreationBlocked?error.message:skillError(error));
+   if(!c.signal.aborted&&active.current){
+    if(hiddenCopy&&error instanceof SkillError)clearSkillView();
+    setFailure(error instanceof CreationBlocked?error.message:skillError(error));
+   }
   }finally{if(active.current&&request.current===c)setBusy(false)}
  }
- const command=(path:string,payload:unknown,summary:string,revision?:number|string,method:"POST"|"PUT"="POST",schema:z.ZodType=s.skillReceiptSchema,source?:RecoverySource)=>void mutate({path,payload,summary,source,key:crypto.randomUUID(),revision:revision===undefined?undefined:String(revision),method},schema);
+ const command=(path:string,payload:unknown,summary:string,revision?:number|string,method:"POST"|"PUT"="POST",schema:z.ZodType=s.skillReceiptSchema,source?:RecoverySource)=>void mutate({path,payload,summary,source,scopeKey,key:crypto.randomUUID(),revision:revision===undefined?undefined:String(revision),method},schema);
  const library=(target:s.SkillSpace)=>target==="personal"?"本人技能":target==="organization"?"企业 "+scope.organizationId+" 的团队技能":"官方模板";
  const original=(v:s.SkillVersion)=>`${library(space)}「${skillName(v)}」v${v.version}（${v.skill.id}）`;
  function changeVersion(v:s.SkillVersion,action:"publish"|"disable"|"enable"|"revoke"){
@@ -238,7 +271,7 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
  function clearSkillView(){
   fileRead.current?.abort();setPreview(null);setShares([]);setVersions([]);setNext("");
   setInfo(null);setItems([]);setPolicy(null);setSelected(null);setEditing(false);
-  setOrganizationCanCreate(false);setConsent(false);setPendingInputVisible(false);
+  setOrganizationCanCreate(false);setConsent(false);setPendingInputVisible(false);setHiddenCopy(false);
  }
  function closeManager(){clearSkillView();onClose?.()}
  const showDetail=!!selected&&!editing;
@@ -259,11 +292,12 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
   command(`${target}/shares/${share.id}/${action}`,{},summary,undefined,"POST",s.skillShareSchema);
  }
  const reviewUnavailable=pending?.path.startsWith("organization/shares/")&&!canReview;
- const savedInput=open&&pending&&!busy&&(!pending.source||pendingInputVisible)?s.skillInputSchema.safeParse(pending.payload):null;
+ const savedInput=open&&pending&&pending.scopeKey===scopeKey&&!busy&&!hiddenCopy&&(!pending.source||pendingInputVisible)?s.skillInputSchema.safeParse(pending.payload):null;
  const operationStatus=<>{busy&&<p role="status">正在读取或保存技能…</p>}{failure&&<p ref={errorRef} tabIndex={-1} role="alert">{failure}</p>}{message&&<p role="status">{message}</p>}
   {!pending&&retainedCreate&&<p role="status">有新建或复制操作待核实。请在此浏览器用原内容和权限保存，或复制同一版本到原技能库，以沿用原请求编号。</p>}
-  {open&&pending&&!busy&&(!info?.available||reviewUnavailable||pending.path==="organization/admission"&&!policy?.canConfigure||savedInput?.success&&!pending.source&&!info.canCreate
+  {open&&pending&&pending.scopeKey===scopeKey&&!busy&&(!info?.available||reviewUnavailable||pending.path==="organization/admission"&&!policy?.canConfigure||savedInput?.success&&!pending.source&&!info.canCreate
    ? <div className={styles.notice}><p>原操作已保留。请恢复技能访问权限后再核实。</p><Button onClick={()=>void readPage()}>重新读取技能权限</Button></div>
+   : hiddenCopy ? <div className={styles.notice}><p>原复制操作结果尚未确认，源版本当前不可读取。</p><p>继续将使用原请求编号和内容；若此前未保存且权限恢复，本次可能生效。</p><Button ref={recoveryRef} onClick={()=>void mutate(pending)}>核对或继续原复制请求</Button></div>
    : <div className={styles.notice}><p>{pending.summary}</p>
    {savedInput?.success&&<details><summary>查看原提交内容和权限</summary>
     <p>{savedInput.data.allowCopy?"允许复制":"不允许复制"} · {savedInput.data.allowExport?"允许导出":"不允许导出"}</p>
