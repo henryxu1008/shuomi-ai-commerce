@@ -56,7 +56,7 @@ const priceNotice={
  automatic:"已关联自动参考价。",
  manual:"已保留手动参考价。",
  draft:"已保存参考价草稿，暂不用于企业扣点。",
- pending:"参考价尚未就绪，可手动补充。",
+ pending:"测试完成时参考价尚未关联，可手动补充。",
 };
 function describe(result:TextTestResult,platform=false){
  const mediaCauses={
@@ -93,6 +93,7 @@ export type TestStep={ability?:TestAbility;verified?:boolean;terms:string;unavai
 type Props={
  owner?:"enterprise"|"platform";scope:ModelRouteScope;member:string;connectionId:string;revision:string;
  model:string;modelVersion:string;disabled:boolean;automaticPriceOnly?:boolean;onVerified:()=>Promise<boolean>;
+ onBusyChange?:(busy:boolean)=>void;
  steps:readonly TestStep[];
 };
 type Target=Pick<Props,"scope"|"member"|"connectionId"|"revision"|"model">&{owner:"platform"|"enterprise"};
@@ -163,7 +164,7 @@ async function attempt({target,ability,modelVersion,signal,location,stored,query
     const retry=result.newTestAfter?{ability,slot:requestSlot,key,version:expectedVersion,after:result.newTestAfter,
      notice:result.status==="failed"?describe(result)+"原测试会短时预留额度。":
       (result.reason==="probe_provider_error"?causes.probe_provider_error??"": "")+"上次测试的用量未核实。"}:undefined;
-    const price=automaticPriceOnly&&result.enterprisePrice==="pending"?"自动参考价尚未就绪，请在「参考价格与汇率」核对，仍未关联请联系平台管理员。":
+    const price=automaticPriceOnly&&result.enterprisePrice==="pending"?"测试完成时参考价尚未关联，无需重复测试。":
      result.enterprisePrice?priceNotice[result.enterprisePrice]:undefined;
     return {message:historyOnly?"原经营动作测试："+describe(result):retry?"":describe(result,owner==="platform"),price,retry,
      refresh:result.status==="verified"||skipped||!!ability,
@@ -218,7 +219,7 @@ export function PlatformTextTest(props:Props){
  return <ModelTest key={identity(target)} {...target}/>;
 }
 function ModelTest(props:Props&Target){
- const {owner,disabled,modelVersion,automaticPriceOnly,onVerified}=props;
+ const {owner,disabled,modelVersion,automaticPriceOnly,onVerified,onBusyChange}=props;
  const steps:TestStep[]=distinctSteps(props);
  // Price sheets can drop a capability while its receipt is unresolved.
  // Recover against the account, never just this render's paid checks.
@@ -236,6 +237,11 @@ function ModelTest(props:Props&Target){
  const retry=previous&&previous.slot===stored?.slot&&previous.key===stored?.key?previous:undefined;
  const [feedback,setFeedback]=useState<Feedback[]>([]);
  const [busy,setBusy]=useState(false);
+ useLayoutEffect(()=>{
+  if(!busy||!onBusyChange)return;
+  onBusyChange(true);
+  return ()=>onBusyChange(false);
+ },[busy,onBusyChange]);
  const active=useRef<AbortController|null>(null),description=useId();
  const planKey=JSON.stringify(steps);
  useLayoutEffect(()=>()=>active.current?.abort(),[disabled,planKey,modelVersion]);

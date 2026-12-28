@@ -651,6 +651,9 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 		return ok && currentRate == rate && at.Before(expiry)
 	}
 	e := &ai.TextTestEvidence{VisionSnapshot: t.visionSnapshot(rate), Ability: ability, ImageMicros: rate.ImageMicros, Project: op.Project, RequestKey: key, OfferID: q.id, CredentialRevision: t.meta.Revision, RegistrationRevision: t.registration, Expires: expiry, InputMicros: q.price.Input, OutputMicros: q.price.Output, CachedMicros: q.price.Cached, WorstMicros: q.worst}
+	if !owned && ability == "" && t.enterpriseOpenAI {
+		e.TextSnapshot = textSnapshot(rate)
+	}
 	if t.presetImage() {
 		e.PresetImage = rate.Preset
 	}
@@ -724,7 +727,7 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 		if ability == "" && !owned && e == nil && found && canRecord && saveErr == nil && old.Status == "verified" && p.cfg.EnterpriseRates {
 			old.EnterprisePrice = "pending"
 			if current(finish) {
-				status, err := s.applyEnterprisePrice(finish, t, rate, key, op.Actor, false, current)
+				status, err := s.applyEnterprisePrice(finish, t, rate, key, op.Actor, initialPrice, current)
 				if err == nil {
 					old.EnterprisePrice = status
 					if status == "automatic" && allowed(finish) && s.TextTests == p {

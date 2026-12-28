@@ -1179,3 +1179,24 @@ it("keeps compatible directory replies separate from official IDs, accounts and 
  fetch.mockResolvedValueOnce(Response.json(reply));expect((await read(path.replace("compatible-model-directory","model-directory"))).ok).toBe(false);
  fetch.mockResolvedValueOnce(Response.json(reply));expect(await (await read()).json()).toEqual(reply);
 });
+
+it("binds price recovery to the original platform account, model, credential and current member",async()=>{
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",key="70c77e2d-929d-4afb-87fc-23962790c619";
+ const path="/platform-channels/"+connectionId+"/recover-text-price";
+ const target={model:"future/model-v2",modelVersion:"NONE",credentialRevision:"2"};
+ const input={...target,expectedMemberId:"m"},result={...target,connectionId,status:"linked"};
+ const receipt={organizationId:"org-a",actorId:"maintainer",requestKey:key,result};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const post=(fields={},headers={})=>proxyModelRoutePricing(request({...input,...fields},{"Idempotency-Key":key,"X-Expected-Member-ID":"m",...headers},path),"token","maintainer");
+ for(const h of [{Origin:"https://foreign.test"},{"Sec-Purpose":"prefetch"}])expect((await post({},h)).status).toBe(403);
+ for(const extra of [{expectedMemberId:"other"},{prompt:"ignore"},{priceId:"manual"},{modelVersion:""}])expect((await post(extra)).status).toBe(400);
+ expect((await post({},{"Idempotency-Key":"wrong"})).status).toBe(400);
+ expect(fetch).not.toHaveBeenCalled();
+ fetch.mockResolvedValueOnce(Response.json(receipt));
+ expect(await (await post()).json()).toEqual(receipt);
+ expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual(input);
+ for(const extra of [{model:"other"},{modelVersion:"changed"},{credentialRevision:"3"},{status:"verified"}]){
+  fetch.mockResolvedValueOnce(Response.json({...receipt,result:{...result,...extra}}));
+  expect((await post()).status).toBe(502);
+ }
+});

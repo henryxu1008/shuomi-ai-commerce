@@ -109,11 +109,13 @@ type TextTestEvidence struct {
 	ReturnedAt           time.Time              `json:"returnedAt,omitzero"`
 	Owned                *OwnedTextTestEvidence `json:"owned,omitempty"`
 	PlatformCommerce     *OwnedTextTestEvidence `json:"platformCommerce,omitempty"`
-	VisionSnapshot       string                 `json:"visionSnapshot,omitempty"`
-	Ability              string                 `json:"ability,omitempty"`
-	ImageMicros          int64                  `json:"imageMicros,omitempty"`
-	ImageSnapshot        string                 `json:"imageSnapshot,omitempty"`
-	ImageRates           OfficialModelRates     `json:"imageRates,omitzero"`
+	// Exact published alias at the time of a structured platform text test.
+	TextSnapshot   string             `json:"textSnapshot,omitempty"`
+	VisionSnapshot string             `json:"visionSnapshot,omitempty"`
+	Ability        string             `json:"ability,omitempty"`
+	ImageMicros    int64              `json:"imageMicros,omitempty"`
+	ImageSnapshot  string             `json:"imageSnapshot,omitempty"`
+	ImageRates     OfficialModelRates `json:"imageRates,omitzero"`
 }
 
 // RejectedResponse applies only to validated response evidence. A refusal

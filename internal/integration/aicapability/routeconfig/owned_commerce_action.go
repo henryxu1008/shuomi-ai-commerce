@@ -210,7 +210,7 @@ func (s *PlatformChannels) currentCommerceReceipt(ctx context.Context, t textTes
 		}
 		policy = ai.PlatformCommerceActionTestPolicy
 	}
-	f, ok, err := s.TextTests.ledger.AbilityProof(ctx, t.meta, t.model, t.version, policy, s.ProjectID, t.ability, t.registration)
+	f, ok, err := s.abilityReceipt(ctx, t, policy, s.ProjectID)
 	if err != nil || !ok {
 		return zero, "", err
 	}
@@ -249,7 +249,7 @@ func (s *PlatformChannels) currentCommerceReceipt(ctx context.Context, t textTes
 	if !ok || f.InputHash != wire.Digest() {
 		return zero, "", nil
 	}
-	raw, _ := json.Marshal([]any{t.meta.Reference, t.meta.EndpointDigest, t.registration, t.model, t.version, model.Snapshot, model.SourceSHA, protocol.Schema, fmt.Sprintf("%x", sha256.Sum256([]byte(protocol.Format))), usage, f.InputHash, f.FinishedAt.Unix(), f.InvocationID})
+	raw, _ := json.Marshal([]any{t.meta.Reference, t.meta.EndpointDigest, t.registration, t.model, f.ConfigurationVersion, model.Snapshot, model.SourceSHA, protocol.Schema, fmt.Sprintf("%x", sha256.Sum256([]byte(protocol.Format))), usage, f.InputHash, f.FinishedAt.Unix(), f.InvocationID})
 	return f, ai.ScopedCommandID("ability-", policy, t.meta.OrganizationID, t.meta.ConnectionID, string(raw)), nil
 }
 

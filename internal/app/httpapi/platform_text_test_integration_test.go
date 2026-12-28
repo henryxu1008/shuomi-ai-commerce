@@ -113,6 +113,10 @@ func runOneClickPlatformTextModels(t *testing.T, automatic, rollback bool) {
 			require.EqualValues(t, 24, pending.PlatformVerification.TextTest.InputCount)
 			require.False(t, pending.PlatformVerification.Sent)
 			raw = fmt.Sprintf(`{"id":"resp_fixture","object":"response","model":%q,"status":"completed","service_tier":"default","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"OK"}]}],"usage":{"input_tokens":24,"output_tokens":2,"total_tokens":26}}`, in.Model)
+			if rollback {
+				raw = strings.Replace(raw, `"input_tokens":24,`, `"input_tokens":24,"input_tokens_details":{"cached_tokens":0},"output_tokens_details":{"reasoning_tokens":0},`, 1)
+				raw = strings.Replace(raw, `"text":"OK"`, `"text":"{\"reply\":\"OK\"}"`, 1)
+			}
 		case "/compatible-mode/v1/chat/completions":
 			raw = fmt.Sprintf(`{"object":"chat.completion","model":%q,"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"OK"}}],"usage":{"prompt_tokens":24,"completion_tokens":2,"total_tokens":26}}`, in.Model)
 		default:
@@ -158,6 +162,9 @@ func runOneClickPlatformTextModels(t *testing.T, automatic, rollback bool) {
 			return nil, context.DeadlineExceeded
 		}
 		body := officialPricingFixture(t, r)
+		if rollback && strings.HasSuffix(r.URL.Path, "/future-openai.md") {
+			body = strings.Replace(body, "- Output modalities: text\n", "- Output modalities: text\n- 400,000 context window\n- Maximum input tokens: 272,000\n- 128,000 max output tokens\n", 1) + "\n## Supported features\n\n- structured_outputs\n"
+		}
 		if changedTable.Load() && r.URL.Path == "/api/docs/pricing.md" {
 			body = strings.Replace(body, "| other | $2 |", "| other | $3 |", 1)
 		}
@@ -165,6 +172,10 @@ func runOneClickPlatformTextModels(t *testing.T, automatic, rollback bool) {
 	})
 	deployment.Source = "official-public-v1"
 	deployment.EnterpriseRates = automatic
+	if rollback {
+		deployment.OpenAIEnterpriseText = true
+		f.platform.FixedMiniPurposes = &qualified.FixedMiniPurposes{OrganizationID: "trial", ConnectionID: connA, CredentialRevision: 1, PriceID: "mini-price"}
+	}
 	f.platform.TextTests, err = qualified.NewTextTests(deployment, ledger, f.channels, transport, docs)
 	require.NoError(t, err)
 	auth, e := authz.NewListingKitAuthorizer(nil, nil)
@@ -334,13 +345,106 @@ func runOneClickPlatformTextModels(t *testing.T, automatic, rollback bool) {
 	if rollback {
 		writer := &revokeAfterLink{Repository: f.platform.Writer}
 		f.platform.Writer = writer
-		start(connA, "future-openai")
+		originalKey := start(connA, "future-openai")
 		require.True(t, writer.staged)
 		_, err := f.prices.Current(ctx)
 		require.ErrorIs(t, err, d.ErrNotFound)
 		original, e := f.platform.Reader.Current(ctx, d.PlatformRegisteredTextScope(connA))
 		require.NoError(t, e)
 		require.Empty(t, original.Payload.PlatformChannel.TextModels[0].PriceID)
+		before := calls.Load()
+		saved := original.Payload.PlatformChannel.TextModels[0]
+		version := saved.Version
+		recoverPrice := func() (int, qualified.TextTestView) {
+			return hit(ctx, "POST", "/platform-channels/"+connA+"/recover-text-price", uuid.NewString(), map[string]any{"expectedMemberId": member, "model": saved.Model, "modelVersion": version, "credentialRevision": "1"})
+		}
+		// No price can be published without current live write authority.
+		loader.grants = nil
+		code, _ := recoverPrice()
+		require.Equal(t, http.StatusForbidden, code)
+		loader.grants = []authidentity.OrganizationGrant{grant}
+		f.platform.Writer = writer.Repository
+		restart := func() {
+			f.platform.TextTests, err = qualified.NewTextTests(deployment, ledger, f.channels, transport, docs)
+			require.NoError(t, err)
+		}
+		restart()
+		offline.Store(true)
+		checkPending := func(want int) {
+			reads := lookups.Load()
+			req := httptest.NewRequest("GET", modelRouteBase+"/platform-channels", nil)
+			req.Header.Set("Authorization", "Bearer synthetic-fixture")
+			rr := httptest.NewRecorder()
+			router.ServeHTTP(rr, req)
+			require.Equal(t, 200, rr.Code)
+			var data struct {
+				Channels []struct {
+					Pending []qualified.PendingTextPrice `json:"pendingTextPrices"`
+				}
+			}
+			require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &data))
+			total := 0
+			for _, ch := range data.Channels {
+				for _, item := range ch.Pending {
+					require.Equal(t, saved.Model, item.Model)
+					require.Equal(t, saved.Version, item.ModelVersion)
+					total++
+				}
+			}
+			require.Equal(t, want, total)
+			require.NotContains(t, rr.Body.String(), originalKey)
+			require.Equal(t, reads, lookups.Load())
+		}
+		checkPending(1)
+		code, pending := recoverPrice()
+		require.Equal(t, 200, code)
+		require.Equal(t, "pending", pending.Status)
+		offline.Store(false)
+		restart()
+		version = "stale"
+		code, stale := recoverPrice()
+		require.Equal(t, 200, code)
+		require.Equal(t, "changed", stale.Status)
+		version = saved.Version
+		_, err = f.prices.Current(ctx)
+		require.ErrorIs(t, err, d.ErrNotFound)
+		results := make(chan string, 2)
+		for range 2 {
+			go func() {
+				code, recovered := recoverPrice()
+				if code != 200 {
+					results <- "failed"
+					return
+				}
+				results <- recovered.Status
+			}()
+		}
+		first, second := <-results, <-results
+		require.Contains(t, []string{first, second}, "linked")
+		require.Subset(t, []string{"linked", "pending"}, []string{first, second})
+		checkPending(0)
+		price, err := f.prices.Current(ctx)
+		require.NoError(t, err)
+		require.Len(t, price.Payload.PlatformPrices.Automatic, 1)
+		a := price.Payload.PlatformPrices.Automatic[0]
+		require.Equal(t, ai.PlatformOpenAITextPolicy, a.OpenAIProtocol)
+		require.Equal(t, "auto-rate-"+originalKey, price.Key)
+		current, err := f.platform.Reader.Current(ctx, d.PlatformRegisteredTextScope(connA))
+		require.NoError(t, err)
+		require.Equal(t, price.Key, current.Key)
+		require.Equal(t, price.Fingerprint, current.Fingerprint)
+		require.Equal(t, a.PriceID, current.Payload.PlatformChannel.TextModels[0].PriceID)
+		require.Empty(t, current.Payload.PlatformChannel.TextModels[0].Organizations)
+		restart()
+		_, again := recoverPrice()
+		require.Equal(t, "linked", again.Status)
+		head, err := f.prices.Current(ctx)
+		require.NoError(t, err)
+		require.Equal(t, price.ID, head.ID)
+		_, skip := act(connA, saved.Model, uuid.NewString(), nil, false)
+		require.Equal(t, "already-verified", skip.Reason)
+		require.Nil(t, skip.Offer)
+		require.Equal(t, before, calls.Load())
 		return
 	}
 	first := start(connA, "future-openai")

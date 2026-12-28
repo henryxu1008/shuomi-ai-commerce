@@ -26,6 +26,10 @@ func validTextTestIdentity(f ai.InvocationRecord) bool {
 		return false
 	}
 	q := p.TextTest
+	if q.TextSnapshot != "" && (q.Owned != nil || q.Ability != "" || f.ProviderID != "openai" ||
+		!ai.ValidRegisteredPlatformTextModel(q.TextSnapshot) || ai.TextTestLimit(f.ProviderID, q.TextSnapshot) != ai.TextTestLimit(f.ProviderID, f.ModelID)) {
+		return false
+	}
 	if e := q.PlatformCommerce; e != nil {
 		if q.Owned != nil || q.Ability != ai.CommerceActionTestAbilityV2 ||
 			f.PolicyVersion != ai.PlatformCommerceActionTestPolicy || f.ProviderID == "openai" && e.Template != "registered-text" ||

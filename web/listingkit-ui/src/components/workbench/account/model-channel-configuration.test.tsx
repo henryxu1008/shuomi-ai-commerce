@@ -2408,3 +2408,43 @@ it("shows no phantom default or candidate for an empty enterprise commerce purpo
  expect(fetch.mock.calls.filter(([,init])=>(init as RequestInit|undefined)?.method==="POST")).toHaveLength(0);
  client.clear();
 });
+
+it("recovers only pending verified platform prices on a writable page and refreshes both reads without testing",async()=>{
+ const {client,result}=prepareLikeNamedModels();
+ const [first,second]=result.channels,model=second.publication.textModels[0].model;
+ const target={model,modelVersion:"first"},connectionId=second.connection.connectionId;
+ let linked=false;
+ const fetch=vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url.endsWith("/platform-prices"))return Response.json({status:"UNCONFIGURED",preview:null,revision:null});
+  if(url.endsWith("/platform-channels"))return Response.json({...result,canWrite:true,textTestAvailable:true,channels:[first,
+   {...second,pendingTextPrices:linked?undefined:[target]}]});
+  if(!url.endsWith("/"+connectionId+"/recover-text-price"))throw Error("unexpected request");
+  linked=true;
+  return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:new Headers(init?.headers).get("Idempotency-Key"),
+   result:{connectionId,...target,credentialRevision:"1",status:"linked"}});
+ });
+ vi.stubGlobal("fetch",fetch);
+ const page=(disabled:boolean,invalid=false)=><QueryClientProvider client={client}><PlatformChannelConfiguration workspace disabled={disabled} scope={scope} member="member"
+  providerRoute={invalid?{location:{step:"unavailable"},go:vi.fn()}:undefined} onSaved={async()=>{}}/></QueryClientProvider>;
+ const {rerender}=render(page(true));
+ await screen.findByRole("button",{name:model+" · 渠道乙"});
+ vi.useFakeTimers();
+ try{
+  await act(async()=>{await vi.advanceTimersByTimeAsync(500)});
+  rerender(page(false,true));
+  expect(screen.getByText(/服务不在当前范围内/)).toBeVisible();
+  await act(async()=>{await vi.advanceTimersByTimeAsync(500)});
+ }finally{vi.useRealTimers()}
+ expect(fetch.mock.calls.every(([url])=>url.endsWith("/platform-prices")||url.endsWith("/platform-channels"))).toBe(true);
+ rerender(page(false));
+ await waitFor(()=>expect(fetch.mock.calls.filter(([url])=>url.endsWith("/platform-channels"))).toHaveLength(2));
+ expect(fetch.mock.calls.filter(([url])=>url.endsWith("/platform-prices"))).toHaveLength(2);
+ const writes=fetch.mock.calls.filter(([url])=>!url.endsWith("/platform-prices")&&!url.endsWith("/platform-channels"));
+ expect(writes).toHaveLength(1);
+ const [url,init]=writes[0];
+ expect(url).toMatch("/platform-channels/"+connectionId+"/recover-text-price");
+ expect(init?.method).toBe("POST");
+ expect(new Headers(init?.headers).get("X-Expected-Member-ID")).toBe("member");
+ expect(JSON.parse(String(init?.body))).toEqual({...target,credentialRevision:"1",expectedMemberId:"member"});
+ client.clear();
+});

@@ -25,6 +25,16 @@ func (r *GormInvocationRecorder) AbilityProof(ctx context.Context, m cred.Metada
 	return r.abilityProof(ctx, m, model, version, policy, project, ability, registration, "")
 }
 
+// PlatformAbilityProof includes only the predecessor established by the caller's
+// paired first-price publications. Each non-text ability has its own request
+// key. Ordinary text instead requires the publication's exact original key.
+func (r *GormInvocationRecorder) PlatformAbilityProof(ctx context.Context, m cred.Metadata, model, version, policy, project, ability string, registration int64, prior string) (ai.InvocationRecord, bool, error) {
+	if m.OrganizationID != cred.PlatformOwner || ability == "" {
+		return ai.InvocationRecord{}, false, ai.ErrInvalidInvocationUsage
+	}
+	return r.abilityProof(ctx, m, model, version, policy, project, ability, registration, prior)
+}
+
 // PlatformTextTestProof considers the exact predecessor independently verified
 // by the first price-link publication. Order before checking success so that a
 // newer failure or pending attempt cannot resurrect the initial receipt.

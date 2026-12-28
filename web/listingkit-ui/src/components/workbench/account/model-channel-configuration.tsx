@@ -17,6 +17,7 @@ import {ModelAbilities,testBudget,useDeferredModelCategories} from "./model-abil
 import {formatImageTokenRates,formatPresetImagePrice} from "@/lib/contracts/model-abilities";
 import {documentedProviderServices} from "@/lib/contracts/provider-services";
 import {PlatformTextTest} from "./platform-text-test";
+import {useTextPriceRecovery} from "./use-text-price-recovery";
 import {PlatformSelectedModelCheck,selectedModelOrigin} from "./platform-selected-model-check";
 import {PlatformAccountWorkspace} from "./platform-account-workspace";
 import {PlatformProviderAccounts} from "./platform-provider-accounts";
@@ -1595,7 +1596,14 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
   if(channels.error)throw channels.error;
  },"platform",imagePurpose?undefined:"尚未满足所选企业的使用条件。请核对参考价、渠道和企业用途。");
  const title=planningImages?"多模态理解":imagePurpose?"生图与图片编辑":textView==="models"?"型号列表":textView==="add"?"选择渠道":"管理平台渠道";
- const blocked=disabled||command.blocked;
+ const [testingOrEditing,setTestingOrEditing]=useState(false);
+ const [editingPreferences,setEditingPreferences]=useState(false);
+ const managingModels=!providerRoute||route?.step==="list"||route?.step==="detail"&&!!row;
+ const recovery=useTextPriceRecovery(scope,member,list.data?.channels,
+  !!list.data?.canWrite&&!disabled&&!command.blocked&&!testingOrEditing&&!editingPreferences&&!list.isError&&!list.isFetching&&
+  managingModels&&!editor&&!addingPrice&&!serviceSetup&&!imagePurpose&&!imageEdit&&textView!=="add",
+  ()=>{void list.refetch();void price.refetch()});
+ const blocked=disabled||command.blocked||recovery.busy;
  const allowAccountManagement=!workspace||!!providerRoute;
  const commandFeedback=<>
   {command.message&&<p role="status">{command.message}</p>}
@@ -1811,7 +1819,7 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
   const origin=selectedModelOrigin(channel,name);
   if(!origin)return "账号或型号已变化，请核对登记。";
   const saved=textRegistrationRows(channel).find(m=>m.model===name);
-  if(!saved?.priceId)return "文本测试通过并自动关联参考价后，可在这里设置开放企业。已通过测试但仍未关联时，请在「参考价格与汇率」核对或联系平台管理员。";
+  if(!saved?.priceId)return recovery.notice(channel,name)??"文本测试通过并自动关联参考价后，可在这里设置开放企业。已通过测试但仍未关联时，请在「参考价格与汇率」核对或联系平台管理员。";
   if(price.isPending||price.isError)return "暂时无法确认参考价，请刷新页面。";
   const current=pricesFor(textPriceTarget(channel,name),readTime).find(p=>p.id===saved.priceId);
   if(!current||!priceSnapshot?.automatic?.some(a=>matchesAutomaticProtocol(channel,a)&&a.connectionId===c.connectionId&&a.model===name&&
@@ -1845,6 +1853,7 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
   if(abilities&&channel.connection.enabled&&channel.connection.keyPresent&&(category!=="text"||!abilities.includes("text"))){
    if(!abilities.includes("text")||category!=="all")return abilityLabel(abilities);
   }
+  if(recovery.notice(channel,model.model))return "文字已通过 · 待关联参考价";
   const status=modelStatus(channel,model);
   if(!separateAbilitySummary(channel)||!channel.connection.enabled||!channel.connection.keyPresent)return status;
   // This list has only text receipts. Media eligibility is intentionally
@@ -2035,7 +2044,7 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
   const terms=textPreset||enterpriseBailian||["bailian-responses-v1","platform-bailian-text-setup-v1","openai-mini-v1","openai-responses-v1"].includes(template)
    ?"测试会请模型回复 OK。"+testBudget(budget,connection.provider)
    :"此账号的接口尚未支持文字测试，检查条件不会发送测试消息。";
-  const step={terms,unavailable:unavailable??(!origin?"账号或型号已变化，请刷新后核对登记。":undefined)};
+  const step={terms,verified:!!recovery.notice(row,name),unavailable:unavailable??(!origin?"账号或型号已变化，请刷新后核对登记。":undefined)};
   const automaticPriceOnly=!!enterpriseScope(row,name);
   const refreshModel=async()=>{
    const [channels,prices]=await Promise.all([list.refetch(),price.refetch()]);
@@ -2049,7 +2058,7 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
    return {direct:false,combined:{origin,step,automaticPriceOnly,refreshModel,legacy}};
   }
   const direct=<><PlatformTextTest key={JSON.stringify([scope,member,id,connection.revision,connection.registration.revision,name,unavailable])} {...props}
-   onVerified={async()=>!!await refreshModel()} model={name} modelVersion={origin?.testVersion??"NONE"}
+   onBusyChange={setTestingOrEditing} onVerified={async()=>!!await refreshModel()} model={name} modelVersion={origin?.testVersion??"NONE"}
    steps={[step]} automaticPriceOnly={automaticPriceOnly}/>{legacy}</>;
   return {direct};
  };
@@ -2057,14 +2066,15 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
   const capabilities=row&&platformAbilities(row,model);
   const mediaOnly=category==="vision"||category==="generation"||category==="editing"||
    !!capabilities?.length&&!capabilities.includes("text");
-  const textDetail=<>{body}{row&&<ModelPurposeEvidence channel={row} model={model}/>}</>;
+  const notice=row&&!enterpriseScope(row,model)&&recovery.notice(row,model);
+  const textDetail=<>{notice&&<p role="status">{notice}</p>}{body}{row&&<ModelPurposeEvidence channel={row} model={model}/>}</>;
   const unavailable=mediaOnly?<>{heading}<p className={styles.modelCard}>当前无法查看此型号的能力详情，请核对账号状态和权限。</p></>:<Fragment key="body">{textDetail}</Fragment>;
   const info=modelTest(model)?.combined;
   if(!info||!row?.textProvider||!connection||!id)return unavailable;
   return <ModelAbilities key={JSON.stringify([scope,member,id,connection.revision,connection.registration?.revision,model])}
    scope={scope} member={member} connectionId={id} owner="platform" revision={connection.revision} category={category}
    currency={row.textProvider.currency} maxCostMicros={row.textProvider.maxCostMicros} provider={connection.provider} model={model} modelVersion={info.origin.testVersion} heading={heading}
-   textStep={info.step} automaticPriceOnly={info.automaticPriceOnly} refreshModel={info.refreshModel}
+   textStep={info.step} onBusyChange={setTestingOrEditing} automaticPriceOnly={info.automaticPriceOnly} refreshModel={info.refreshModel}
    disabled={!!(blocked||disabled||list.isFetching||inlinePriceEditor)}
    renderAccess={selection=><EnterpriseAccessFields {...selection} organizations={organizations}/>}>{textDetail}{info.legacy}</ModelAbilities>;
  }
@@ -2333,7 +2343,7 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
       !origin||!connection.registration?"此型号没有对应当前账号版本的独立登记记录，不能保存能力设置。":disabled?"当前平台设置暂不可修改。":undefined;
      if(unavailable||!origin||!connection.registration)return <PreferencesForm key={name} model={name} unavailable={unavailable}/>;
      const epoch={credentialRevision:connection.revision,registrationRevision:connection.registration.revision,generation:origin.generation??"fixed-mini-v1"};
-     return <PlatformModelPreferencesEditor key={JSON.stringify([id,scope,member,name,origin.source,epoch])} scope={scope} member={member} model={name} connectionId={id} source={origin.source} epoch={epoch}/>;
+     return <PlatformModelPreferencesEditor disabled={recovery.busy} onEditingChange={setEditingPreferences} key={JSON.stringify([id,scope,member,name,origin.source,epoch])} scope={scope} member={member} model={name} connectionId={id} source={origin.source} epoch={epoch}/>;
     }} channels={list.data.channels.map(item=>accountSummary(item.connection))}
     current={accountSummary(connection)} detail={route?.step==="detail"} busy={blocked} headingRef={focusTitle}
     firstUse={created===id||route?.step==="detail"&&route.onboarding?{directoryAvailable:canLoadModels}:undefined}
