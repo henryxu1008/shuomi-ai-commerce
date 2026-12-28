@@ -271,8 +271,8 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 	qualifiedModel, err := shared.QualifyModel(ctx, "B", d.ModelCategoryText, ref)
 	require.NoError(t, err)
 	require.True(t, qualifiedModel.Ready, qualifiedModel.Reason)
-	onlyCombined := t.Name() == combinedOnlyFixture
-	if !onlyCombined {
+	useContentDefault := t.Name() == contentDefaultFixture
+	if !useContentDefault {
 		quote, err := qualifiedModel.TextChoiceToken()
 		require.NoError(t, err)
 		_, err = service.ChooseText(ctx, "B", "admin", uuid.NewString(), d.TextChoiceInput{ExpectedRevision: d.NoRevision, Reference: ref, Quote: quote})
@@ -325,9 +325,9 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 			}
 		}
 	}
-	if onlyCombined {
-		// Real shared configuration with no text default. A lost purpose at
-		// preflight, acceptance, dispatch or generation must break this test.
+	if useContentDefault {
+		// All enabled content purposes inherit the content agent default.
+		// Leave the enterprise text default unset to catch a missing purpose.
 		service.Catalog = singlePublishedPurposeFixture{shared, ref}
 		shared.PurposeEnabled = func(string, aicapability.Operation) bool { return true }
 		for _, op := range purposes {
