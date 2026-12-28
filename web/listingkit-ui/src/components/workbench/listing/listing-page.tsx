@@ -280,7 +280,10 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
   void listSupplyOperations(scope,preparationId,storeId,{after,limit:20},c.signal).then(page=>{
    if(!c.signal.aborted)setHistory({request:historyRequest,page});
   }).catch(e=>{
-   if(!c.signal.aborted)setHistory({request:historyRequest,error:codeOf(e)});
+   if(c.signal.aborted)return;
+   const error=supplyAccessChanged(e)?"请确认登录状态、当前企业和查看权限后刷新。":
+    codeOf(e)==="REVISION_CONFLICT"?"资料或店铺已变化，请刷新核对。":"请刷新后重试。";
+   setHistory({request:historyRequest,error});
   });
   return ()=>c.abort();
  },[historyRequest]);
@@ -450,7 +453,7 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
    </>}
    {!amazonStore?<Card className="space-y-3 p-5"><h2 className="font-semibold">操作进度</h2>
     {!storeId?<p className="text-sm text-muted-foreground">选择目标店铺后，可查看保存的操作历史。</p>:
-     currentHistory?.error?<p role="alert" className="text-sm text-destructive">操作历史读取失败。{errorMessage(currentHistory.error)}</p>:
+     currentHistory?.error?<p role="alert" className="text-sm text-destructive">操作历史读取失败。{currentHistory.error}</p>:
      !currentHistory?.page?<p role="status" className="text-sm text-muted-foreground">正在读取操作历史…</p>:
      currentHistory.page.items.length?<label className="grid gap-2 text-sm">历史操作
       <Select value={operationId} onChange={e=>{setOperationId(e.target.value);setItemAfter(undefined)}}>

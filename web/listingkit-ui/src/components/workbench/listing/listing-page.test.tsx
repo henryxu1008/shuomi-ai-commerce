@@ -48,6 +48,18 @@ it("keeps history pagination on the selected batch and store",async()=>{
  expect(await screen.findByText("当前批次在这家店铺还没有操作记录。")).toBeVisible();
  expect(state.history.mock.calls.map(([,batch,id,q])=>[batch,id,q.after])).toEqual([[prep,store,undefined],[prep,store,source],[prep,store,undefined]]);
 });
+it.each([
+ ["AUTHENTICATION_REQUIRED",401,"登录"],
+ ["ORGANIZATION_CONTEXT_CHANGED",409,"当前企业"],
+ ["HISTORY_NOT_AVAILABLE",503,"刷新"],
+] as const)("gives a safe next step for history errors such as %s",async(code,status,action)=>{
+ state.history.mockRejectedValueOnce(new SupplyAPIError(code,status));
+ render(<ListingPage initialPreparation={prep} initialStore={store} initialStage="review"/>);
+ const alert=await screen.findByText(/操作历史读取失败/);
+ expect(alert).not.toHaveTextContent(code);
+ expect(alert).toHaveTextContent(action);
+ expect(screen.queryByText(/还没有操作记录/)).toBeNull();
+});
 it("keeps pending and failed history distinct from empty results across store changes",async()=>{
  const old=Promise.withResolvers<{items:unknown[]}>();
  state.history.mockReturnValueOnce(old.promise).mockRejectedValueOnce(new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502));
