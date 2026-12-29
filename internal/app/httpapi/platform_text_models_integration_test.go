@@ -109,6 +109,13 @@ func newResponsesFixtureFor(t *testing.T, org string, budgets map[aicapability.O
 	definitions := []qualified.Definition{}
 	for _, purpose := range append([]aicapability.Operation{op}, extraOperations...) {
 		policy := anchor
+		if purpose == aicapability.OperationProductResearchDecision || purpose == aicapability.OperationProductSelectionDecision {
+			// Use a valid direct decision route as the source of the existing
+			// limits. The shared Mini policy does not admit this legacy shape.
+			policy.Profile.AdapterPolicyVersion = governed.DashScopeDeepSeekV41FlashNonThinkingPolicy
+			policy.Profile.ProviderID, policy.Profile.ModelID = "DASHSCOPE", "deepseek-v4.1-flash"
+			policy.Profile.UsageMappingVersion = "cost-usage"
+		}
 		if configured, ok := anchors[purpose]; ok {
 			policy = configured
 		}
@@ -161,9 +168,11 @@ func TestPlatformBailianTextRequiresWorkspaceEvidenceAndConnectionPrice(t *testi
 	ctx, now := context.Background(), time.Now().UTC()
 	chat, intent := aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationAIWorkbenchChatIntent
 	content, skill := aicapability.OperationProductContentDecision, aicapability.OperationAIWorkbenchSkillAuthoring
+	research := aicapability.OperationProductResearchDecision
 	f := newResponsesFixtureWithBudgets(t, map[aicapability.Operation]int64{
-		chat: 3_612_189, content: 9_611_001, intent: 30_000_000, skill: 30_000_000,
-	}, intent, content, skill)
+		research: 0,
+		chat:     3_612_189, content: 9_611_001, intent: 30_000_000, skill: 30_000_000,
+	}, intent, content, skill, research)
 	const (
 		workspace = "https://fixture.cn-beijing.maas.aliyuncs.com"
 		endpoint  = workspace + "/compatible-mode/v1"
@@ -222,7 +231,7 @@ func TestPlatformBailianTextRequiresWorkspaceEvidenceAndConnectionPrice(t *testi
 	evidence := qualified.BailianTextEvidence{
 		StandardResponsesTextEvidence: qualified.StandardResponsesTextEvidence{
 			ConnectionID: connection, CredentialReference: metadata.Reference, Model: model, ServiceTier: "default",
-			Version: "isolated-bailian-v1", Purposes: []aicapability.Operation{chat, intent, content, skill},
+			Version: "isolated-bailian-v1", Purposes: []aicapability.Operation{chat, intent, content, skill, research},
 			MaximumPromptTokens: 8192, MaximumCompletionTokens: 2048,
 		},
 		EndpointDigest: governed.EndpointIdentityDigest(endpoint),
@@ -231,6 +240,7 @@ func TestPlatformBailianTextRequiresWorkspaceEvidenceAndConnectionPrice(t *testi
 			{Operation: intent, MaximumPromptTokens: 8192, MaximumCompletionTokens: 256},
 			{Operation: content, MaximumPromptTokens: 8000, MaximumCompletionTokens: 500},
 			{Operation: skill, MaximumPromptTokens: 8192, MaximumCompletionTokens: 2048},
+			{Operation: research, MaximumPromptTokens: 2000, MaximumCompletionTokens: 400},
 		},
 	}
 	require.NoError(t, qualified.ValidateBailianTextEvidence([]qualified.BailianTextEvidence{evidence}))
@@ -286,6 +296,9 @@ func TestPlatformBailianTextRequiresWorkspaceEvidenceAndConnectionPrice(t *testi
 		require.Equal(t, selected.Price.PriceVersion, route.Profile.CostPricingVersion)
 		require.Equal(t, limit.MaximumPromptTokens, route.Profile.MaximumPromptTokens)
 		require.Equal(t, limit.MaximumCompletionTokens, route.Profile.MaximumCompletionTokens)
+		if limit.Operation == research {
+			require.EqualValues(t, 3_200_000, route.TextPurposeSpendLimits.MaximumMicropoints)
+		}
 	}
 	profileBefore, err := resolver.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: "org-a", Operation: chat})
 	require.NoError(t, err)
@@ -535,7 +548,8 @@ func TestPlatformGRSaiTextSameChannelPublishesTwoModels(t *testing.T) {
 func TestPlatformOfficialResponsesRequiresExactEvidenceAndPrice(t *testing.T) {
 	ctx, now := context.Background(), time.Now().UTC()
 	chat, intent := aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationAIWorkbenchChatIntent
-	f := newResponsesFixture(t, intent)
+	selection := aicapability.OperationProductSelectionDecision
+	f := newResponsesFixtureWithBudgets(t, map[aicapability.Operation]int64{selection: 0}, intent, selection)
 	createInput := map[string]string{"expectedMemberId": f.actor.EffectiveMemberID, "name": "Official fixture", "template": credential.OpenAIResponsesTemplate, "apiKey": "synthetic-direct-key"}
 	f.platform.OpenAIResponsesRegistration = false
 	status, raw := f.request("create", "", uuid.NewString(), createInput)
@@ -581,8 +595,8 @@ func TestPlatformOfficialResponsesRequiresExactEvidenceAndPrice(t *testing.T) {
 		MaximumPromptTokens: 2048, MaximumCompletionTokens: 256}
 	f.platform.OpenAITextEvidence = []qualified.OpenAITextEvidence{evidence}
 	status, raw = publish(model, "official-price", []string{"org-a"})
-	require.Equal(t, http.StatusConflict, status, string(raw), "both active purposes must qualify")
-	evidence.Purposes = append(evidence.Purposes, intent)
+	require.Equal(t, http.StatusConflict, status, string(raw), "all active purposes must qualify")
+	evidence.Purposes = append(evidence.Purposes, intent, selection)
 	evidence.ServiceTier = "priority"
 	require.Error(t, qualified.ValidateOpenAITextEvidence([]qualified.OpenAITextEvidence{evidence}))
 	f.platform.OpenAITextEvidence[0] = evidence
@@ -627,7 +641,7 @@ func TestPlatformOfficialResponsesRequiresExactEvidenceAndPrice(t *testing.T) {
 	require.Empty(t, other.Options)
 	resolver, err := governed.NewManagedOrganizationRouteResolver(f.channels, qualified.SharedTextReader{Service: f.service})
 	require.NoError(t, err)
-	for _, purpose := range []aicapability.Operation{chat, intent} {
+	for _, purpose := range []aicapability.Operation{chat, intent, selection} {
 		route, err := resolver.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: "org-a", Operation: purpose})
 		require.NoError(t, err)
 		require.Equal(t, credential.PlatformOwner, route.CredentialOwner)
@@ -638,6 +652,11 @@ func TestPlatformOfficialResponsesRequiresExactEvidenceAndPrice(t *testing.T) {
 		require.EqualValues(t, 70_000_010, route.Profile.OutputMicrosPerMillion)
 		require.Equal(t, selected.Price.PriceVersion, route.Profile.CostPricingVersion)
 		require.Equal(t, selected.Price.FXVersion, route.Profile.OfficialTariff.FXVersion)
+		if purpose == selection {
+			points, err := selected.Price.ReserveTextMicropoints(2048, 256)
+			require.NoError(t, err)
+			require.Equal(t, points, route.TextPurposeSpendLimits.MaximumMicropoints)
+		}
 	}
 	_, err = f.management.Publish(ctx, credential.PlatformOwner, "platform", connection, uuid.NewString(),
 		credential.ManagementInput{Action: "set-key", ExpectedRevision: metadata.Revision, APIKey: "synthetic-direct-rotated"})

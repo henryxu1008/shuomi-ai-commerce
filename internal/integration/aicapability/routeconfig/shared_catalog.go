@@ -597,9 +597,12 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 				p.OutputMicrosPerMillion = max(p.OutputMicrosPerMillion, out)
 				p.CostPricingVersion = price.PriceVersion
 			}
+			operation := aicapability.Operation(def.Scope.Capability)
+			advisory := operation == aicapability.OperationProductResearchDecision || operation == aicapability.OperationProductSelectionDecision
+			missingPoints := def.MaximumMicropoints < 0 || !advisory && def.MaximumMicropoints == 0
 			if officialResponses {
 				in, out, err := price.ReferenceCNYTextRates()
-				if err != nil || def.MaximumMicropoints <= 0 {
+				if err != nil || missingPoints {
 					q.Reason = "COST_BOUND_MISSING"
 					return q, nil
 				}
@@ -613,7 +616,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 			if bailianResponses {
 				p.Currency, p.CostPricingVersion = "CNY", price.PriceVersion
 				p.InputMicrosPerMillion, p.OutputMicrosPerMillion = price.Rates.InputText, price.Rates.OutputText
-				if def.MaximumMicropoints <= 0 || !governed.ValidRouteProfile(p, aicapability.Operation(def.Scope.Capability)) {
+				if missingPoints || !governed.ValidRouteProfile(p, operation) {
 					q.Reason = "COST_BOUND_MISSING"
 					return q, nil
 				}
@@ -631,7 +634,6 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 				q.Reason = "COST_BOUND_MISSING"
 				return q, nil
 			}
-			operation := aicapability.Operation(def.Scope.Capability)
 			if operation == aicapability.OperationProductImagePlanning && resolved.owner != credential.PlatformOwner {
 				q.Reason = "CONSUMER_NOT_QUALIFIED"
 				return q, nil
@@ -672,23 +674,30 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 				q.Reason = "COST_BOUND_MISSING"
 				return q, nil
 			}
-			advisory := def.Scope.Capability == string(aicapability.OperationProductResearchDecision) || def.Scope.Capability == string(aicapability.OperationProductSelectionDecision)
-			if price.IsReferenceEstimate() && advisory && def.MaximumMicropoints == 0 {
-				q.Reason = "POINT_BUDGET_MISSING"
-				return q, nil
-			}
-			if def.MaximumMicropoints > 0 {
+			if advisory {
+				if price.IsReferenceEstimate() && def.MaximumMicropoints == 0 && !directDecisionReferenceFits(p, costLimit) {
+					q.Reason = "COST_BOUND_MISSING"
+					return q, nil
+				}
+				points, reason := decisionReservation(p, aicapability.TextPurposeSpendLimits{
+					MaximumCostMicros: costLimit, MaximumMicropoints: def.MaximumMicropoints,
+				})
+				if reason != "" {
+					q.Reason = reason
+					return q, nil
+				}
+				def.MaximumMicropoints = points
+			} else if def.MaximumMicropoints > 0 {
 				points, err := price.ReserveTextMicropoints(p.MaximumPromptTokens, p.MaximumCompletionTokens)
 				if err != nil || !dynamicPurpose && points > def.MaximumMicropoints {
 					q.Reason = "POINT_BUDGET_EXCEEDED"
 					return q, nil
 				}
 			}
-			if paidBailian || dynamicPurpose || resolved.fixedMiniPurposes && operation == aicapability.OperationAIWorkbenchChatPlan ||
+			if advisory || paidBailian || dynamicPurpose || resolved.fixedMiniPurposes && operation == aicapability.OperationAIWorkbenchChatPlan ||
 				bailianResponses && operation == aicapability.OperationProductContentDecision &&
 					def.Text.TextCapacity.UsesEstimate() {
-				// Retain the existing configured ceiling for the scoped Chat
-				// verification. This does not change ordinary category admission.
+				// Carry only this operation’s spending bounds to the reader.
 				if q.TextPurposeSpendLimits == nil {
 					q.TextPurposeSpendLimits = make(map[string]aicapability.TextPurposeSpendLimits)
 				}

@@ -281,7 +281,23 @@ func TestDeepSeekReferenceAdmissionUsesFrozenReferenceAndCurrentCredentials(t *t
 		q, err = shared.QualifyModel(context.Background(), "org", d.ModelCategoryText, ref)
 		require.NoError(t, err)
 		require.False(t, q.Ready)
-		require.Equal(t, "POINT_BUDGET_MISSING", q.Reason)
+		require.Equal(t, "COST_BOUND_MISSING", q.Reason, "the independent retail quote exceeds the channel's amount ceiling")
+		entry.MaximumCostMicros = 1000
+		definitions[ref.ID] = entry
+		q, err = shared.QualifyModel(context.Background(), "org", d.ModelCategoryText, ref)
+		require.NoError(t, err)
+		require.True(t, q.Ready, q.Reason)
+		automatic := q.TextPurposeSpendLimits[scope.Capability]
+		require.EqualValues(t, 100000, automatic.MaximumMicropoints)
+		require.EqualValues(t, 1000, automatic.MaximumCostMicros)
+		require.Zero(t, definitions[ref.ID].MaximumMicropoints, "a quote must not edit configuration")
+		entry.MaximumCostMicros = 999
+		definitions[ref.ID] = entry
+		q, err = shared.QualifyModel(context.Background(), "org", d.ModelCategoryText, ref)
+		require.NoError(t, err)
+		require.False(t, q.Ready)
+		require.Equal(t, "COST_BOUND_MISSING", q.Reason)
+		entry.MaximumCostMicros = 100
 		require.NoError(t, json.Unmarshal([]byte(`{"maximumMicropoints":100000}`), &entry))
 		definitions[ref.ID] = entry
 		q, err = shared.QualifyModel(context.Background(), "org", d.ModelCategoryText, ref)

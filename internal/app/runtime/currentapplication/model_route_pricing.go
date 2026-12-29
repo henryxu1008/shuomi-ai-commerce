@@ -355,7 +355,17 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 			if p.PromptVersion != a.PromptVersion || p.OutputSchemaVersion != a.OutputSchemaVersion || p.Currency != a.Currency || p.MaximumInputBytes > a.MaximumInputBytes || p.MaximumOutputBytes > a.MaximumOutputBytes || p.MaximumPromptTokens > a.MaximumPromptTokens || p.MaximumCompletionTokens > a.MaximumCompletionTokens || p.DeadlineBound > a.DeadlineBound {
 				return nil, invalid
 			}
-			def.MaximumCostMicros = c.modelRouteCostCeiling(def.Scope.Capability)
+			ceiling := c.modelRouteCostCeiling(def.Scope.Capability)
+			switch aicapability.Operation(def.Scope.Capability) {
+			case aicapability.OperationProductResearchDecision, aicapability.OperationProductSelectionDecision:
+				if def.MaximumCostMicros < 0 {
+					return nil, invalid
+				}
+				if def.MaximumCostMicros > 0 {
+					ceiling = min(ceiling, def.MaximumCostMicros)
+				}
+			}
+			def.MaximumCostMicros = ceiling
 		}
 		enriched := false
 		if def.Text != nil {

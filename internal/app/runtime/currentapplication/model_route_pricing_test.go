@@ -78,6 +78,41 @@ func TestManagedSelectionKeepsExistingHalfRunCostCeiling(t *testing.T) {
 	require.True(t, found)
 }
 
+func TestDecisionBindingsKeepTighterCostCeilings(t *testing.T) {
+	for _, op := range []aicapability.Operation{aicapability.OperationProductResearchDecision, aicapability.OperationProductSelectionDecision} {
+		t.Run(string(op), func(t *testing.T) {
+			c := agentRuntimeConfig()
+			c.ProductCollections = true
+			writer := c.ProductAgent.Database
+			writer.User, writer.MaxConnections = "model_route_config_writer", 2
+			p := c.ProductAgent.TextPolicies["org"]
+			c.ProductAgent.TextPolicies = nil
+			if op == aicapability.OperationProductResearchDecision {
+				c.MarketResearch = &ResearchConfig{}
+				p.Profile.PromptVersion, p.Profile.OutputSchemaVersion = agentconfig.ResearchPromptVersion, agentconfig.ResearchActionVersion
+				c.ProductAgent.ResearchTextPolicies = map[string]governed.RoutePolicy{"org": p}
+			} else {
+				p.Profile.PromptVersion, p.Profile.OutputSchemaVersion = agentconfig.SelectionPromptVersion, agentconfig.SelectionActionVersion
+				c.ProductAgent.SelectionTextPolicies = map[string]governed.RoutePolicy{"org": p}
+			}
+			binding := qualified.Definition{Scope: d.Scope{OrganizationID: "org", Capability: string(op)}, Text: &p, MaximumMicropoints: 12345}
+			c.ModelRoutePricing = &ModelRoutePricingConfig{Writer: &writer, Bindings: []qualified.Definition{binding}}
+			half := c.ProductAgent.CostMicros / 2
+			for _, tc := range []struct{ declared, want int64 }{{0, half}, {half + 1, half}, {half - 1, half - 1}} {
+				c.ModelRoutePricing.Bindings[0].MaximumCostMicros = tc.declared
+				defs, err := c.modelRouteDefinitions()
+				require.NoError(t, err)
+				require.Len(t, defs, 1)
+				require.Equal(t, tc.want, defs[0].MaximumCostMicros)
+				require.Equal(t, binding.MaximumMicropoints, defs[0].MaximumMicropoints)
+			}
+			c.ModelRoutePricing.Bindings[0].MaximumCostMicros = -1
+			_, err := c.modelRouteDefinitions()
+			require.Error(t, err)
+		})
+	}
+}
+
 func TestResearchAdmissionDescriptorUsesSharedPriceAtExecution(t *testing.T) {
 	c := agentRuntimeConfig()
 	c.ProductCollections = true
