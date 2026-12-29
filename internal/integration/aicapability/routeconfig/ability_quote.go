@@ -83,7 +83,7 @@ func (p *TextTests) abilityQuote(t textTestTarget, key string, r testrates.Obser
 		q.id = ai.ScopedCommandID("oaip-offer-", version, op.Organization, op.Actor, string(raw))
 		return q, ""
 	}
-	if !cfg.UnifiedText || t.preset || !ValidMediaAbility(t.ability) {
+	if !cfg.UnifiedText || t.preset && t.ability != "vision" || !ValidMediaAbility(t.ability) {
 		return q, "unsupported-protocol"
 	}
 	switch m.Provider {
@@ -97,7 +97,14 @@ func (p *TextTests) abilityQuote(t textTestTarget, key string, r testrates.Obser
 			return q, "unsupported-protocol"
 		}
 	default:
-		return q, "unsupported-protocol"
+		profile, ok := providerpreset.PlatformTextProfile(m.Channel)
+		if !ok || !t.preset || t.ability != "vision" || !profile.SupportsVision() || profile.BillingService != m.Provider || profile.BaseURL() != base {
+			return q, "unsupported-protocol"
+		}
+		if !r.VisionInput {
+			return q, "price-missing"
+		}
+		q.currency = profile.Currency
 	}
 	if t.openAIImageTest() {
 		// Tests spend only the provider's USD. FX applies to point settlement.
@@ -118,7 +125,10 @@ func (p *TextTests) abilityQuote(t textTestTarget, key string, r testrates.Obser
 	} else if r.ImageCandidate || r.ImageTokens != (testrates.ImageTokenRate{}) {
 		return q, "price-missing"
 	} else if t.ability == "vision" {
-		q.input, q.output = 4096, 32
+		q.input, q.output = ai.VisionProbeInput(m.Provider, r.Input, r.Output), 32
+		if q.input == 0 {
+			return q, "over-limit"
+		}
 		if m.Provider == "bailian" {
 			q.output += ai.BailianPlainChatVerificationOutputTolerance
 		}

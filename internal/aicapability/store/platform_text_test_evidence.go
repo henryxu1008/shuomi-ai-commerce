@@ -97,7 +97,7 @@ func validTextTestIdentity(f ai.InvocationRecord) bool {
 			q.InputMicros == 0 && q.OutputMicros == 0 && q.CachedMicros == 0 && q.CachedTokens == 0 &&
 			q.ImageMicros > 0 && q.ImageMicros == q.WorstMicros && q.WorstMicros <= limit && !q.ReplyOK
 	}
-	if q.ImageMicros != 0 || q.Ability == "vision" && f.ProviderID != "openai" && f.ProviderID != "bailian" {
+	if q.ImageMicros != 0 {
 		return false
 	}
 	worst, ok := ai.TextTestCost(f.MaximumPromptTokens, f.MaximumCompletionTokens, 0, q.InputMicros, q.OutputMicros, q.CachedMicros)
@@ -114,7 +114,7 @@ func validTextTestIdentity(f ai.InvocationRecord) bool {
 			return false
 		}
 		if q.Ability == "vision" {
-			return f.MaximumPromptTokens == 4096 && f.MaximumCompletionTokens == 32
+			return f.MaximumPromptTokens > 0 && f.MaximumPromptTokens == ai.VisionProbeInput(f.ProviderID, q.InputMicros, q.OutputMicros) && f.MaximumCompletionTokens == 32
 		}
 		if protocol, ok := ai.CommerceProtocolForAbility(q.Ability); ok {
 			return (q.PlatformCommerce != nil || q.Owned != nil && f.PolicyVersion == protocol.TestPolicy) &&
@@ -126,6 +126,10 @@ func validTextTestIdentity(f ai.InvocationRecord) bool {
 		return f.Currency == "CNY" && f.MaximumPromptTokens == 4096 && f.MaximumCompletionTokens == 32+ai.BailianPlainChatVerificationOutputTolerance && q.InputCount == 0
 	}
 	profile, known := providerpreset.PlatformTextService(f.ProviderID)
+	if q.Ability == "vision" {
+		return known && profile.SupportsVision() && f.Currency == profile.Currency && p.EndpointSHA == verificationSchemaDigest(profile.BaseURL()) &&
+			f.MaximumPromptTokens == ai.VisionProbeInput(f.ProviderID, q.InputMicros, q.OutputMicros) && f.MaximumCompletionTokens == 32 && q.InputCount == 0
+	}
 	return known && f.Currency == profile.Currency && p.EndpointSHA == verificationSchemaDigest(profile.BaseURL()) &&
 		f.MaximumPromptTokens == 1024 && f.MaximumCompletionTokens >= 16 && f.MaximumCompletionTokens <= 192 && q.InputCount == 0
 }

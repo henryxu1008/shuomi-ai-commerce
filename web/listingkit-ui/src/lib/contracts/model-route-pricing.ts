@@ -49,7 +49,8 @@ export const purposeModelOption=modelOptionFields.refine(v=>matchesOptionPrice(v
  (!v.plainChatReady||v.category==="text"&&v.ready&&!!v.billingMode)&&
  (!v.configurationOnly||v.category==="text"&&v.ready&&v.source==="enterprise"&&v.billingMode==="usage_only"&&!v.price&&!v.plainChatReady));
 export const modelOption=purposeModelOption.refine(v=>!v.configurationOnly);
-const preview=z.strictObject({ready:z.boolean(),models:z.array(modelOption).max(3)}).refine(v=>v.ready===(v.models.length===3&&v.models.every(m=>m.ready))&&new Set(v.models.map(m=>m.category)).size===v.models.length);
+const defaultOption=modelOption.safeExtend({sourceVersion:routeFact.optional()});
+const preview=z.strictObject({ready:z.boolean(),models:z.array(defaultOption).max(3)}).refine(v=>v.ready===(v.models.length===3&&v.models.every(m=>m.ready))&&new Set(v.models.map(m=>m.category)).size===v.models.length);
 const date=z.iso.datetime({offset:true}).refine(value=>!/\.\d{10}/.test(value));
 const interval={sourceUrl:z.url().max(2048),verifiedAt:date,effectiveFrom:date,effectiveUntil:date};
 const referenceImageEstimate=z.strictObject({inputTokens:z.number().int().min(1).max(2**30),outputTokens:z.number().int().min(1).max(2**30),operationScope:z.literal("product-image-effects-v1"),size:z.literal("1024x1024"),quality:z.literal("auto"),allowAutoSize:z.literal(true),maximumPromptBytes:z.number().int().min(1).max(65536),maximumReferenceImages:z.number().int().min(1).max(16),maximumReferenceBytes:z.number().int().min(1).max(64*1024*1024),maximumReferencePixels:z.number().int().min(1).max(2**30)});
@@ -92,22 +93,41 @@ export function categorySelection(selection:z.infer<typeof storedChoices>):z.inf
  delete result.modelPurposes;
  return result;
 }
-export const routeInput=z.strictObject({expectedRevision:routeFact,selection:choices});
+const visionQuote=z.string().regex(/^[0-9a-f]{64}$/);
+export function dynamicVision(ref?:ModelOption["reference"]){
+ return !!ref&&(ref.id.startsWith("um-vision-")||ref.id.startsWith("vision-"))&&ref.version.startsWith("vision-v1-uc-");
+}
+export function availableVisionQuote(option?:ModelOption){
+ if(!option?.ready||option.category!=="multimodal"||!dynamicVision(option.reference))return;
+ const own=option.reference.id.startsWith("um-vision-");
+ if(own?option.source!=="enterprise"||option.billingMode!=="usage_only"||!option.sourceVersion:
+   option.source!=="platform"||option.billingMode!=="platform_points")return;
+ return visionQuote.safeParse(option.quote).data;
+}
+export const routeInput=z.strictObject({expectedRevision:routeFact,selection:choices,visionQuote:visionQuote.optional()})
+ .refine(input=>!input.visionQuote||dynamicVision(input.selection.multimodal));
 const routePayload=z.strictObject({bindingId:z.literal(""),credentialVersion:z.literal(""),rates:z.strictObject({}),sharedModels:storedChoices.optional(),imagePurposeCommand:imageModelPurpose.optional(),modelPurposeCommand:modelPurpose.optional(),platformPrices:priceSnapshot.optional()}).refine(p=>!!p.sharedModels!==!!p.platformPrices);
 const routeScope=z.strictObject({organizationId:routeFact,capability:z.enum(["ai.models.enterprise","ai.models.official-prices"])});
 const routeRevision=z.strictObject({id:routeFact,scope:routeScope,parent:routeFact,schemaVersion:z.literal(1),payload:routePayload,digest:routeFact,actorId:routeFact,publishedAt:date,key:routeFact});
 export const routeCurrent=z.strictObject({status:z.enum(["READY","NEEDS_CONFIGURATION","UNCONFIGURED"]),revision:routeRevision.nullable(),preview:preview.nullable(),textChoiceEnabled:z.literal(true).optional(),imagePurposeChoiceEnabled:z.literal(true).optional(),modelPurposesEnabled:z.literal(true).optional(),imageDefaultsEnabled:z.literal(true).optional(),registeredChatEnabled:z.literal(true).optional(),platformPriceWriteAllowed:z.boolean().optional()});
-export const routeOptions=z.strictObject({organizationId:routeFact,channels:z.array(routeFact).min(1).max(128),models:z.array(modelOption).max(256)});
+export const routeOptions=z.strictObject({organizationId:routeFact,channels:z.array(routeFact).min(1).max(128),models:z.array(defaultOption).max(256)});
 export const routeReceipt=z.strictObject({receipt:routeRevision});
 export const routePreview=z.strictObject({selection:choices,expectedRevision:routeFact,preview});
+export function matchesRoutePreview(input:RouteInput,result:z.infer<typeof routePreview>){
+ if(result.expectedRevision!==input.expectedRevision||JSON.stringify(result.selection)!==JSON.stringify(input.selection))return false;
+ if(!input.visionQuote)return true;
+ const target=input.selection.multimodal;
+ const model=result.preview.models.find(m=>m.category==="multimodal");
+ return !!model&&model.reference.id===target?.id&&model.reference.version===target.version&&availableVisionQuote(model)===input.visionQuote;
+}
 export const pricePreview=z.strictObject({expectedRevision:routeFact,snapshot:priceSnapshot});
 export const routeHistory=z.strictObject({revisions:z.array(routeRevision).max(50),nextCursor:z.union([routeFact,z.literal("")])});
 export const routeCapabilities=z.strictObject({organizationId:routeFact,unitVersion:aiPointUnit,available:z.boolean(),canMaintainPrices:z.boolean()});
 export type RouteRevision=z.infer<typeof routeRevision>;
 export type RouteInput=z.infer<typeof routeInput>;
-export type ModelOption=z.infer<typeof modelOption>;
+export type ModelOption=z.infer<typeof defaultOption>;
 export type PriceInput=z.infer<typeof priceInput>;
-export const modelLabels={text:"文本模型","image-generation":"商品图片模型",multimodal:"多模态理解模型"} as const;
+export const modelLabels={text:"文本模型","image-generation":"商品图片模型",multimodal:"图片理解模型"} as const;
 const channelLabels=new Map([
  ["openai-direct","OpenAI 官方"],
  ["openai-compatible","OpenAI 兼容渠道"],

@@ -1538,9 +1538,31 @@ it.each([false,true])("keeps an unregistered vision preset separate from the Cha
  if(specified)expect(screen.getByText(a.model)).toBeVisible();
  else expect(screen.queryByText(a.model)).toBeNull();
  await user.click(open);
- const follow=await screen.findByRole("radio",{name:/跟随企业设置/});
+ const follow=await screen.findByRole("radio",{name:/跟随企业图片理解模型/});
  expect(follow).toHaveAccessibleName(/尚无可用的默认模型/);
  expect(follow).not.toHaveAccessibleName(/来源待确认|gpt-5/);
+ client.clear();
+});
+
+it("identifies the vision default for inherited business rows and leaves an explicit Chat choice untouched",async()=>{
+ const client=prepare();
+ const owned={...b,model:"team-vision",category:"multimodal",source:"enterprise",billingMode:"usage_only"};
+ const platform={...a,category:"multimodal",billingMode:"platform_points",price:sharedMini.price};
+ const rows=[
+  {purpose:"aiworkbench_chat_image_question",category:"multimodal",specified:true,current:owned,default:platform},
+  {purpose:"product.image.analysis",category:"multimodal",specified:false,current:platform,default:platform},
+  {purpose:"product.own.intake.generate",category:"multimodal",specified:false,current:{...platform,ready:false,reason:"POINT_BUDGET_EXCEEDED"},default:platform},
+ ];
+ vi.stubGlobal("fetch",vi.fn(async()=>Response.json({organizationId:scope.organizationId,view:{revision:"r1",rows,options:[]}})));
+ render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} presentation="workspace" onSaved={async()=>{}}/></QueryClientProvider>);
+ const chat=await screen.findByRole("region",{name:"Chat 图片提问"});
+ expect(chat).toHaveTextContent("单独指定");
+ expect(chat).toHaveTextContent("team-vision");
+ const analysis=screen.getByRole("region",{name:"分析商品图片"});
+ expect(analysis).toHaveTextContent("跟随企业图片理解模型");
+ expect(analysis).toHaveTextContent("从企业的硕米点数扣除");
+ const intake=screen.getByRole("region",{name:"自有商品录入"});
+ expect(intake).toHaveTextContent("超出当前点数上限");
  client.clear();
 });
 

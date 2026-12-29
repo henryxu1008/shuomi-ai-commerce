@@ -488,6 +488,33 @@ it("skips current text across categories and checks only pending vision with the
  expect(t.calls[1].body).toMatchObject({ability:"vision"});
 });
 
+it("opens verified vision for just the chosen enterprise without granting text or retesting",async()=>{
+ const t=enterpriseOpenAI("account");
+ Object.assign(t.row,{textProvider:{currency:"USD",maxCostMicros:10000}});
+ const old=t.fetch.getMockImplementation()!;
+ let published=false;
+ const view=()=>Response.json({...imageScope,...t.target,availableOrganizations:[tenant],revision:published?"saved":"NONE",text:false,
+  abilities:[{ability:"vision",verified:true,proof:"verified-vision",organizations:published?[tenant]:[],currency:"USD",inputText:1000000,outputText:4500000}]});
+ t.fetch.mockImplementation(async(url,init={})=>{
+  if(url.includes("/abilities?")&&url.includes(t.model))return view();
+  if(url.endsWith("/abilities/publish")){
+   expect(JSON.parse(String(init.body))).toEqual({ability:"vision",model:t.model,expectedMemberId:member,expectedRevision:"NONE",
+    expectedProof:"verified-vision",expectedModelVersion:t.target.modelVersion,expectedCredentialRevision:t.target.credentialRevision,organizations:[tenant]});
+   published=true;
+   return view();
+  }
+  return old(url,init);
+ });
+ t.mount();await t.select();
+ await t.user.click(await screen.findByRole("button",{name:/看图理解.*设置开放企业/}));
+ await t.user.click(screen.getByRole("checkbox",{name:new RegExp(tenant)}));
+ await t.user.click(screen.getByRole("button",{name:"保存开放范围"}));
+ expect(await screen.findByRole("button",{name:/看图理解.*调整开放企业/})).toBeVisible();
+ expect(await screen.findByText(/已开放的企业.*图片理解.*选用/)).toBeVisible();
+ expect(t.calls).toEqual([]);
+ expect(published).toBe(true);
+});
+
 it("allows an explicit image test with missing platform FX, but stops both abilities after a billed overrun",async()=>{
  const t=enterpriseOpenAI("account");
  Object.assign(t.row,{textProvider:{currency:"USD",maxCostMicros:10000}});

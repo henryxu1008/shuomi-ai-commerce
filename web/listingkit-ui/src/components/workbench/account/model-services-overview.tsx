@@ -18,7 +18,7 @@ import styles from "./model-route-pricing.module.css";
 
 const labels = {
   text: "企业默认文本模型",
-  multimodal: "图片分析模型",
+  multimodal: "图片理解模型",
   "image-generation": "商品图片模型",
 };
 const categoryOrder = ["text", "multimodal", "image-generation"] as const;
@@ -84,7 +84,7 @@ export function ModelServicesOverview({ current, checking, chat, credentials, pl
   });
   if(workspace)return <WorkspaceOverview {...{workspace, current, checking, chat, credentials, platformPricesHref, disabled, onRefresh, rows}}/>;
   if(compact)return <section className={styles.prototypeDefaults} data-paired={imageDefaults||undefined} aria-label="企业默认模型" role="region">{rows.map(({category,model,qualification})=>{
-    const content=<><span>企业默认 · {category==="text"?"文本模型":category==="multimodal"?"图片理解":"商品图片"}<PencilLine size={15} aria-hidden="true"/></span>
+    const content=<><span>{category==="multimodal"?"图片理解":category==="text"?"企业默认 · 文本模型":"企业默认 · 商品图片"}<PencilLine size={15} aria-hidden="true"/></span>
      {model?<><ModelName model={model}> · {serviceSourceLabel(model.source)}</ModelName>
       <small>{model.ready?businessFeeLabel(model):qualification}</small></>:<strong>{qualification}</strong>}</>;
     if(defaultEditor)return <Fragment key={category}>{defaultEditor.render(category,content)}</Fragment>;

@@ -788,7 +788,9 @@ func (p *TextTests) send(ctx context.Context, t textTestTarget, q textTestQuote,
 				count, why := governed.CountPlatformTestInput(ctx, q.wire, secret.APIKey, pass, p.transport)
 				if why != "" {
 					reason = why
-				} else if pass(ctx) {
+				} else if count > q.input {
+					reason = "input-count-exceeded"
+				} else if count > 0 && pass(ctx) {
 					err := p.ledger.CommitTextTestCount(ctx, *f, count, pass)
 					switch {
 					case err == nil:

@@ -214,7 +214,7 @@ func bindBailianCost(p *ai.ModelProfile, rows []d.PublishedFXRate, now time.Time
 	if p.AdapterPolicyVersion == ai.PlatformPresetTextPolicy {
 		return fx, p.PlatformPresetText()
 	}
-	if p.AdapterPolicyVersion == ai.SharedChatVisionPolicy {
+	if ai.SharedVisionPolicy(p.AdapterPolicyVersion) {
 		return fx, true
 	}
 	return fx, p.PlatformBailianText()

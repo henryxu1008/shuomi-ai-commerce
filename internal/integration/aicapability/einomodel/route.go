@@ -239,17 +239,18 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 	if !credential.ValidID(policy.Profile.ConnectionID) || !strings.HasPrefix(policy.AdmittedCredentialVersion, "channel-credential-v1:") {
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
-	sharedVision := policy.Profile.AdapterPolicyVersion == aicapability.SharedChatVisionPolicy
-	if sharedVision && (r.current == nil || input.Operation != aicapability.OperationAIWorkbenchChatImages || !policy.Profile.SharedChatVision() ||
+	sharedVision := aicapability.SharedVisionPolicy(policy.Profile.AdapterPolicyVersion)
+	if sharedVision && (r.current == nil || !ValidRouteProfile(policy.Profile, input.Operation) ||
 		policy.PlatformTextOrganization != input.OrganizationID || !credential.ValidID(input.OrganizationID) || input.OrganizationID == credential.PlatformOwner ||
 		policy.AdmittedCredentialVersion != policy.Profile.CredentialVersion || policy.AdmittedEndpointIdentityDigest != policy.Profile.EndpointIdentityDigest ||
 		policy.Profile.BillingMode == aicapability.ModelUsageOnly && (policy.CredentialOwner != "" || policy.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{})) ||
-		policy.Profile.BillingMode == aicapability.ModelPlatformPoints && (policy.CredentialOwner != credential.PlatformOwner || policy.TextPurposeSpendLimits.MaximumCostMicros <= 0 || policy.TextPurposeSpendLimits.MaximumMicropoints <= 0)) {
+		policy.Profile.BillingMode == aicapability.ModelPlatformPoints && (policy.CredentialOwner != credential.PlatformOwner || policy.TextPurposeSpendLimits.MaximumCostMicros <= 0 || policy.TextPurposeSpendLimits.MaximumMicropoints < 0 ||
+			policy.Profile.AdapterPolicyVersion == aicapability.SharedProductVisionPolicy && policy.TextPurposeSpendLimits.MaximumMicropoints == 0)) {
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
 	platformBailian := policy.Profile.AdapterPolicyVersion == aicapability.PlatformBailianTextPolicy || sharedVision && policy.Profile.ProviderID == "bailian"
 	platformOpenAI := policy.Profile.AdapterPolicyVersion == aicapability.PlatformOpenAITextPolicy
-	platformPreset := policy.Profile.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy
+	platformPreset := policy.Profile.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy || sharedVision && policy.Profile.ProviderID != "openai" && !platformBailian
 	ownedText := policy.Profile.OwnedEnterpriseText()
 	if policy.Profile.PlatformTextPolicy() && (r.current == nil ||
 		ownedText && (policy.CredentialOwner != "" || policy.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{})) ||
@@ -565,8 +566,8 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 		return operation == aicapability.OperationCommerceGoalDecision && p.CommerceDecisionShape() && p.ValidateShape() == nil && credential.IsRegisteredConnection(p.ConnectionID) &&
 			(p.AdapterPolicyVersion != aicapability.PlatformPresetTextPolicy || validPresetAdapter(AdapterKind(p.AdapterKind), p.ProviderID, p.ModelID))
 	}
-	if p.AdapterPolicyVersion == aicapability.SharedChatVisionPolicy {
-		return operation == aicapability.OperationAIWorkbenchChatImages && p.SharedChatVision()
+	if aicapability.SharedVisionPolicy(p.AdapterPolicyVersion) {
+		return aicapability.VisionPurpose(p.PromptVersion, p.OutputSchemaVersion) == operation && (p.SharedChatVision() || p.SharedProductVision()) && validFixedAdapterPolicy(AdapterKind(p.AdapterKind), p.ProviderID, p.ModelID, p.AdapterPolicyVersion)
 	}
 	if p.UsesSharedMiniPolicy() && (operation == aicapability.OperationProductAgentDecision || p.HasProductTitleVersion()) {
 		return operation == aicapability.OperationProductAgentDecision && p.SharedProductTitleShape()
@@ -756,7 +757,7 @@ func platformMiniUSD(p aicapability.ModelProfile) bool {
 }
 
 func ValidRouteProfile(p aicapability.ModelProfile, operation aicapability.Operation) bool {
-	if p.AdapterPolicyVersion == aicapability.SharedChatVisionPolicy {
+	if aicapability.SharedVisionPolicy(p.AdapterPolicyVersion) {
 		return ValidRouteShape(p, operation)
 	}
 	if operation == aicapability.OperationProductAgentDecision && p.UsesSharedMiniPolicy() {

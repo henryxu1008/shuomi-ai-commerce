@@ -10,13 +10,18 @@ import (
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	"github.com/stretchr/testify/require"
 )
 
 func TestSharedVisionActualGuardedWireAndPayer(t *testing.T) {
 	for _, provider := range []string{"openai", "bailian"} {
-		for _, owner := range []string{cred.PlatformOwner, ""} {
-			t.Run(provider+"-"+owner, func(t *testing.T) {
+		for _, tc := range []struct {
+			op    ai.Operation
+			owner string
+		}{{ai.OperationAIWorkbenchChatImages, cred.PlatformOwner}, {ai.OperationAIWorkbenchChatImages, ""}, {ai.OperationOwnProductIntake, cred.PlatformOwner}, {ai.OperationProductImageAnalysis, cred.PlatformOwner}} {
+			owner := tc.owner
+			t.Run(provider+"-"+owner+"-"+string(tc.op), func(t *testing.T) {
 				in := chatImageExecutionInput(t)
 				in.Images, in.ImageContents = in.Images[:1], in.ImageContents[:1]
 				p := &in.Profile
@@ -33,6 +38,7 @@ func TestSharedVisionActualGuardedWireAndPayer(t *testing.T) {
 					p.EndpointIdentityDigest = endpointDigest(endpoint)
 					p.OfficialTariff.Model, p.OfficialTariff.WireModel, p.VisionSnapshot = p.ModelID, "", ""
 					p.OfficialTariff.Rates.CachedInputText = 0
+					p.OfficialTariff.Channel = providerpreset.PlatformBailianTextSetup
 					p.UsageMappingVersion, p.OfficialTariff.UsageVersion, p.OfficialTariff.Currency = ai.ReferenceTextTotalsV1, ai.ReferenceTextTotalsV1, "CNY"
 				}
 				in.TaskBudget = ai.TextTaskBudget{Tokens: 12000, CostMicros: 100000, ModelCalls: 1, Currency: "USD"}
@@ -48,6 +54,29 @@ func TestSharedVisionActualGuardedWireAndPayer(t *testing.T) {
 					}
 					in.TaskBudget.CostMicros, in.TaskBudget.Currency, in.Budget.CostMicrosRemaining, in.Budget.PointsRemaining = 0, "", 0, 0
 				}
+				data := in.ImageContents[0]
+				product := tc.op != ai.OperationAIWorkbenchChatImages
+				if product {
+					in.Operation, in.AgentRunID = tc.op, "run"
+					in.Image, in.ImageContent = &in.Images[0], data
+					in.Images, in.ImageContents = nil, nil
+					in.TaskBudget, in.Budget = ai.TextTaskBudget{}, ai.TextBudgetRequest{}
+					p.AdapterPolicyVersion = ai.SharedProductVisionPolicy
+					p.Currency, p.MaximumInputBytes = "CNY", 1<<20
+					p.PromptVersion, p.OutputSchemaVersion = ai.ImageAnalysisPrompt, ai.ImageAnalysisResult
+					if tc.op == ai.OperationOwnProductIntake {
+						p.PromptVersion, p.OutputSchemaVersion = ai.OwnIntakeImagePrompt, ai.OwnIntakeImageResult
+					}
+					noImage := in
+					noImage.Image, noImage.ImageContent = nil, nil
+					_, err := ai.QuoteText(noImage)
+					require.Error(t, err)
+				}
+				if owner == cred.PlatformOwner {
+					wrong := *p
+					wrong.OfficialTariff.Channel = "other"
+					require.False(t, ValidRouteProfile(wrong, in.Operation))
+				}
 				q, err := ai.QuoteText(in)
 				require.NoError(t, err)
 				l := &recordingLedger{}
@@ -56,7 +85,7 @@ func TestSharedVisionActualGuardedWireAndPayer(t *testing.T) {
 					sends++
 					body, err := io.ReadAll(req.Body)
 					require.NoError(t, err)
-					require.Contains(t, string(body), base64.StdEncoding.EncodeToString(in.ImageContents[0]))
+					require.Contains(t, string(body), base64.StdEncoding.EncodeToString(data))
 					resp := singleImageResponse()
 					var raw string
 					if provider == "openai" {
@@ -73,9 +102,19 @@ func TestSharedVisionActualGuardedWireAndPayer(t *testing.T) {
 					return resp, nil
 				}))
 				route := QualifiedRoute{Profile: *p, CredentialOwner: owner, Endpoint: endpoint, APIKey: "synthetic-only", TextPurposeSpendLimits: ai.TextPurposeSpendLimits{MaximumCostMicros: q.MaximumCostMicros, MaximumMicropoints: q.EffectiveBudget.MaximumMicropoints}}
+				if product {
+					route.TextPurposeSpendLimits.MaximumCostMicros, err = p.MaximumCost()
+					require.NoError(t, err)
+					route.TextPurposeSpendLimits.MaximumMicropoints, err = p.OfficialTariff.ReserveTextMicropoints(p.MaximumPromptTokens, p.MaximumCompletionTokens)
+					require.NoError(t, err)
+				}
 				e.Resolve = func(context.Context, ai.TextInputIdentity) (QualifiedRoute, error) { return route, nil }
 				e.AuthorizeInvocation = func(context.Context, ai.InvocationRecord) error { return nil }
-				out, err := e.GenerateWithGates(context.Background(), in, q, func(string) error { return nil }, func(context.Context) error { return nil }, func(context.Context) (func(), error) { return nil, nil })
+				reserve := func(context.Context) error { return nil }
+				if product {
+					reserve = nil
+				}
+				out, err := e.GenerateWithGates(context.Background(), in, q, func(string) error { return nil }, reserve, func(context.Context) (func(), error) { return nil, nil })
 				require.NoError(t, err)
 				require.Equal(t, "visible", out.Content)
 				require.Equal(t, 1, sends)

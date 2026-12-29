@@ -56,6 +56,12 @@ Output images at 1K (1024x1024px) consume 1,120 tokens and are equivalent to $0.
 // Each owner has its own fake credential and transports. Only the invocation
 // ledger is real (disposable PostgreSQL), including replay and proof lookup.
 func TestPresetImageAccountRoundTripPostgres(t *testing.T) {
+	testGeminiAccount(t, false)
+}
+func TestPresetVisionAccountRoundTripPostgres(t *testing.T) {
+	testGeminiAccount(t, true)
+}
+func testGeminiAccount(t *testing.T, vision bool) {
 	db, ledger := ownedTestLedger(t)
 	const org, project, model, template = "enterprise", "model-test", "new-image", "google-gemini-content-v1"
 	profile, ok := providerpreset.PlatformTextProfile(template)
@@ -63,6 +69,23 @@ func TestPresetImageAccountRoundTripPostgres(t *testing.T) {
 	var out bytes.Buffer
 	require.NoError(t, png.Encode(&out, image.NewGray(image.Rect(0, 0, 1024, 1024))))
 	reply := `{"modelVersion":"new-image","responseId":"r123","candidates":[{"content":{"role":"model","parts":[{"inlineData":{"mimeType":"image/png","data":"` + base64.StdEncoding.EncodeToString(out.Bytes()) + `"}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":100,"promptTokensDetails":[{"modality":"IMAGE","tokenCount":98},{"modality":"TEXT","tokenCount":2}],"candidatesTokenCount":1120,"candidatesTokensDetails":[{"modality":"IMAGE","tokenCount":1120}],"thoughtsTokenCount":31,"totalTokenCount":1251,"serviceTier":"standard"}}`
+	sheet := googleImageOfferSheet
+	if vision {
+		sheet = `
+# Gemini Developer API pricing
+## New model
+*[` + "\x60new-image\x60" + `](/docs/models/new-image)*
+Standard
+
+<table>
+<tr><th>Feature</th><th>Free Tier</th><th>Paid Tier, per 1M tokens in USD</th></tr>
+<tr><td>Input price</td><td>-</td><td>$3 (text / image / video)</td></tr>
+<tr><td>Output price (including thinking tokens)</td><td>-</td><td>$7</td></tr>
+<tr><td>Context caching price</td><td>-</td><td>$0.1</td></tr>
+</table>
+`
+		reply = `{"modelVersion":"new-image","responseId":"r123","candidates":[{"content":{"role":"model","parts":[{"text":"RED"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":300,"candidatesTokenCount":2,"thoughtsTokenCount":3,"totalTokenCount":305}}`
+	}
 	for _, owner := range []string{cred.PlatformOwner, org} {
 		t.Run(owner, func(t *testing.T) {
 			ctx := t.Context()
@@ -104,7 +127,7 @@ func TestPresetImageAccountRoundTripPostgres(t *testing.T) {
 				require.Equal(t, providerpreset.OfficialTextPriceURL("google"), r.URL.String())
 				require.Empty(t, r.Header.Get("Authorization"))
 				require.Empty(t, r.Header.Get("X-Goog-Api-Key"))
-				return ownedTestResponse("text/markdown", googleImageOfferSheet), nil
+				return ownedTestResponse("text/markdown", sheet), nil
 			})
 			calls := 0
 			tr := unifiedDirectoryRoundTrip(func(r *http.Request) (*http.Response, error) {
@@ -122,6 +145,60 @@ func TestPresetImageAccountRoundTripPostgres(t *testing.T) {
 			key := uuid.NewString()
 			test := func(kind string, in *FixedMiniInput) (TextTestView, error) {
 				return s.TestAccountAbility(ctx, op, conn, model, key, kind, false, in, allow, owned)
+			}
+			if vision {
+				s.DirectoryHint = func(string, int64, string) DirectoryHint { return DirectoryHint{Generation: true} }
+				before, e := s.AccountAbilities(ctx, op, conn, model, owned, allow)
+				require.NoError(t, e)
+				var seesVision bool
+				for _, ability := range before.Abilities {
+					if ability.Ability == "vision" && ability.Reason == "" {
+						seesVision = true
+					}
+				}
+				require.True(t, seesVision, "stale image-only category must not suppress an exact vision price")
+				s.DirectoryHint = nil
+				v, e := test("vision", nil)
+				require.NoError(t, e)
+				require.NotNil(t, v.Offer, "%+v", v)
+				require.Zero(t, calls)
+				in := &FixedMiniInput{PlatformOpenAITextProbeInput: PlatformOpenAITextProbeInput{Model: model, ModelVersion: v.ModelVersion, CredentialRevision: 1, OfferID: v.Offer.ID}, QuoteToken: v.Offer.QuoteToken}
+				for range 2 {
+					v, e = test("vision", in)
+					require.NoError(t, e)
+					require.Equal(t, "verified", v.Status, "%+v", v)
+					require.EqualValues(t, 935, v.CostMicros)
+				}
+				require.Equal(t, 1, calls)
+				if !owned {
+					rows, e := s.List(ctx)
+					require.NoError(t, e)
+					require.Len(t, rows, 1)
+					models := platformCategoryModels(rows[0])
+					require.Len(t, models, 1)
+					require.True(t, models[0].target.preset)
+				}
+				view, e := s.AccountAbilities(ctx, op, conn, model, owned, allow)
+				require.NoError(t, e)
+				require.Len(t, view.Abilities, 1, "%+v", view)
+				a := view.Abilities[0]
+				require.Equal(t, "vision", a.Ability)
+				require.True(t, a.Verified, "%+v", a)
+				if !owned {
+					c := AbilityChange{ExpectedRevision: d.NoRevision, ExpectedCredentialRevision: 1, ExpectedModelVersion: rev.ID, ExpectedProof: a.Proof, Model: model, Ability: "vision", Organizations: []string{org}}
+					require.NoError(t, s.PublishAbility(ctx, op, conn, uuid.NewString(), c, allow))
+				}
+				s.TextTests.rates = testrates.New(docs)
+				status, e := s.RecoverAbilityPrice(ctx, op, conn, model, "vision", rev.ID, 1, owned, allow)
+				require.NoError(t, e)
+				require.Equal(t, "current", status)
+				key = uuid.NewString()
+				again, e := test("vision", nil)
+				require.NoError(t, e)
+				require.Nil(t, again.Offer)
+				require.Equal(t, "already-verified", again.Reason)
+				require.Equal(t, 1, calls)
+				return
 			}
 			v, e := test("editing", nil)
 			require.NoError(t, e)

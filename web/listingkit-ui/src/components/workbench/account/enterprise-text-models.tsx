@@ -116,7 +116,7 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
     {onCategoryChange&&<small className="block text-muted-foreground">{abilityLabel(item.abilities)}</small>}
     {current===item&&canTestCommerce&&(category==="all"||category==="text"||category==="unknown")&&strictControls}
     {current===item&&!commerceActionTestOnly&&(unavailable?(category==="text"||category==="all"&&matchesCategory(item.abilities,"text")?controls(true):null):
-     <ModelAbilities owner="enterprise" canChoose={canUsePurpose} category={category} provider={connection.provider} scope={scope} member={member} connectionId={connectionId} revision={revision}
+     <ModelAbilities owner="enterprise" canChoose={canUsePurpose} canChooseVision={canChoose&&!choiceBlocked&&!!availability?.text} category={category} provider={connection.provider} scope={scope} member={member} connectionId={connectionId} revision={revision}
       textStep={!notice&&template!=="grsai-product-image-v1"?{terms,verified:item.ready}:undefined} commerceStep={commerceStep} refreshModel={()=>refresh(item.model)} onBusyChange={onBusyChange}
       model={item.model} modelVersion={item.version} disabled={disabled} currency={currency} maxCostMicros={provider.maxCostMicros}>{template==="grsai-product-image-v1"?null:controls}</ModelAbilities>)}
    </article>;

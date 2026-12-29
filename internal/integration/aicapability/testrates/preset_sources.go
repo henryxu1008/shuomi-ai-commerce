@@ -35,7 +35,7 @@ func allowedDocumentHost(host string) bool {
 	return false
 }
 func allowedPresetSource(target string) bool {
-	if target == siliconImageDoc || target == routerImageURL {
+	if target == siliconImageDoc || target == routerImageURL || target == kimiModelList || target == miniMatrix || target == geminiModels {
 		return true
 	}
 	if rest, ok := strings.CutPrefix(target, routerImageURL+"/"); ok {
@@ -55,7 +55,7 @@ func allowedPresetSource(target string) bool {
 	return ok && len(id) <= 128 && routerSlug.MatchString(id)
 }
 func documentType(target string) string {
-	if target == siliconImageDoc {
+	if target == siliconImageDoc || target == kimiModelList {
 		return "text/html"
 	}
 	if target == routerImageURL || strings.HasPrefix(target, routerImageURL+"/") {
@@ -108,6 +108,11 @@ func (c *Catalog) PublicHint(ctx context.Context, provider, model string, allow 
 	if ctx.Err() != nil || !allow(ctx) {
 		return DirectoryHint{}, "account-changed"
 	}
+	if needsVisionCompanion(provider, b.public[model]) {
+		if why := c.supplementVision(ctx, b, provider, allow); why != "" {
+			return DirectoryHint{}, why
+		}
+	}
 	return c.LocalAbilities(ctx, provider, []string{model})[model], ""
 }
 
@@ -124,6 +129,20 @@ func (s *schedule) put(model string, input, output, cached, limit int64) {
 		return
 	}
 	s.rows[model] = Observation{Price: Price{Model: model, Input: input, Output: output, Cached: cached}, EnterpriseMaxInput: limit}
+}
+
+// Call only when the exact tariff's unit includes image input. A directory
+// hint by itself never reaches this path.
+func (s *schedule) admitVision(id string) {
+	row, ok := s.rows[id]
+	if !ok {
+		return
+	}
+	row.VisionInput = true
+	s.rows[id] = row
+	if s.hints != nil {
+		s.hints[id] = s.hints[id].Merge(DirectoryHint{Text: true, Vision: true})
+	}
 }
 
 func parseSchedule(provider string, doc []byte, start time.Time) schedule {
@@ -167,7 +186,7 @@ func (c *Catalog) Preview(ctx context.Context, provider string, models []string,
 			return out
 		}
 		for _, id := range models {
-			if v, ok := rows[id]; ok {
+			if v, ok := rows[id]; ok && !v.visionOnly {
 				out[id] = v
 			}
 		}
@@ -271,7 +290,7 @@ func (b *book) observeDetail(model string, digest [32]byte) {
 		}
 	}
 	for id, old := range b.rows {
-		if old.Preset.Provider == "" && (model == "" || model == id) && old.Detail != digest {
+		if old.Preset.Provider == "" && (model == "" || model == old.Model) && old.Detail != digest {
 			delete(b.rows, id)
 		}
 	}
@@ -344,18 +363,33 @@ func (c *Catalog) loadPublic(ctx context.Context, b *book, provider string, allo
 	defer b.mu.Unlock()
 	b.candidates = s.candidates
 	b.public = s.rows
+	b.visionDetail = [sha256.Size]byte{}
 	b.hints = s.hints
 	b.freshUntil = until
 	return b.public, ""
 }
-func (c *Catalog) resolvePreset(ctx context.Context, b *book, provider, model string, allow func(context.Context) bool) (Observation, string) {
+func (c *Catalog) resolvePreset(ctx context.Context, b *book, provider, model, ability string, allow func(context.Context) bool) (Observation, string) {
 	rows, why := c.loadPublic(ctx, b, provider, allow)
 	if why != "" {
 		return Observation{}, why
 	}
+	companion := needsVisionCompanion(provider, rows[model])
+	if ability == "vision" && companion {
+		if why := c.supplementVision(ctx, b, provider, allow); why != "" {
+			return Observation{}, why
+		}
+		rows = b.public
+	}
 	r, ok := rows[model]
 	if !ok {
 		return Observation{}, "price-missing"
+	}
+	if ability == "vision" && !r.VisionInput || ability != "vision" && r.visionOnly {
+		return Observation{}, "price-missing"
+	}
+	r.VisionInput = ability == "vision"
+	if r.VisionInput && companion {
+		r.Detail = b.visionDetail
 	}
 	if provider == "siliconflow" || provider == "grsai" {
 		return Observation{}, "unsupported-protocol"
@@ -382,7 +416,9 @@ func (c *Catalog) resolvePreset(ctx context.Context, b *book, provider, model st
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.rows[model] = r
-	b.rememberCommerce(r, c.now())
+	b.rows[rateKey(model, ability)] = r
+	if ability != "vision" {
+		b.rememberCommerce(r, c.now())
+	}
 	return r, ""
 }

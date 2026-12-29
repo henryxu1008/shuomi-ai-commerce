@@ -113,13 +113,13 @@ for(const mode of ["desktop","mobile","shared-chat"])test("separates enterprise 
  const fits=()=>expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  if(mode==="shared-chat"){
   await page.goto(path+"?view=purposes");
-  const vision=page.getByRole("button",{name:"修改图片分析模型"});
+  const vision=page.getByRole("button",{name:"修改图片理解模型"});
   for(const width of [1440,390]){
    await page.setViewportSize({width,height:844});
    await expect(vision).toContainText("尚未配置可用模型",{timeout:45000});
    await expect(vision).not.toContainText(/来源待确认|gpt-5|改选/);
    await vision.click();
-   const editor=page.getByRole("dialog",{name:"更换默认看图模型"});
+   const editor=page.getByRole("dialog",{name:"更换默认图片理解模型"});
    await expect(editor).toContainText("请联系管理员");
    await expect(editor).not.toContainText(/来源待确认|费用待确认|原配置/);
    await fits();

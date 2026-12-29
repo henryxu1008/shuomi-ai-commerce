@@ -197,6 +197,12 @@ func RouterDirectoryHint(in, out []string) DirectoryHint {
 	return DirectoryHint{Text: textOut && (len(in) == 0 || textIn), Vision: imageIn && textOut, Generation: textIn && imageOut, Editing: imageIn && imageOut}
 }
 
+// Separate image charges are not covered by the aggregate token meter.
+func (p routerPricing) unifiedImageInput() bool {
+	v, present := p["image"]
+	return !present || string(v) == "0" || tokenMicros(v) == 0
+}
+
 func (s *schedule) router(raw []byte) {
 	var list struct {
 		Data []routerCard `json:"data"`
@@ -217,6 +223,9 @@ func (s *schedule) router(raw []byte) {
 		}
 		in, out, cache := m.Pricing.rates()
 		s.put(m.ID, in, out, cache, m.ContextLength)
+		if s.hints[m.ID].Vision && m.Pricing.unifiedImageInput() {
+			s.admitVision(m.ID)
+		}
 	}
 }
 func hasText(items []string) bool {
@@ -257,7 +266,7 @@ func routerMatches(o *Observation, doc []byte) bool {
 			return false
 		}
 		in, out, cache := ep.Pricing.rates()
-		if in != o.Input || out != o.Output || cache != o.Cached {
+		if in != o.Input || out != o.Output || cache != o.Cached || o.VisionInput && !ep.Pricing.unifiedImageInput() {
 			return false
 		}
 		o.EnterpriseMaxInput = min(o.EnterpriseMaxInput, ep.ContextLength)

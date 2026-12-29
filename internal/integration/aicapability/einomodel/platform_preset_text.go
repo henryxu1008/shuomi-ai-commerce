@@ -219,13 +219,17 @@ func presetReplyValid(raw []byte, c GuardConfig, accept func(string) bool) (bool
 
 func observePresetTest(w OpenAITextProbeWire, raw []byte, out OpenAITextProbeObservation) OpenAITextProbeObservation {
 	p, _ := providerpreset.PlatformTextProfile(w.preset)
-	usage, valid, truncated := observePreset(raw, GuardConfig{ProviderID: p.BillingService, Adapter: AdapterKind(p.Protocol), ModelID: w.model}, w.acceptsJSONTest)
+	accept := w.acceptsJSONTest
+	if w.ability == "vision" {
+		accept = func(text string) bool { return strings.EqualFold(strings.TrimSpace(text), "RED") }
+	}
+	usage, valid, truncated := observePreset(raw, GuardConfig{ProviderID: p.BillingService, Adapter: AdapterKind(p.Protocol), ModelID: w.model}, accept)
 	out.Status = "probe_usage_unverified"
 	if !usage.Known {
 		return out
 	}
 	out.Usage = usage
-	if ai.IsCommerceActionAbility(w.ability) {
+	if ai.IsCommerceActionAbility(w.ability) || w.ability == "vision" {
 		// observePreset verified this exact id, with an optional models/
 		// resource prefix on GenerateContent.
 		out.ResponseModel = w.model

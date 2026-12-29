@@ -32,10 +32,12 @@ func (m publicModelMap) bind(name, id string) {
 
 func (s *schedule) bindPublicIDs(provider string, raw []byte) {
 	ids := publicModelMap{}
+	var vision publicModelMap
 	normalize := strings.ToLower
 	switch provider {
 	case "volcengine":
 		ids = arkModels(string(raw))
+		vision = arkVisionModels(string(raw))
 		normalize = arkService
 	case "zhipu":
 		ids = zhiModels(string(raw))
@@ -43,13 +45,32 @@ func (s *schedule) bindPublicIDs(provider string, raw []byte) {
 		return
 	}
 	rates := s.rows
+	s.hints = map[string]DirectoryHint{}
 	s.rows = map[string]Observation{}
 	s.seen = map[string]bool{}
 	for label, row := range rates {
 		id := ids[normalize(label)]
 		if id != "" {
 			s.put(id, row.Input, row.Output, row.Cached, row.EnterpriseMaxInput)
+			if row.visionOnly {
+				s.visionOnly(id)
+			} else if row.VisionInput || id == vision[normalize(label)] {
+				s.admitVision(id)
+			}
 		}
+	}
+}
+
+// A dedicated vision tariff must not become a plain chat offer.
+func (s *schedule) visionOnly(id string) {
+	row, ok := s.rows[id]
+	if !ok {
+		return
+	}
+	row.visionOnly, row.VisionInput = true, true
+	s.rows[id] = row
+	if s.hints != nil {
+		s.hints[id] = DirectoryHint{Vision: true}
 	}
 }
 
@@ -100,7 +121,12 @@ var arkLink = regexp.MustCompile(`^\[([a-z0-9-]+)\]\(https://(?:ark\.volcengine\
 func arkService(label string) string { return strings.ReplaceAll(strings.ToLower(label), ".", "-") }
 
 func arkModels(doc string) publicModelMap {
-	const heading = "## 文本生成能力\n"
+	return arkTable(doc, "## 文本生成能力\n", false)
+}
+func arkVisionModels(doc string) publicModelMap {
+	return arkTable(doc, "## 视觉理解能力\n", true)
+}
+func arkTable(doc, heading string, vision bool) publicModelMap {
 	if strings.Count(doc, heading) != 1 {
 		return nil
 	}
@@ -118,7 +144,7 @@ func arkModels(doc string) publicModelMap {
 			continue
 		}
 		r := fields(line)
-		if !active || len(r) != 4 || !slices.Contains(strings.Split(r[1], "<br><br>"), "文本生成") {
+		if !active || len(r) != 4 || !slices.Contains(strings.Split(r[1], "<br><br>"), "文本生成") || vision && !slices.Contains(strings.Split(r[1], "<br><br>"), "多模态理解") {
 			continue
 		}
 		link, _, _ := strings.Cut(r[0], "<br><br>")

@@ -50,7 +50,7 @@ func newIntakeRuntime(parent *productAgentApplication, readMedia ownIntakeMediaR
 		return nil, nil
 	}
 	a := &ownIntakeApplication{parent: parent, readMedia: readMedia, resolve: resolve, receipts: receipts, proposals: chat}
-	a.executor = &governed.Executor{Ledger: parent.config.Ledger, Logger: parent.config.TextLogger, Admission: parent.textAdmission, Resolve: a.resolve, BaseTransport: parent.config.TextTransport,
+	a.executor = &governed.Executor{Ledger: parent.config.Ledger, Logger: parent.config.TextLogger, Admission: parent.textAdmission, Resolve: a.resolve, BaseTransport: parent.config.TextTransport, PresetTransport: parent.config.PlatformChannels.PresetTextTransport(),
 		Authorize: func(ctx context.Context, in aicapability.TextInputIdentity) error {
 			id, err := a.identity(ctx)
 			if err != nil || in.Operation != aicapability.OperationOwnProductIntake || id.OrganizationID != in.OrganizationID || id.ActorID != in.ActorID || id.MemberID != in.MemberID {
@@ -182,6 +182,17 @@ func ownIntakeRef(s agentconfig.Snapshot) agent.ConfigurationSnapshotRef {
 	return agent.ConfigurationSnapshotRef{Kind: agentconfig.SnapshotKind, ID: s.ID, Digest: s.Digest}
 }
 
+var errIntakeImageRequired = errors.New("selected intake model requires an image")
+
+// A shared vision proof authorizes only intake with a selected image. Keep
+// existing optional-image deployments and the separate proposal flow intact.
+func (in ownIntakeTransient) checkVisionMedia(profile aicapability.ModelProfile) error {
+	if profile.AdapterPolicyVersion == aicapability.SharedProductVisionPolicy && in.image == nil {
+		return errIntakeImageRequired
+	}
+	return nil
+}
+
 func (a *ownIntakeApplication) prepare(ctx context.Context, key string, body ownIntakeBody) (ownIntakePrepared, error) {
 	var out ownIntakePrepared
 	id, err := a.identity(ctx)
@@ -199,6 +210,9 @@ func (a *ownIntakeApplication) prepare(ctx context.Context, key string, body own
 	route, err := a.resolve(ctx, aicapability.TextInputIdentity{OrganizationID: id.OrganizationID, Operation: aicapability.OperationOwnProductIntake})
 	if err != nil || !agentconfig.OwnIntakeProfile(route.Profile) {
 		return out, agent.ErrUnavailable
+	}
+	if err := input.checkVisionMedia(route.Profile); err != nil {
+		return out, err
 	}
 	limits := a.parent.config.Limits
 	limits.ModelCalls = 1

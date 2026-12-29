@@ -231,6 +231,15 @@ func chatImageModelInput(scope aiworkbench.Scope, member, invocation, operation,
 		InvocationID: invocation, Operation: aicapability.OperationAIWorkbenchChatImages, System: chatImageQuestionSystem, Prompt: question, Profile: profile, Images: identities}
 }
 
+// A shared image profile can have a spend limit with no separate point cap.
+// Never discard the lower member or wallet balance in that case.
+func chatImagePointBudget(shared bool, available, ceiling int64) int64 {
+	if shared && ceiling == 0 {
+		return max(0, available)
+	}
+	return max(0, min(available, ceiling))
+}
+
 func (p *workbenchPlanner) admitChatImages(ctx context.Context, scope aiworkbench.Scope, conversation aiworkbench.Conversation, input aiworkbench.MessageInput) (aiworkbench.PlanPreparer, error) {
 	a := p.workbench
 	upload, ok := ctx.Value(chatImageUploadKey{}).(chatImageUpload)
@@ -246,12 +255,13 @@ func (p *workbenchPlanner) admitChatImages(ctx context.Context, scope aiworkbenc
 		return nil, err
 	}
 	route, err := p.routes.Resolve(fresh, aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchChatImages})
-	ownedVision := route.Profile.SharedChatVision() && route.Profile.BillingMode == aicapability.ModelUsageOnly
+	sharedVision := route.Profile.SharedChatVision()
+	ownedVision := sharedVision && route.Profile.BillingMode == aicapability.ModelUsageOnly
 	if err != nil || !route.Profile.SupportsChatImageAllocation() || !ownedVision && (route.TextPurposeSpendLimits.MaximumCostMicros <= 0 ||
-		route.TextPurposeSpendLimits.MaximumMicropoints <= 0) {
+		route.TextPurposeSpendLimits.MaximumMicropoints < 0 || !sharedVision && route.TextPurposeSpendLimits.MaximumMicropoints == 0) {
 		return nil, aiworkbench.ErrUnavailable
 	}
-	if route.Profile.SharedChatVision() && len(input.ChatImages) != 1 {
+	if sharedVision && len(input.ChatImages) != 1 {
 		return nil, aiworkbench.ErrInvalid
 	}
 	operation := aiworkbench.ChatImageOperation(scope, member, conversation.ID, upload.key)
@@ -278,7 +288,7 @@ func (p *workbenchPlanner) admitChatImages(ctx context.Context, scope aiworkbenc
 		AllocationVersion: aicapability.ChatImageAllocationV1,
 		TokensRemaining:   task.Tokens, ModelCallsRemaining: task.ModelCalls,
 		CostMicrosRemaining: min(task.CostMicros, route.TextPurposeSpendLimits.MaximumCostMicros),
-		PointsRemaining:     min(points, route.TextPurposeSpendLimits.MaximumMicropoints),
+		PointsRemaining:     chatImagePointBudget(sharedVision, points, route.TextPurposeSpendLimits.MaximumMicropoints),
 	}
 	model := chatImageModelInput(scope, member, "", operation, input.Content, input.ChatImages, route.Profile)
 	model.Budget, model.TaskBudget = budget, task

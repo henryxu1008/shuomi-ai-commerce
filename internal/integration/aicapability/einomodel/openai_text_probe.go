@@ -234,15 +234,7 @@ func sendPlatformTextProbe(ctx context.Context, w OpenAITextProbeWire, id, key s
 	req.GetBody = nil
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
-	switch AdapterKind(preset.Protocol) {
-	case AdapterClaudeNative:
-		req.Header.Set("X-Api-Key", key)
-		req.Header.Set("Anthropic-Version", "2023-06-01")
-	case AdapterGoogleGenerateContent:
-		req.Header.Set("X-Goog-Api-Key", key)
-	default:
-		req.Header.Set("Authorization", "Bearer "+key)
-	}
+	setPresetAuth(req, AdapterKind(preset.Protocol), key)
 	req.Header.Set("X-Client-Request-Id", id)
 	if w.plain && w.preset == "" && w.bailianEndpoint == "" && !validRegisteredPlainPath(req, req.URL.Host) {
 		return OpenAITextProbeObservation{}

@@ -2,6 +2,7 @@ package testrates
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -60,7 +61,7 @@ func (s *schedule) markdown(provider, doc string) {
 				s.put(strings.TrimSuffix(strings.TrimPrefix(r[0], "**"), "**"), amount(r[1]), amount(r[2]), amount(r[3]), untieredInputLimit)
 			}
 		case provider == "zhipu" && ((chapter == "最新模型" && section == "" && header == strings.Join(fields(zhiColumns+" 输入模态 |"), "|")) ||
-			(chapter == "模型推理" && section == "文本模型" && header == strings.Join(fields(zhiColumns), "|"))):
+			(chapter == "模型推理" && (section == "文本模型" || section == "视觉理解") && header == strings.Join(fields(zhiColumns), "|"))):
 			for i := 2; i < len(table); i++ {
 				r := table[i]
 				if r[4] != "限时免费" && r[4] != "免费" || len(r) == 7 && !strings.HasSuffix(r[6], "文本") {
@@ -76,12 +77,17 @@ func (s *schedule) markdown(provider, doc string) {
 					i++
 				}
 				s.put(r[0], amount(r[2]), amount(r[3]), amount(r[5]), limit)
+				if section == "视觉理解" {
+					s.visionOnly(r[0])
+				} else if len(r) == 7 && slices.Contains(strings.Split(r[6], "、"), "图片") {
+					s.admitVision(r[0])
+				}
 			}
 		case provider == "anthropic" && chapter == "Latest models" && section == "" && table[0][0] == "Feature":
 			s.claude(table[2:])
 			if claudeVision && s.hints != nil {
 				for id := range s.rows {
-					s.hints[id] = DirectoryHint{Text: true, Vision: true}
+					s.admitVision(id)
 				}
 			}
 		}
@@ -107,13 +113,14 @@ func (s *schedule) markdown(provider, doc string) {
 		} else if strings.HasPrefix(row, "#") {
 			chapter = ""
 			section = ""
-		} else if chapter == "Latest models" && section == "" && strings.HasSuffix(row, "All current models support text and image input, text output, multilingual capabilities, vision, and tool use.") {
+		} else if chapter == "Latest models" && section == "" && claudeImageInput.MatchString(row) {
 			claudeVision = true
 		}
 	}
 	flush()
 }
 
+var claudeImageInput = regexp.MustCompile(`(?:^|\. )All current models support text and image input, text output, multilingual capabilities, (?:vision, )?and tool use\.(?: |$)`)
 var claudePrice = regexp.MustCompile(`^\$([.0-9]+) / input MTok, \$([.0-9]+) / output MTok$`)
 
 // Only the explicit first-party ID row can pair with this USD comparison.

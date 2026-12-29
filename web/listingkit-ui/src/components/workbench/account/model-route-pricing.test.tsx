@@ -28,7 +28,7 @@ it("shows three published enterprise defaults above the purpose list with actual
  render(<QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer" workspaceNavigation enterpriseSection="purposes"/></QueryClientProvider>);
  const defaults=within(await screen.findByRole("region",{name:"企业默认模型"}));
  expect(await defaults.findByRole("link",{name:"修改企业默认文本模型"})).toHaveTextContent("企业向服务商付费，不扣硕米点数");
- expect(defaults.getByRole("link",{name:"修改图片分析模型"})).toHaveAttribute("href",expect.stringMatching(/\?view=images#enterprise-default-multimodal$/));
+ expect(defaults.getByRole("link",{name:"修改图片理解模型"})).toHaveAttribute("href",expect.stringMatching(/\?view=images#enterprise-default-multimodal$/));
  expect(defaults.getByRole("link",{name:"修改商品图片模型"})).toHaveAttribute("href",expect.stringMatching(/\?view=images#enterprise-default-image-generation$/));
  expect(defaults.getByRole("link",{name:"修改商品图片模型"})).toHaveTextContent("费用待确认");
 });
@@ -69,6 +69,100 @@ it.each(["SELECTED", "UNAVAILABLE"])("shows one Chat model across the overview a
  expect(screen.queryByRole("button",{name:"选择普通聊天模型"})).toBeNull();
  expect(screen.queryByText(/普通聊天与任务规划/)).toBeNull();
  expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+});
+
+const fromVision={connectionId:"uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d2",model:"fixture-vlm",version:"source-1",media:"vision" as const,commerce:false};
+const selfVision={...models(true)[2],model:fromVision.model,channelName:"企业账号",source:"enterprise",billingMode:"usage_only",sourceVersion:fromVision.version,
+ reference:{id:"um-vision-own",version:"vision-v1-"+fromVision.connectionId+".media-1"},quote:"a".repeat(64)};
+const sharedVision={...selfVision,channelName:"平台账号",source:"platform",billingMode:"platform_points",sourceVersion:undefined,
+ reference:{id:"vision-shared",version:"vision-v1-uc-22ff6319-fdb7-5c55-9fa6-c7c16c0048d3.media-3"},quote:"b".repeat(64),
+ price:{model:fromVision.model,channel:selfVision.channel,unitVersion:selection.unitVersion,priceVersion:"rates",usageVersion:"tokens",currency:"USD",fxVersion:"fx",cnyMicrosPerCurrencyUnit:7000000,
+ rates:{inputText:10000,inputImage:10000,cachedInputImage:0,cachedInputText:0,outputText:20000,outputImage:0}}};
+
+async function visionForm({hint=true,owned=selfVision,quoteChanged=false,previewVersion=false,saved=false}={}){
+ const requests=fixture(),options=[sharedVision,{...selfVision,reference:{...sharedVision.reference,id:"um-vision-other"}},owned,...models(true)];
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);
+ const bodies=(op:string)=>requests.mock.calls.filter(([url])=>url.endsWith("/"+op)).map(([,init])=>JSON.parse(String(init?.body)));
+ requests.mockImplementation(async(url,init)=>{
+  if(url===enterpriseModelsURL)return saved?Response.json({status:"READY",revision:{...revision("saved"),payload:{...revision("saved").payload,sharedModels:{...selection,multimodal:owned.reference}}},preview:{ready:true,models:[...models(true).slice(0,2),owned]}}):Response.json({status:"UNCONFIGURED",revision:null,preview:null});
+  if(url.endsWith("/options"))return Response.json({organizationId:"org-a",channels:["openai-direct"],models:options});
+  if(url.endsWith("/validate")){
+   const {selection,expectedRevision}=JSON.parse(String(init?.body));
+   const selected=options.find(o=>o.reference.id===selection.multimodal.id)!;
+   return Response.json({selection,expectedRevision,preview:{ready:false,models:[quoteChanged?{...selected,quote:"c".repeat(64)}:previewVersion?{...selected,sourceVersion:"other-source"}:selected]}});
+  }
+  return Response.json({code:"CONFLICT"},{status:409});
+ });
+ render(<QueryClientProvider client={client}><EnterpriseModelEditor scope={scope} workspace imageOnly visionOrigin={hint?fromVision:undefined}/></QueryClientProvider>);
+ const section=await screen.findByRole("region",{name:"图片理解"});
+ return {section,bodies,client,options,user:userEvent.setup()};
+}
+
+it("preselects only the verified owned vision default and pins its quote through preview and explicit save",async()=>{
+ const {section,bodies,user}=await visionForm();
+ expect(within(section).getByRole("combobox")).toHaveValue(selfVision.reference.id+"/"+selfVision.reference.version);
+ expect(section).toHaveTextContent("企业向服务商付费");
+ expect(bodies("validate")).toHaveLength(0);
+ await user.click(screen.getByText("检查并预览"));
+ const confirm=await screen.findByRole("button",{name:"确认保存图片模型"});
+ expect(bodies("validate")).toEqual([{expectedRevision:"NONE",selection:{unitVersion:selection.unitVersion,schemaVersion:2,multimodal:selfVision.reference},visionQuote:selfVision.quote}]);
+ expect(bodies("publish")).toHaveLength(0);
+ expect(screen.queryByText("暂无适用参考价或汇率。")).toBeNull();
+ expect(screen.getByRole("heading",{name:/图片理解模型.*企业账号.*fixture-vlm/})).toBeVisible();
+ await user.click(confirm);
+ await waitFor(()=>expect(bodies("publish")).toEqual(bodies("validate")));
+});
+
+it.each([{sourceVersion:"source-2"},{ready:false},{quote:"unquoted"}])("never substitutes another vision default for a stale link (%o)",async override=>{
+ const {section,bodies}=await visionForm({owned:{...selfVision,...override}});
+ expect(section).toHaveTextContent("请重新选择");
+ expect(screen.queryByText("检查并预览")).toBeNull();
+ expect(bodies("validate")).toHaveLength(0);
+});
+
+it("blocks an enterprise preview that silently switches the registered version",async()=>{
+ const {user,bodies}=await visionForm({previewVersion:true});
+ await user.click(screen.getByText("检查并预览"));
+ expect(await screen.findByRole("alert")).toHaveTextContent(/版本已有更新/);
+ expect(screen.queryByText("确认保存图片模型")).toBeNull();
+ expect(bodies("publish")).toHaveLength(0);
+});
+
+it("allows an opened platform vision default but blocks a preview with a different quote",async()=>{
+ const {section,user,bodies}=await visionForm({hint:false,quoteChanged:true});
+ await user.click(within(section).getByRole("button",{name:"调整图片理解"}));
+ await user.selectOptions(within(section).getByRole("combobox"),sharedVision.reference.id+"/"+sharedVision.reference.version);
+ expect(section).toHaveTextContent("平台账号");
+ expect(section).toHaveTextContent("点数");
+ await user.click(screen.getByText("检查并预览"));
+ await screen.findByRole("alert");
+ expect(bodies("validate")[0].visionQuote).toBe(sharedVision.quote);
+ expect(screen.queryByText("确认保存图片模型")).toBeNull();
+});
+
+it("keeps a vision draft on refresh but requires a new choice when the quote changes",async()=>{
+ const {client,options,user,section}=await visionForm();
+ await user.click(screen.getByText("检查并预览"));
+ await screen.findByText("确认保存图片模型");
+ const repriced={...selfVision,quote:"c".repeat(64)};
+ options[2]=repriced;
+ await act(async()=>{await client.invalidateQueries()});
+ await waitFor(()=>expect(screen.getByText("检查并预览")).toBeDisabled());
+ expect(section).toHaveTextContent("报价");
+ expect(screen.queryByText("确认保存图片模型")).toBeNull();
+ await user.click(screen.getByText("取消更改"));
+ expect(screen.queryByText("检查并预览")).toBeNull();
+});
+
+it("retains an existing vision default without requoting it when changing a different category",async()=>{
+ const {user,bodies,section}=await visionForm({saved:true});
+ expect(section).toHaveTextContent("已配置");
+ expect(screen.queryByText("检查并预览")).toBeNull();
+ await user.click(screen.getByRole("button",{name:"调整图片生成"}));
+ await user.selectOptions(screen.getByRole("combobox"),selection.image.id+"/"+selection.image.version);
+ await user.click(screen.getByText("检查并预览"));
+ await screen.findByText("确认保存图片模型");
+ expect(bodies("validate")[0]).not.toHaveProperty("visionQuote");
 });
 
 const visionPreset={...models()[2],reason:"VISION_CONSUMER_NOT_IMPLEMENTED"};
@@ -121,7 +215,7 @@ it.each(["none","ready","error"])("distinguishes a vision preset from its altern
   ?state==="error"?Response.json({},{status:503}):Response.json({organizationId:"org-a",channels:["openai-direct"],models:state==="ready"?[visionPreset,other]:[visionPreset]})
   :base(url,init));
  const card=await waitFor(()=>{
-  const trigger=screen.getByRole("button",{name:"修改图片分析模型"});
+  const trigger=screen.getByRole("button",{name:"修改图片理解模型"});
   expect(trigger).toBeEnabled();
   return trigger;
  });
@@ -129,7 +223,7 @@ it.each(["none","ready","error"])("distinguishes a vision preset from its altern
  expect(card).not.toHaveTextContent(/gpt-5|来源待确认|改选/);
  expect(requests.mock.calls.some(([url])=>url.endsWith("/enterprise/options"))).toBe(false);
  await user.click(card);
- const dialog=await screen.findByRole("dialog",{name:"更换默认看图模型"});
+ const dialog=await screen.findByRole("dialog",{name:"更换默认图片理解模型"});
  if(state==="error"){
   expect(await within(dialog).findByRole("alert")).toHaveTextContent("可选模型暂时无法读取");
   expect(dialog).not.toHaveTextContent("请联系");
@@ -169,7 +263,7 @@ it.each(["multimodal","image-generation","retry-image"])("retains the unsaved ov
   return base(url,init);
  });
  try{
-  const name=category==="multimodal"?"更换默认看图模型":"更换默认商品图片模型";
+  const name=category==="multimodal"?"更换默认图片理解模型":"更换默认商品图片模型";
   await user.click(await screen.findByRole("button",{name}));
   const dialog=await screen.findByRole("dialog",{name});
   const select=await within(dialog).findByRole("combobox");
@@ -295,7 +389,7 @@ it("uses the published qualification per image model and the workbench projectio
   ? Promise.resolve(Response.json({status:"NEEDS_CONFIGURATION",revision:revision("current"),preview:{ready:false,models:published}}))
   : original(url,init));
  mount(true);
- const analysis=screen.getByRole("region",{name:"图片分析模型"});
+ const analysis=screen.getByRole("region",{name:"图片理解模型"});
  const generation=await screen.findByRole("region",{name:"商品图片模型"});
  expect(await within(analysis).findByText("模型配置符合条件")).toBeVisible();
  expect(within(generation).getByText("缺少适用参考价")).toBeVisible();
@@ -343,7 +437,7 @@ it("limits a model's unavailability to its own option",async()=>{
   : original(url,init));
  mount();
  const text=within(await screen.findByRole("combobox",{name:"文本模型"}));
- const vision=within(screen.getByRole("combobox",{name:"多模态理解模型"}));
+ const vision=within(screen.getByRole("combobox",{name:"图片理解模型"}));
  expect(text.getByRole("option",{name:/当前企业暂不能使用此选项/})).toHaveTextContent("请改选已获准的型号");
  expect(vision.getByRole("option",{name:/系统预设.*未生效/})).toBeDisabled();
  expect(text.getByRole("option",{name:/模型配置符合条件/})).toBeInTheDocument();
@@ -377,7 +471,7 @@ it("does not use ready candidates when the current selection cannot be read",asy
   ? Promise.resolve(Response.json({code:"NEEDS_CONFIGURATION"},{status:409}))
   : original(url,init));
  mount(true);
- const analysis=screen.getByRole("region",{name:"图片分析模型"});
+ const analysis=screen.getByRole("region",{name:"图片理解模型"});
  expect(await within(analysis).findByText("模型配置暂时无法确认")).toBeVisible();
  expect(within(analysis).queryByText("模型配置符合条件")).not.toBeInTheDocument();
  expect(screen.queryByRole("button",{name:"检查并预览"})).not.toBeInTheDocument();
@@ -399,7 +493,7 @@ it.each([true,false])("locates a connection only for a unique exact model match 
   return original(url,init);
  });
  mount(true);
- const analysis=screen.getByRole("region",{name:"图片分析模型"});
+ const analysis=screen.getByRole("region",{name:"图片理解模型"});
  await userEvent.click(await within(analysis).findByRole("button",{name:"查看渠道配置"}));
  const heading=await screen.findByRole("heading",{name:unique?"correct · openai-direct":"服务密钥"});
  await waitFor(()=>expect(heading).toHaveFocus());
@@ -480,7 +574,7 @@ it("keeps the model choice across settings areas and clears the old business ret
  const fetch=fixture(true),original=fetch.getMockImplementation()!;
  fetch.mockImplementation((url,init)=>{
   if(url.endsWith("/connections")) return Promise.resolve(Response.json({organizationId:"org-a",canManage:true,connections:[]}));
-  if(url.endsWith("/options")) return Promise.resolve(Response.json({organizationId:"org-a",channels:["openai-direct","other"],models:models(true)}));
+  if(url.endsWith("/options")) return Promise.resolve(Response.json({organizationId:state.context.effectiveOrganization.id,channels:["openai-direct","other"],models:models(true)}));
   return original(url,init);
  });
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);
@@ -770,7 +864,7 @@ it("moves keyboard focus to the preview after checking the model selection", asy
  await userEvent.click(await screen.findByRole("button", { name: "检查并预览" }));
  expect(await screen.findByRole("heading", { name: "确认企业模型配置" })).toHaveFocus();
 });
-it("uses enterprise configure permission and removes all editable retail point prices",async()=>{fixture();mount(true);expect(await screen.findByLabelText("文本模型")).toBeVisible();expect(screen.getByRole("combobox",{name:"商品图片模型"})).toBeVisible();expect(screen.getByLabelText("多模态理解模型")).toBeVisible();expect(screen.queryByText("每张图片 AI 点数")).not.toBeInTheDocument();expect(screen.queryByText("输入 AI 点数")).not.toBeInTheDocument();expect(screen.queryByRole("button",{name:"参考价格与汇率"})).not.toBeInTheDocument()});
+it("uses enterprise configure permission and removes all editable retail point prices",async()=>{fixture();mount(true);expect(await screen.findByLabelText("文本模型")).toBeVisible();expect(screen.getByRole("combobox",{name:"商品图片模型"})).toBeVisible();expect(screen.getByRole("combobox",{name:"图片理解模型"})).toBeVisible();expect(screen.queryByText("每张图片 AI 点数")).not.toBeInTheDocument();expect(screen.queryByText("输入 AI 点数")).not.toBeInTheDocument();expect(screen.queryByRole("button",{name:"参考价格与汇率"})).not.toBeInTheDocument()});
 it("saves complete model choices without presenting an unready category as executable",async()=>{const user=userEvent.setup(),fetch=fixture();mount();await user.click(await screen.findByRole("button",{name:"检查并预览"}));const publish=await screen.findByRole("button",{name:"确认发布三类模型"});expect(publish).toBeEnabled();expect(screen.getAllByText(/图片生成服务尚未配置/).length).toBeGreaterThan(0);expect(fetch.mock.calls.some(([url])=>url.endsWith("/publish"))).toBe(false);await user.click(publish);expect(fetch.mock.calls.filter(([url])=>url.endsWith("/publish"))).toHaveLength(1)});
 it("publishes all categories in one original-key command after a ready preview",async()=>{const user=userEvent.setup(),fetch=fixture(true,async init=>Response.json({receipt:{id:"r1",scope:{organizationId:"org-a",capability:"ai.models.enterprise"},parent:"NONE",schemaVersion:1,payload:{bindingId:"",credentialVersion:"",rates:{},sharedModels:selection},digest:"digest",actorId:"maintainer",publishedAt:"2026-11-03T00:00:00Z",key:new Headers(init.headers).get("Idempotency-Key")}}));mount();await user.click(await screen.findByRole("button",{name:"检查并预览"}));await user.click(await screen.findByRole("button",{name:"确认发布三类模型"}));await screen.findByRole("heading",{name:"发布回执"});const calls=fetch.mock.calls.filter(([url])=>url.endsWith("/publish"));expect(calls).toHaveLength(1);expect(JSON.parse(String(calls[0][1]?.body))).toEqual({expectedRevision:"NONE",selection});expect(new Headers(calls[0][1]?.headers).get("Idempotency-Key")).toBeTruthy()});
 it("preserves the original key after an uncertain publish and a missing receipt",async()=>{const user=userEvent.setup(),fetch=fixture(true,async()=>{throw new Error("ack lost")});mount();await user.click(await screen.findByRole("button",{name:"检查并预览"}));await user.click(await screen.findByRole("button",{name:"确认发布三类模型"}));await screen.findByRole("heading",{name:"发布结果待核实"});await user.click(screen.getByRole("button",{name:"查询本次发布结果"}));await screen.findByRole("heading",{name:"发布结果待核实"});expect(screen.getByRole("button",{name:"确认发布三类模型"})).toBeDisabled();expect(fetch.mock.calls.filter(([url])=>url.endsWith("/publish"))).toHaveLength(1)});

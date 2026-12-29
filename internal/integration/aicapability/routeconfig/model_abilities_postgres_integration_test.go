@@ -234,6 +234,7 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 			require.NoError(t, err)
 			require.Len(t, view.Abilities, 1)
 			require.True(t, view.Abilities[0].Verified)
+			verifyGrantedVisionDefault(t, s, repo, op, account, AbilityChange{Model: model, Ability: kind, ExpectedProof: view.Abilities[0].Proof, ExpectedModelVersion: rev.ID, ExpectedCredentialRevision: 1})
 			// A stale directory suggesting only images cannot erase a settled vision receipt.
 			s.DirectoryHint = func(string, int64, string) DirectoryHint { return DirectoryHint{Generation: true} }
 			checkMediaPriceRecovery(t, db, s, op, account, AbilityChange{Model: model, Ability: kind, ExpectedProof: view.Abilities[0].Proof, ExpectedModelVersion: rev.ID, ExpectedCredentialRevision: 1, Organizations: []string{}}, docs)

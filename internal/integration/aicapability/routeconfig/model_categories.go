@@ -28,6 +28,7 @@ func platformCategoryModels(v PlatformChannelView) []categoryModel {
 		return nil
 	}
 	m := platformAccountMetadata(c)
+	_, preset := providerpreset.PlatformTextProfile(c.Registration.Template)
 	// Both the draft and the historical "text models" collection may hold
 	// image-only IDs. Only an actual text price link or text receipt is evidence.
 	models := []categoryModel{}
@@ -44,7 +45,7 @@ func platformCategoryModels(v PlatformChannelView) []categoryModel {
 			return
 		}
 		positions[id] = len(models)
-		t := textTestTarget{meta: m, registration: c.Registration.Revision, source: source, model: id, version: version, registeredScope: source == "registered-text"}
+		t := textTestTarget{meta: m, registration: c.Registration.Revision, source: source, model: id, version: version, registeredScope: source == "registered-text", preset: preset && source == "registered-text" && c.Registration.Template == m.Channel}
 		models = append(models, categoryModel{target: t, text: text || verifiedText(id)})
 	}
 	if drafts := v.BailianChatDrafts; drafts != nil {
@@ -184,7 +185,7 @@ func (s *PlatformChannels) modelCategories(ctx context.Context, models []categor
 			p, e := s.abilityProof(ctx, s.withAbility(t, kind), nil)
 			return e == nil && p != ""
 		}
-		if m.Provider == "openai" || m.Provider == "bailian" {
+		if m.Provider == "openai" || m.Provider == "bailian" || (s.TextTests != nil && s.TextTests.rates.SupportsAbility(m.Provider, "vision")) {
 			h.Vision = h.Vision || proof("vision")
 		}
 		if m.Provider == "openai" || m.Provider == "bailian" || ai.PresetImageProvider(m.Provider) {

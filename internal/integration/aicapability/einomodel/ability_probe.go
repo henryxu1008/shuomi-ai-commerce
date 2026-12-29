@@ -14,20 +14,24 @@ import (
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/bailian"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/openai"
 )
 
 // Synthetic, anonymous content. No object store access or user files.
-var probeSquare = sync.OnceValue(func() string {
-	im := image.NewRGBA(image.Rect(0, 0, 512, 512))
+var probeSquare = sync.OnceValue(func() string { return probeData(512) })
+var visionSwatch = sync.OnceValue(func() string { return probeData(256) })
+
+func probeData(size int) string {
+	im := image.NewRGBA(image.Rect(0, 0, size, size))
 	draw.Draw(im, im.Bounds(), image.NewUniform(color.RGBA{R: 255, A: 255}), image.Point{}, draw.Src)
 	var b bytes.Buffer
 	if png.Encode(&b, im) != nil {
 		return ""
 	}
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(b.Bytes())
-})
+}
 
 func NewAbilityProbe(provider, base, model, snapshot, ability string) (PlatformTestWire, bool) {
 	if !ai.ValidRegisteredPlatformTextModel(model) || base == "" || snapshot != "" && !ai.ValidRegisteredPlatformTextModel(snapshot) {
@@ -35,6 +39,23 @@ func NewAbilityProbe(provider, base, model, snapshot, ability string) (PlatformT
 	}
 	w := OpenAITextProbeWire{model: model, responseModel: snapshot, ability: ability, fixedVersion: ai.TextTestVersion}
 	const ask = "Which color fills the image? Reply with one English color word only."
+	if ability == "vision" && provider != "openai" && provider != "bailian" {
+		for _, template := range providerpreset.Templates() {
+			p, ok := providerpreset.PlatformTextProfile(template)
+			if !ok || p.BillingService != provider || !p.SupportsVision() || p.BaseURL() != base || snapshot != "" {
+				continue
+			}
+			w.output, w.plain, w.preset = 32, true, template
+			data := strings.TrimPrefix(visionSwatch(), "data:image/png;base64,")
+			w.body = presetVisionBody(p, model, w.output, "", ask, "image/png", data)
+			if len(w.body) == 0 || len(w.body) > 16384 {
+				return PlatformTestWire{}, false
+			}
+			w.digest = wireSHA(append([]byte("vision-v1\x00"+template+"\x00"+presetEndpoint(p, model)+"\x00"), w.body...))
+			return PlatformTestWire{wire: w}, true
+		}
+		return PlatformTestWire{}, false
+	}
 	sample := probeSquare()
 	if sample == "" {
 		return PlatformTestWire{}, false

@@ -281,6 +281,13 @@ func (e *Executor) admittedRoute(ctx context.Context, input aicapability.TextInp
 	if input.Operation == aicapability.OperationAIWorkbenchChatImages && input.Budget.AllocationVersion != aicapability.ChatImageAllocationV1 {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
+	if input.Profile.SharedProductVision() {
+		cost, e := input.Profile.MaximumCost()
+		points, pe := input.Profile.OfficialTariff.ReserveTextMicropoints(input.Profile.MaximumPromptTokens, input.Profile.MaximumCompletionTokens)
+		if e != nil || pe != nil || route.CredentialOwner != credential.PlatformOwner || route.TextPurposeSpendLimits.MaximumMicropoints <= 0 || !route.TextPurposeSpendLimits.Covers(cost, points) {
+			return QualifiedRoute{}, ErrNotDispatched
+		}
+	}
 	if input.Profile.SharedChatVision() {
 		if !input.TaskBudget.Covers(quote) {
 			return QualifiedRoute{}, ErrNotDispatched
@@ -438,7 +445,7 @@ func textRecord(input aicapability.TextInputIdentity, quote aicapability.TextQuo
 	if p.BillingMode == aicapability.ModelUsageOnly {
 		record.RoutingKey = p.ClientName
 		record.PolicyVersion = p.UsageMappingVersion
-	} else if p.SharedChatVision() || input.Operation == aicapability.OperationCommerceGoalDecision {
+	} else if aicapability.SharedVisionPolicy(p.AdapterPolicyVersion) || input.Operation == aicapability.OperationCommerceGoalDecision {
 		record.RoutingKey = p.ClientName
 	}
 	return record
@@ -498,6 +505,9 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		input.CommerceTaskBudget = &grant
 	}
 	if (officialPlainResponsesPolicy(input.Profile.AdapterPolicyVersion) || input.Profile.AdapterPolicyVersion == aicapability.SharedChatVisionPolicy) && (validate == nil || beforeReserve == nil || beforeSend == nil) {
+		return TextOutput{}, ErrNotDispatched
+	}
+	if input.Profile.AdapterPolicyVersion == aicapability.SharedProductVisionPolicy && (validate == nil || beforeSend == nil) {
 		return TextOutput{}, ErrNotDispatched
 	}
 	intakeProposal := input.IntakeProposal()
@@ -710,20 +720,36 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		guardCfg.SingleImage = &SingleImageRequest{Image: *input.Image, System: input.System, Prompt: input.Prompt}
 	} else if aicapability.MultiImageTextOperation(input.Operation) || input.IntakeProposal() {
 		guardCfg.chatImages = &chatImageRequest{proposalSchema: proposalSchema, Operation: input.Operation, Images: input.Images, System: input.System, Prompt: input.Prompt}
-		if p.SharedChatVision() {
-			guardCfg.ResponseModelID = p.VisionSnapshot
-			guardCfg.platformCachedPrice = p.OfficialTariff.Rates.CachedInputText > 0
-			guardCfg.visionDigest = wireSHA(sharedVisionWire(guardCfg, base64.StdEncoding.EncodeToString(input.ImageContents[0])))
-		}
 	} else if input.Operation == aicapability.OperationOwnProductIntake {
 		guardCfg.visionText = &boundVisionText{System: input.System, Prompt: input.Prompt}
+	}
+	if aicapability.SharedVisionPolicy(p.AdapterPolicyVersion) {
+		data := input.ImageContent
+		if p.SharedChatVision() {
+			data = input.ImageContents[0]
+		}
+		guardCfg.ResponseModelID = p.VisionSnapshot
+		guardCfg.platformCachedPrice = p.OfficialTariff.Rates.CachedInputText > 0
+		wire := sharedVisionWire(guardCfg, base64.StdEncoding.EncodeToString(data))
+		if len(wire) == 0 || int64(len(wire)) > guardCfg.MaximumRequestBytes {
+			return TextOutput{}, ErrNotDispatched
+		}
+		guardCfg.visionDigest = wireSHA(wire)
 	}
 	baseTransport := e.BaseTransport
 	if boundedAction && p.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy &&
 		(guardCfg.ownedText && e.OwnedPresetTransport == nil || !guardCfg.ownedText && e.PresetTransport == nil) {
 		return TextOutput{}, ErrNotDispatched
 	}
-	if guardCfg.ownedText && p.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy {
+	if guardCfg.presetVision() {
+		baseTransport = e.PresetTransport
+		if usageOnly {
+			baseTransport = e.OwnedPresetTransport
+		}
+		if baseTransport == nil {
+			return TextOutput{}, ErrNotDispatched
+		}
+	} else if guardCfg.ownedText && p.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy {
 		baseTransport = e.OwnedPresetTransport
 	} else if p.PlatformPresetText() && e.PresetTransport != nil {
 		baseTransport = e.PresetTransport
@@ -811,7 +837,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			}
 			// Chat images use the original enterprise deployment binding, whose
 			// implicit credential owner must also be rechecked after this gate.
-			if route.CredentialOwner != "" || aicapability.MultiImageTextOperation(input.Operation) ||
+			if route.CredentialOwner != "" || p.SharedProductVision() || aicapability.MultiImageTextOperation(input.Operation) ||
 				input.Budget.AllocationVersion == aicapability.ImageAnalysisAllocationV1 {
 				current, err := e.admitted(ctx, input, quote)
 				if err != nil || !sameRoute(route, current) {

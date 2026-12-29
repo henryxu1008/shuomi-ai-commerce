@@ -184,10 +184,6 @@ func (s *SharedModelService) ReadModelPurpose(ctx context.Context, org string, o
 	return s.readCategory(ctx, org, purposeCategory(op), p)
 }
 
-type chatVisionCatalog interface {
-	ChatVisionChoices(context.Context, string) ([]ModelQualification, error)
-}
-
 func chatVisionConnection(ref ModelBindingReference) string {
 	raw, ok := strings.CutPrefix(ref.Version, "vision-v1-")
 	conn, version, found := strings.Cut(raw, ".")
@@ -200,18 +196,6 @@ func chatVisionConnection(ref ModelBindingReference) string {
 
 // A purpose-only publication may be considered only for an explicit choice.
 func (s *SharedModelService) purposeBase(ctx context.Context, org string, category ModelCategory, ref ModelBindingReference, explicit, dedicatedTitle bool) (ModelQualification, error) {
-	if c, ok := s.Catalog.(chatVisionCatalog); ok && explicit && category == ModelCategoryMultimodal && chatVisionConnection(ref) != "" {
-		rows, err := c.ChatVisionChoices(ctx, org)
-		if err != nil {
-			return ModelQualification{}, err
-		}
-		for _, q := range rows {
-			if q.Reference == ref {
-				return validateModelQualification(org, category, ref, q, nil)
-			}
-		}
-		return ModelQualification{OrganizationID: org, Category: category, Reference: ref, Channel: "UNKNOWN", Model: "UNKNOWN", Reason: "MODEL_EVIDENCE_MISSING"}, nil
-	}
 	if dedicatedTitle {
 		q, err := s.Catalog.(titleCatalog).QualifyTitle(ctx, org, ref, explicit)
 		if errors.Is(err, ErrNeedsConfiguration) {
@@ -285,6 +269,16 @@ func (s *SharedModelService) forPurpose(ctx context.Context, org string, op ai.O
 	}
 	if op == ai.OperationCommerceGoalDecision {
 		return s.qualifyCommerceDecision(ctx, org, q)
+	}
+	if q.Category == ModelCategoryMultimodal && chatVisionConnection(ref) != "" {
+		profile, ok := q.TextProfiles[string(op)]
+		if !ok || ai.VisionPurpose(profile.PromptVersion, profile.OutputSchemaVersion) != op {
+			q.Ready = false
+			q.Reason = "OPEN_CONSUMER_MISSING"
+			return q, nil
+		}
+		q.Text = &profile
+		q.ProfileVersion, _ = profile.Digest()
 	}
 	capacity := q.TextCapacities[string(op)]
 	profile := q.TextProfiles[string(op)]
@@ -538,13 +532,13 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 			}
 		}
 	}
-	if c, ok := s.Catalog.(chatVisionCatalog); ok && p == string(ai.OperationAIWorkbenchChatImages) {
-		rows, err := c.ChatVisionChoices(ctx, org)
+	if cat == ModelCategoryMultimodal {
+		rows, err := s.visionChoices(ctx, org, "", true)
 		if err != nil {
 			return result, err
 		}
 		for _, candidate := range rows {
-			q, err := validateModelQualification(org, cat, candidate.Reference, candidate, nil)
+			q, err := s.forPurpose(ctx, org, choiceOperation(p), candidate)
 			if err != nil {
 				return result, err
 			}

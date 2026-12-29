@@ -960,7 +960,7 @@ func (r SharedTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey)
 		strictBounds = q.StrictProductPlanningBounds
 	}
 	var bailianOrganization string
-	if p.SharedChatVision() || p.PlatformEnterpriseText() && q.CredentialOwner == credential.PlatformOwner || p.OwnedEnterpriseText() && q.CredentialOwner == "" {
+	if p.SharedChatVision() || p.SharedProductVision() || p.PlatformEnterpriseText() && q.CredentialOwner == credential.PlatformOwner || p.OwnedEnterpriseText() && q.CredentialOwner == "" {
 		bailianOrganization = key.OrganizationID
 	}
 	return governed.RoutePolicy{PlatformTextOrganization: bailianOrganization, TextPurposeSpendLimits: q.TextPurposeSpendLimits[string(key.Operation)], StrictProductPlanningBounds: strictBounds, CredentialOwner: q.CredentialOwner, Profile: p, TextCapacity: q.TextCapacities[string(key.Operation)],

@@ -550,6 +550,9 @@ it("uses a dedicated vision receipt on the enterprise account, without any platf
  expect(screen.queryByRole("button",{name:/开放企业/})).toBeNull();
  expect(calls.filter(url=>url===base+"/text-test")).toHaveLength(1);
  expect(calls.at(-1)).toContain("ability=vision");
+ const link=await screen.findByRole("link",{name:"设为默认图片理解模型"});
+ const destination=new URL(link.getAttribute("href")!,"https://test.invalid");
+ expect(Object.fromEntries(destination.searchParams)).toEqual({view:"images",ability:"vision",providerChannel:connectionId,model,version:entry.version,org:organizationId});
 });
 
 it("refreshes owned category counts from the server after learning public capabilities, without a test",async()=>{

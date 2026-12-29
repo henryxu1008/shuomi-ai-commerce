@@ -922,6 +922,7 @@ function missingPurposeModel(row:PurposeRow) {
  return "尚未设置企业"+purposeCategory[row.category]+"模型";
 }
 function followLabel(row:PurposeRow) {
+ if(row.category==="multimodal")return "跟随企业图片理解模型";
  return row.defaultFromAgent?"跟随智能体默认":"跟随企业设置";
 }
 function SeparateTitles({row}:{row:PurposeRow}) {

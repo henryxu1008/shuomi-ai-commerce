@@ -305,12 +305,7 @@ func (m modelRoutePricingModule) serve(c *gin.Context, op string, platform bool)
 		}
 		c.JSON(200, out)
 	case "options":
-		options, ok := m.services.Shared.Catalog.(d.SharedModelOptions)
-		if !ok {
-			modelRouteFailure(c, d.ErrUnavailable)
-			return
-		}
-		rows, e := options.Options(ctx, org)
+		rows, e := m.services.Shared.Options(ctx, org)
 		if e != nil {
 			modelRouteFailure(c, e)
 			return
@@ -417,6 +412,9 @@ func (m modelRoutePricingModule) serve(c *gin.Context, op string, platform bool)
 				return
 			}
 			preview, e := m.services.Shared.Preview(ctx, org, input.Selection)
+			if e == nil {
+				e = input.CheckVision(current.Payload.SharedModels, preview)
+			}
 			if e != nil {
 				modelRouteFailure(c, e)
 				return
@@ -453,11 +451,7 @@ func publicSharedPreview(preview *d.SharedModelPreview) any {
 	}
 	models := make([]d.ModelOption, 0, len(preview.Models))
 	for _, q := range preview.Models {
-		option := d.ModelOption{Category: q.Category, Reference: q.Reference, Channel: q.Channel, Model: q.Model, Ready: q.Ready, Reason: q.Reason, ChannelName: q.ChannelName}
-		if q.Price.Validate() == nil {
-			price := q.Price
-			option.Price = &price
-		}
+		option := q.DefaultOption()
 		models = append(models, option)
 	}
 	return gin.H{"ready": preview.Ready, "models": models}

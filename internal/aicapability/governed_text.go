@@ -106,8 +106,8 @@ func (p ModelProfile) ValidateShape() error {
 			return ErrTextProfile
 		}
 	}
-	if p.AdapterPolicyVersion == SharedChatVisionPolicy {
-		if !p.sharedChatVisionShape() {
+	if SharedVisionPolicy(p.AdapterPolicyVersion) {
+		if !p.sharedVisionShape() {
 			return ErrTextProfile
 		}
 	} else if p.VisionSnapshot != "" {
@@ -143,7 +143,7 @@ func (p ModelProfile) ValidateShape() error {
 	} else if p.RegisteredResponsesEvidence != "" || p.RegisteredResponsesReasoning != "" {
 		return ErrTextProfile
 	}
-	if p.AdapterKind == "google-generate-content" && p.AdapterPolicyVersion != PlatformPresetTextPolicy {
+	if p.AdapterKind == "google-generate-content" && p.AdapterPolicyVersion != PlatformPresetTextPolicy && !SharedVisionPolicy(p.AdapterPolicyVersion) {
 		if !ValidGeminiThinkingMode(p.ThinkingMode) {
 			return ErrTextProfile
 		}
@@ -164,7 +164,7 @@ func (p ModelProfile) ValidateShape() error {
 		return ErrTextProfile
 	}
 	if p.BillingMode == ModelUsageOnly {
-		if p.ImagePromptTokenEstimate != 0 || !p.PlatformTextPolicy() && p.AdapterKind != "openai-compatible" || !ValidOwnedTextUsageMapping(p.UsageMappingVersion) ||
+		if p.ImagePromptTokenEstimate != 0 || !p.PlatformTextPolicy() && p.AdapterPolicyVersion != SharedChatVisionPolicy && p.AdapterKind != "openai-compatible" || !ValidOwnedTextUsageMapping(p.UsageMappingVersion) ||
 			p.Currency != "" || p.CostPricingVersion != "" || p.InputMicrosPerMillion != 0 || p.OutputMicrosPerMillion != 0 || p.OfficialTariff != (OfficialModelTariff{}) {
 			return ErrTextProfile
 		}
@@ -611,9 +611,13 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	chatImageBudget := input.Budget.AllocationVersion == ChatImageAllocationV1
+	if input.Profile.AdapterPolicyVersion == SharedProductVisionPolicy && (!input.Profile.SharedProductVision() || input.Image == nil ||
+		VisionPurpose(input.Profile.PromptVersion, input.Profile.OutputSchemaVersion) != input.Operation || input.Budget != (TextBudgetRequest{}) || input.TaskBudget != (TextTaskBudget{})) {
+		return TextQuote{}, ErrTextEnvelope
+	}
 	sharedVision := input.Profile.AdapterPolicyVersion == SharedChatVisionPolicy
 	if sharedVision && (!chatImageBudget || !input.Profile.SharedChatVision() || len(input.Images) != 1 ||
-		input.Profile.ProviderID == "bailian" && int64(input.Images[0].Width)*int64(input.Images[0].Height) > 1<<20) {
+		!input.Profile.visionDimensions(input.Images[0])) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	trialImageBudget := input.Budget.AllocationVersion == ProductImageTrialAllocationV1
@@ -811,18 +815,16 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		}
 	}
 	if input.Image != nil {
-		promptBound += SingleImagePromptEstimate(input.Profile)
+		if !input.Profile.visionDimensions(*input.Image) {
+			return TextQuote{}, ErrTextEnvelope
+		}
+		promptBound += input.Profile.visionTokens(*input.Image)
 		wireBound += base64.StdEncoding.EncodedLen(input.Image.ByteLength) + len("data:"+input.Image.MediaType+";base64,")
 	}
 	for _, image := range input.Images {
 		visionTokens := SingleImagePromptTokenBound
-		if sharedVision && input.Profile.ProviderID == "openai" {
-			// Low detail may still use 32px patches. Count original dimensions
-			// without any resizing discount and round the published maximum
-			// multiplier (2.46) up. The floor also covers fixed low-detail tiles.
-			// https://developers.openai.com/api/docs/guides/images-vision
-			patches := int64((image.Width+31)/32) * int64((image.Height+31)/32)
-			visionTokens = max(visionTokens, 3*patches+1)
+		if sharedVision {
+			visionTokens = input.Profile.visionTokens(image)
 		}
 		promptBound += visionTokens
 		wireBound += base64.StdEncoding.EncodedLen(image.ByteLength) + len("data:"+image.MediaType+";base64,")

@@ -5,6 +5,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 )
 
 // DashScopeDeepSeekV41FlashNonThinkingPolicy fixes the request semantics of
@@ -13,8 +14,12 @@ import (
 const DashScopeDeepSeekV41FlashNonThinkingPolicy = "dashscope-deepseek-v4.1-flash-nonthinking-v1"
 
 func validFixedAdapterPolicy(adapter AdapterKind, provider, modelID, policy string) bool {
-	if policy == aicapability.SharedChatVisionPolicy {
-		return adapter == AdapterOpenAICompatible && (provider == "bailian" || provider == "openai") && aicapability.ValidRegisteredPlatformTextModel(modelID)
+	if aicapability.SharedVisionPolicy(policy) {
+		if provider != "openai" && provider != "bailian" {
+			p, ok := providerpreset.PlatformTextService(provider)
+			return ok && p.SupportsVision() && validPresetAdapter(adapter, provider, modelID)
+		}
+		return adapter == AdapterOpenAICompatible && aicapability.ValidRegisteredPlatformTextModel(modelID)
 	}
 	if adapter == AdapterGRSaiGenerateContent || (policy == GRSaiProductVisionPolicy || policy == aicapability.GRSaiPublicProductImageAdapterPolicy) {
 		return adapter == AdapterGRSaiGenerateContent && provider == "grsai" && modelID == GRSaiProductVisionModel && (policy == GRSaiProductVisionPolicy || policy == aicapability.GRSaiPublicProductImageAdapterPolicy)

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	"io"
 	"mime"
 	"net/http"
@@ -32,7 +33,9 @@ type Observation struct {
 	CommerceLimits                            OpenAIModelLimits `json:"-"`
 	ImageMicros                               int64             `json:"imageMicros,omitempty"` // CNY micros per output image, mutually exclusive with token rates.
 	ImageTokens                               ImageTokenRate    `json:"-"`
-	ImageCandidate                            bool              `json:"-"` // Public image model, never a text offer.
+	visionOnly, unifiedInput                  bool              // internal schedule eligibility, never part of a receipt
+	VisionInput                               bool              `json:"visionInput,omitempty"` // Explicit image-input tariff for an admitted preset probe.
+	ImageCandidate                            bool              `json:"-"`                     // Public image model, never a text offer.
 	EnterpriseMaxInput                        int64
 	EnterpriseSharedMode                      bool
 	Source, PublicModel                       string
@@ -74,6 +77,7 @@ type book struct {
 	guideFetching sync.Mutex
 	digest        [sha256.Size]byte
 	publicDetail  [sha256.Size]byte
+	visionDetail  [sha256.Size]byte // optional separate image-input rules, under fetching
 	public        map[string]Observation
 	hints         map[string]DirectoryHint
 	freshUntil    time.Time
@@ -373,7 +377,8 @@ func (c *Catalog) SupportsAbility(provider, ability string) bool {
 	case "", "text":
 		return true
 	case "vision":
-		return provider == "openai" || provider == "bailian"
+		p, ok := providerpreset.PlatformTextService(provider)
+		return provider == "openai" || provider == "bailian" || ok && p.SupportsVision()
 	case "generation", "editing":
 		return provider == "openai" || provider == "bailian" || ai.PresetImageProvider(provider)
 	}
@@ -405,7 +410,7 @@ func (c *Catalog) resolveAbility(ctx context.Context, provider, model, ability s
 		if image {
 			return c.resolveImage(ctx, b, provider, model, ability, allow)
 		}
-		return c.resolvePreset(ctx, b, provider, model, allow)
+		return c.resolvePreset(ctx, b, provider, model, ability, allow)
 	}
 	limit := int64(256 << 10)
 	r.Source = openAIURL

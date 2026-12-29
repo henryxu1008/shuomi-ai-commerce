@@ -15,6 +15,29 @@ const prepared={configurationSnapshotRef:{Kind:"agent-configuration-v1",ID:"1111
 const panel=()=>render(<OwnProductIntake scope={scope} member="member" images={[]} uploaded={new Set()} disabled={false} onAdopt={vi.fn()}/>);
 afterEach(()=>{cleanup();sessionStorage.clear();request.mockReset();vi.unstubAllGlobals()});
 
+it("explains image-only vision intake, keeps the notes and requires a fresh check with the selected image",async()=>{
+ vi.stubGlobal("crypto",webcrypto);
+ const user=userEvent.setup(),image="https://images.example/red.png";
+ request.mockResolvedValueOnce(prepared).mockRejectedValueOnce(new MarketAPIError("OWN_INTAKE_IMAGE_REQUIRED",409)).mockResolvedValueOnce(prepared);
+ render(<OwnProductIntake scope={scope} member="member" images={[image]} uploaded={new Set([image])} disabled={false} onAdopt={vi.fn()}/>);
+ await user.click(screen.getByRole("button",{name:"开始整理资料"}));
+ const input=screen.getByLabelText("给 AI 的商品资料");
+ await user.type(input,notes);
+ const check=screen.getByRole("button",{name:"检查生成用量"});
+ await user.click(check);
+ await screen.findByRole("button",{name:"确认生成候选"});
+ await user.click(check);
+ expect(await screen.findByRole("alert")).toHaveTextContent(/当前模型只核验了图片理解.*选择一张商品图片.*支持无图录入的模型/);
+ expect(input).toHaveValue(notes);
+ expect(screen.queryByRole("button",{name:"确认生成候选"})).toBeNull();
+ await user.selectOptions(screen.getByRole("combobox"),image);
+ expect(request).toHaveBeenCalledTimes(2);
+ await user.click(check);
+ await screen.findByRole("button",{name:"确认生成候选"});
+ expect(request.mock.calls[2][4].body).toMatchObject({notes,imageNumber:1,imageUrl:image});
+ expect(request.mock.calls.every(call=>call[1]==="prepare")).toBe(true);
+});
+
 it("shows a row and field reason without adopting or calling again",async()=>{
  vi.stubGlobal("crypto",webcrypto);
  const user=userEvent.setup();

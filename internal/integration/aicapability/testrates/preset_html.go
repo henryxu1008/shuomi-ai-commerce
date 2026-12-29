@@ -3,6 +3,7 @@ package testrates
 import (
 	"bytes"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -166,6 +167,11 @@ func (s *schedule) deepseek(raw []byte, start time.Time) {
 					rates[j] = lo
 				}
 				s.put(id, rates[1], rates[2], rates[0], untieredInputLimit)
+				for _, row := range rows[:i] {
+					if col := slices.Index(row, "图像理解"); col >= 0 && len(row) == col+1+len(ids) && row[col+1+k] == "支持" {
+						s.admitVision(id)
+					}
+				}
 			}
 		}
 	}
@@ -222,7 +228,11 @@ func (s *schedule) geminiRates(id string, r [][]string, now time.Time) {
 		}
 	}
 	s.put(id, in, out, cached, untieredInputLimit)
+	if strings.Contains(r[1][2], "(text / image / video") {
+		s.admitVision(id)
+	}
 	if row, ok := s.rows[id]; ok {
+		row.unifiedInput = geminiAmount.MatchString(r[1][2]) && !strings.Contains(r[1][2], "(")
 		row.ValidBefore = before
 		s.rows[id] = row
 	}

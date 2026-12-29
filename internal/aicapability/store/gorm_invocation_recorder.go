@@ -675,20 +675,37 @@ func validPricedTextOperationIdentity(record aicapability.InvocationRecord) bool
 	}
 	ownedVision := aicapability.IsScopedCommandID("um-vision-", record.RoutingKey)
 	if ownedVision || aicapability.IsScopedCommandID("vision-", record.RoutingKey) {
-		if record.Operation != aicapability.OperationAIWorkbenchChatImages || record.AgentRunID != "" || record.BusinessTaskID != "" ||
-			record.Capability != aicapability.CapabilityAIWorkbenchChatPlanning || record.PromptVersion != aicapability.ChatImagePromptVersion || record.PromptKey != aicapability.ChatImageAnswerVersion ||
-			!aicapability.ValidRegisteredPlatformTextModel(record.ModelID) || record.MaximumCompletionTokens > 4096 || record.ImageCount != 0 ||
-			record.CredentialReference == "" || record.ConfigurationVersion == "" {
+		if record.BusinessTaskID != "" || !aicapability.ValidRegisteredPlatformTextModel(record.ModelID) || record.MaximumCompletionTokens > 4096 || record.ImageCount != 0 ||
+			record.CredentialReference == "" || record.ConfigurationVersion == "" || aicapability.VisionPurpose(record.PromptVersion, record.PromptKey) != record.Operation {
+			return false
+		}
+		switch record.Operation {
+		case aicapability.OperationAIWorkbenchChatImages:
+			if record.AgentRunID != "" || record.Capability != aicapability.CapabilityAIWorkbenchChatPlanning {
+				return false
+			}
+		case aicapability.OperationProductImageAnalysis:
+			if ownedVision || record.AgentRunID == "" || record.Capability != aicapability.CapabilityProductImageAnalysis {
+				return false
+			}
+		case aicapability.OperationOwnProductIntake:
+			if ownedVision || record.AgentRunID == "" || record.Capability != aicapability.CapabilityProductEnrichText {
+				return false
+			}
+		default:
 			return false
 		}
 		if ownedVision {
+			p, ok := providerpreset.PlatformTextService(record.ProviderID)
 			return record.BillingMode == aicapability.ModelUsageOnly && (record.ProviderID == "openai" && record.PolicyVersion == "openai-text-v1" ||
-				record.ProviderID == "bailian" && record.PolicyVersion == aicapability.ReferenceTextTotalsV1)
+				(record.ProviderID == "bailian" || ok && p.SupportsVision()) && record.PolicyVersion == aicapability.ReferenceTextTotalsV1)
 		}
 		t := record.OfficialTariff
+		p, ok := providerpreset.PlatformTextProfile(t.Channel)
 		return record.BillingMode == aicapability.ModelPlatformPoints && t.MatchesWireModel(record.ModelID) &&
 			(record.ProviderID == "openai" && t.Channel == "openai-direct" && t.UsageVersion == "openai-text-v1" && t.Currency == "USD" ||
-				record.ProviderID == "bailian" && t.Channel == providerpreset.PlatformBailianTextSetup && t.UsageVersion == aicapability.ReferenceTextTotalsV1 && t.Currency == "CNY")
+				record.ProviderID == "bailian" && t.Channel == providerpreset.PlatformBailianTextSetup && t.UsageVersion == aicapability.ReferenceTextTotalsV1 && t.Currency == "CNY" ||
+				ok && p.SupportsVision() && p.BillingService == record.ProviderID && p.Currency == t.Currency && t.UsageVersion == aicapability.ReferenceTextTotalsV1 && t.WireModel == "")
 	}
 	if record.Operation == aicapability.OperationOwnedTextVerification {
 		return validTextTestIdentity(record)
