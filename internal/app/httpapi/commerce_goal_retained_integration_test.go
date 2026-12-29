@@ -587,6 +587,47 @@ func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
 					require.Equal(t, ai.ModelUsageOnly, view.Messages[2].Usage.BillingMode)
 					require.Equal(t, "0", view.Messages[2].Usage.SettledMicropoints)
 					if protocolOnly {
+						// Use the original delivered reply, without issuing an ordinary
+						// probe. The default must not erase the existing Chat override.
+						defaults := qualified
+						catalog := defaults.Catalog.(*q.SharedCatalog)
+						catalog.Catalog, err = q.NewCatalog(fixedMiniPurposeDefinitions(tenant.org))
+						require.NoError(t, err)
+						catalog.Managed.Catalog = catalog.Catalog
+						catalog.PurposeEnabled = func(string, ai.Operation) bool { return true }
+						before := keys.reads.Load()
+						options, e := defaults.TextChoices(ctx, tenant.org)
+						require.NoError(t, e)
+						var opt d.ModelOption
+						for _, o := range options.Options {
+							if o.Model == tenant.model && d.OwnedTextConnection(o.Reference) == tenant.connection {
+								opt = o
+							}
+						}
+						require.True(t, opt.Ready)
+						require.Equal(t, ai.ModelUsageOnly, opt.BillingMode)
+						saved, e := defaults.ChooseText(ctx, tenant.org, tenant.actor, uuid.NewString(), d.TextChoiceInput{ExpectedRevision: options.Revision, Reference: opt.Reference, Quote: opt.Quote})
+						require.NoError(t, e)
+						require.Equal(t, selected.Reference, saved.Payload.SharedModels.ModelPurposes[purpose].Reference)
+						prior, digest, e := defaults.CommerceDecisionRoute(ctx, tenant.org)
+						require.NoError(t, e)
+						_, e = defaults.ChooseModelPurpose(ctx, tenant.org, tenant.actor, uuid.NewString(), d.ModelPurposeInput{ExpectedRevision: saved.ID, Purpose: purpose, Clear: true}, allow)
+						require.NoError(t, e)
+						inherits, e := defaults.CommerceDecisionSelection(ctx, tenant.org)
+						require.NoError(t, e)
+						require.True(t, inherits)
+						menu, e := defaults.ModelPurposes(ctx, tenant.org, purpose)
+						require.NoError(t, e)
+						require.False(t, menu.Rows[0].Specified)
+						require.NotNil(t, menu.Rows[0].Current)
+						require.True(t, menu.Rows[0].Current.Ready)
+						require.Equal(t, selected.Reference, menu.Rows[0].Current.Reference)
+						inherited, current, e := defaults.CommerceDecisionRoute(ctx, tenant.org)
+						require.NoError(t, e)
+						require.Equal(t, digest, current)
+						require.Equal(t, prior.Text, inherited.Text)
+						require.Equal(t, before, keys.reads.Load())
+						require.EqualValues(t, 1, creates.Load())
 						return
 					}
 					if version == ai.CommerceDecisionSchemaV2 {

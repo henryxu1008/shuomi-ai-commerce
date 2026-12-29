@@ -29,6 +29,9 @@ type abilityImagesFixture struct {
 	secrets         int
 }
 
+func (f *abilityImagesFixture) ManualProductImagePreference(context.Context, string) (d.ModelBindingReference, error) {
+	return d.ModelBindingReference{ID: f.row.BindingID, Version: f.row.RevisionID}, nil
+}
 func (f *abilityImagesFixture) ReadImageDispatch(ctx context.Context, org, binding string) (d.AbilityImageOption, error) {
 	if f.revoked || org != "org-1" || binding != f.row.BindingID {
 		return d.AbilityImageOption{}, d.ErrUnavailable
@@ -98,6 +101,7 @@ func TestAbilityImageFactoryRechecksBeforeHTTP(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, options, 1)
 			require.Equal(t, kind, options[0].Ability)
+			require.Equal(t, kind == "editing", options[0].RecommendedForPlan)
 			q, err := reader.ReadImageGenerationQuote(ctx, identity, options[0].Route)
 			require.NoError(t, err)
 			require.Equal(t, meta.ImageQuote(), q)

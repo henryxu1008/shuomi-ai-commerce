@@ -45,7 +45,7 @@ func (s SharedModelSelection) choicePurposes(enabled []string) ([]string, bool) 
 }
 
 func (s *SharedModelService) titleQualification(ctx context.Context, org, p string, ref ModelBindingReference, explicit bool) (ModelQualification, error) {
-	base, err := s.purposeBase(ctx, org, ModelCategoryText, ref, explicit, s.usesTitleScope(org, p))
+	base, err := s.purposeBase(ctx, org, ModelCategoryText, ref, explicit || registeredText(ref), s.usesTitleScope(org, p))
 	if errors.Is(err, ErrNeedsConfiguration) {
 		return ModelQualification{OrganizationID: org, Category: ModelCategoryText, Reference: ref, Reason: "OPEN_CONSUMER_MISSING"}, nil
 	}

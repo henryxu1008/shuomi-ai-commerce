@@ -18,10 +18,10 @@ export function businessFeeLabel(model?:FeeFact) {
 
 function emptySource(source:ChoiceSource,forDefault:boolean) {
  if(source==="enterprise")return forDefault?
-  "当前没有可设为企业默认的自有型号。请在自有型号中核对文字测试和适用范围。":
+  "当前没有可设为企业默认的自有型号。请在自有型号中核对文字能力和账号状态。":
   "此用途暂无自有型号。请在自有型号中核对对应能力的测试结果和适用范围。";
  return forDefault?
-  "当前没有可设为企业默认的平台型号。仅支持部分用途的型号可按业务选用，或联系平台管理员核对开放范围。":
+  "当前没有可设为企业默认的平台型号。请联系平台管理员核对文字能力和企业开放范围。":
   "此用途暂无平台型号。请改选自有型号，或联系平台管理员核对该用途和企业开放范围。";
 }
 

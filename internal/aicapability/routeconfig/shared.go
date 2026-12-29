@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 )
@@ -284,7 +285,9 @@ func (s *SharedModelService) preview(ctx context.Context, org string, selection 
 		}
 		var q ModelQualification
 		var err error
-		if refresh && category == ModelCategoryMultimodal && chatVisionConnection(ref) != "" {
+		if refresh && category == ModelCategoryText {
+			q, err = s.textDefault(ctx, org, ref)
+		} else if refresh && category == ModelCategoryMultimodal && chatVisionConnection(ref) != "" {
 			q, err = s.visionQualification(ctx, org, ref, true)
 		} else {
 			q, err = s.qualify(ctx, org, category, ref)
@@ -514,7 +517,27 @@ func (s *SharedModelService) readCategory(ctx context.Context, org string, categ
 		return ModelQualification{}, "", ErrNotFound
 	}
 	_, explicit := p.SharedModels.modelChoice(purpose)
-	q, err := s.readPurposeBase(ctx, org, category, ref, purpose != "" && (explicit || purpose == string(aicapability.OperationCommerceGoalDecision)), s.usesTitleScope(org, purpose))
+	if purpose == string(aicapability.OperationCommerceGoalDecision) && !explicit {
+		action, handled, e := s.defaultConversation(ctx, org, choice)
+		if e != nil {
+			return action, "", e
+		}
+		if handled {
+			if !action.Ready || action.CommerceConfiguration == nil {
+				return action, "", ErrNeedsConfiguration
+			}
+			digest, e := purposeQuote(action, purpose)
+			return action, digest, e
+		}
+	}
+	authorizedPurpose := purpose != "" && (explicit || purpose == string(aicapability.OperationCommerceGoalDecision))
+	if !explicit && purpose != "" && category == ModelCategoryText && registeredText(ref) {
+		if !slices.Contains(s.EnabledPurposes(org), purpose) {
+			return ModelQualification{}, "", ErrNeedsConfiguration
+		}
+		authorizedPurpose = true
+	}
+	q, err := s.readPurposeBase(ctx, org, category, ref, authorizedPurpose, s.usesTitleScope(org, purpose))
 	if err == nil && purpose != "" {
 		q, err = s.forPurpose(ctx, org, aicapability.PurposeOperation(purpose), q)
 	}

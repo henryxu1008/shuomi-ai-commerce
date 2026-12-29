@@ -319,7 +319,44 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 	choices, err = f.service.TextChoices(ctx, org)
 	require.NoError(t, err)
 	_, err = f.service.ChooseText(ctx, org, "admin", uuid.NewString(), d.TextChoiceInput{ExpectedRevision: choices.Revision, Reference: ref, Quote: "forged"})
-	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+	require.ErrorIs(t, err, d.ErrConflict)
+	setDefault := func(ref d.ModelBindingReference) {
+		t.Helper()
+		view, e := f.service.TextChoices(ctx, org)
+		require.NoError(t, e)
+		for _, option := range view.Options {
+			if option.Reference == ref {
+				require.True(t, option.Ready)
+				require.NotEmpty(t, option.Quote)
+				_, e = f.service.ChooseText(ctx, org, "admin", uuid.NewString(), d.TextChoiceInput{ExpectedRevision: view.Revision, Reference: ref, Quote: option.Quote})
+				require.NoError(t, e)
+				current, e := f.service.TextChoices(ctx, org)
+				require.NoError(t, e)
+				require.NotNil(t, current.Current)
+				require.Equal(t, option, *current.Current)
+				return
+			}
+		}
+		t.Fatal("missing eligible default")
+	}
+	setDefault(ref)
+	for _, op := range []ai.Operation{chat, content, ai.OperationProductAgentDecision, selection, research} {
+		purpose := ""
+		if op == content {
+			purpose = ai.ContentTitle
+		}
+		q, _, e := f.service.ReadModelPurpose(ctx, org, op, purpose)
+		if op == selection || op == research {
+			require.ErrorIs(t, e, d.ErrNeedsConfiguration)
+			continue
+		}
+		require.NoError(t, e)
+		require.Equal(t, ref, q.Reference)
+		require.Equal(t, cred.PlatformOwner, q.CredentialOwner)
+	}
+	_, _, err = f.service.ReadCategory(ctx, org, d.ModelCategoryText)
+	require.ErrorIs(t, err, d.ErrNeedsConfiguration, "a purpose is still required at execution")
+	setDefault(owned.Reference())
 	choose := func(purpose string) {
 		t.Helper()
 		view, e := f.service.ModelPurposes(ctx, org, purpose)
@@ -357,8 +394,8 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 	}
 	choices, err = f.service.TextChoices(ctx, org)
 	require.NoError(t, err)
-	require.Len(t, choices.Options, 1)
-	require.Equal(t, owned.Reference(), choices.Options[0].Reference)
+	require.Len(t, choices.Options, 2)
+	require.Equal(t, owned.Reference(), choices.Current.Reference)
 	for _, op := range []ai.Operation{research, selection} {
 		view, e := f.service.ModelPurposes(ctx, org, string(op))
 		require.NoError(t, e)
@@ -921,6 +958,27 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 			defer func() { f.platform.TextTests = original }()
 			verifyPlatformCommerceFixture(t, f, cfg, ledger, model, snapshot, conn, "fixture-platform-key", docs)
 			require.Equal(t, granted.ID, get().ID)
+			// The independently pinned plain chat takes precedence. Clearing
+			// it exposes the same approved platform route, never a new payer.
+			setDefault(ref)
+			inherits, err := f.service.CommerceDecisionSelection(ctx, org)
+			require.NoError(t, err)
+			require.False(t, inherits)
+			chatMenu, err := f.service.ModelPurposes(ctx, org, string(chat))
+			require.NoError(t, err)
+			_, err = f.service.ChooseModelPurpose(ctx, org, "admin", uuid.NewString(), d.ModelPurposeInput{ExpectedRevision: chatMenu.Revision, Purpose: string(chat), Clear: true}, allow)
+			require.NoError(t, err)
+			inherits, err = f.service.CommerceDecisionSelection(ctx, org)
+			require.NoError(t, err)
+			require.True(t, inherits)
+			inherited, _, err := f.service.CommerceDecisionRoute(ctx, org)
+			require.NoError(t, err)
+			require.Equal(t, ref, inherited.Reference)
+			require.Equal(t, cred.PlatformOwner, inherited.CredentialOwner)
+			require.Equal(t, ai.ModelPlatformPoints, inherited.Text.BillingMode)
+			require.Equal(t, profiles[0].OfficialTariff, inherited.Text.OfficialTariff)
+			choose(string(chat))
+			setDefault(owned.Reference())
 			choose(string(ai.OperationCommerceGoalDecision))
 			route, version, err := f.service.CommerceDecisionRoute(ctx, org)
 			require.NoError(t, err, "%+v", route)
@@ -1148,6 +1206,25 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		require.Equal(t, 1, sends)
 		require.Equal(t, 1, counts)
 		check(true)
+		text, e := f.service.TextChoices(ctx, org)
+		require.NoError(t, e)
+		var self d.ModelBindingReference
+		for _, o := range text.Options {
+			if d.OwnedTextConnection(o.Reference) == connection && o.Model == model {
+				self = o.Reference
+				require.Equal(t, ai.ModelUsageOnly, o.BillingMode)
+				require.Nil(t, o.Price)
+			}
+		}
+		require.NotEmpty(t, self.ID)
+		setDefault(self)
+		defaultContent, _, e := f.service.ReadModelPurpose(ctx, org, content, ai.ContentCombined)
+		require.NoError(t, e)
+		require.Equal(t, self, defaultContent.Reference)
+		require.Empty(t, defaultContent.CredentialOwner)
+		_, _, e = f.service.ReadModelPurpose(ctx, org, selection, "")
+		require.ErrorIs(t, e, d.ErrNeedsConfiguration)
+		setDefault(owned.Reference())
 		sharedOptions, e := f.service.Catalog.Options(ctx, org)
 		require.NoError(t, e)
 		for _, option := range sharedOptions {

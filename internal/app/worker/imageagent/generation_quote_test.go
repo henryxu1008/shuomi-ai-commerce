@@ -304,6 +304,9 @@ func TestManualImagePreferenceOnlyMarksAnExactCurrentOpenAICandidate(t *testing.
 			var options []map[string]any
 			require.NoError(t, json.Unmarshal(wire, &options))
 			require.NotContains(t, options[0], "recommendedForPlan")
+			for _, row := range rows {
+				require.Equal(t, !tc.want && tc.ref.ID != "", row.EditingDefaultUnavailable)
+			}
 			if tc.want {
 				require.Equal(t, true, options[1]["recommendedForPlan"])
 			} else {

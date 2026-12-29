@@ -271,6 +271,7 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 		require.NoError(t, e)
 		require.Len(t, rows, 1)
 		require.Equal(t, kind, rows[0].Ability)
+		s.Catalog.ManualImageOrganization = org
 		service := d.SharedModelService{Repository: repo, Catalog: s.Catalog, ArtworkOrganization: org}
 		purpose := func(p string) d.ModelPurposeView {
 			v, err := service.ModelPurposes(ctx, org, p)
@@ -282,7 +283,30 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 		if kind == "editing" {
 			require.Empty(t, viewModel.Options)
 			require.Nil(t, viewModel.Rows[0].Current)
+			v := purpose(d.ManualProductImagePurpose)
+			require.Len(t, v.Options, 1)
+			require.Nil(t, v.Rows[0].Current)
+			opt := v.Options[0]
+			require.Equal(t, rows[0].BindingID, opt.Reference.ID)
+			require.Equal(t, rows[0].RevisionID, opt.Reference.Version)
+			require.Equal(t, owned, opt.Source == "enterprise")
+			require.Equal(t, !owned, opt.Price != nil)
+			save := d.ModelPurposeInput{ExpectedRevision: v.Revision, Purpose: d.ManualProductImagePurpose, Reference: &opt.Reference, Quote: "stale"}
+			authorize := func(context.Context) error { return nil }
+			_, e = service.ChooseModelPurpose(ctx, org, "actor", uuid.NewString(), save, authorize)
+			require.ErrorIs(t, e, d.ErrConflict)
+			save.Quote = opt.Quote
+			_, e = service.ChooseModelPurpose(ctx, org, "actor", uuid.NewString(), save, authorize)
+			require.NoError(t, e)
+			preferred, e := service.ManualProductImagePreference(ctx, org)
+			require.NoError(t, e)
+			require.Equal(t, opt.Reference, preferred)
+			current := purpose(d.ManualProductImagePurpose)
+			require.True(t, current.Rows[0].Current.Ready)
+			require.Empty(t, current.Rows[0].Current.Quote)
+			require.Equal(t, 1, calls)
 		} else {
+			require.Empty(t, purpose(d.ManualProductImagePurpose).Options)
 			require.Len(t, viewModel.Options, 1)
 			require.Equal(t, owned, viewModel.Rows[0].Current != nil)
 			_, err := service.ModelPurposes(ctx, "other", "pod.artwork.generate")
@@ -369,6 +393,13 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 			require.Empty(t, invalid.Options)
 			require.True(t, invalid.Rows[0].Specified)
 			require.False(t, invalid.Rows[0].Current.Ready)
+		} else {
+			invalid := purpose(d.ManualProductImagePurpose)
+			require.Empty(t, invalid.Options)
+			require.True(t, invalid.Rows[0].Specified)
+			require.False(t, invalid.Rows[0].Current.Ready)
+			_, e = service.ManualProductImagePreference(ctx, org)
+			require.ErrorIs(t, e, d.ErrNeedsConfiguration)
 		}
 		require.Zero(t, f.charged.Load())
 	}

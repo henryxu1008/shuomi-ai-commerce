@@ -29,10 +29,10 @@ func (s *SharedModelService) generation(org string) generationCatalog {
 	return c
 }
 
-func presetGeneration(o AbilityImageOption) bool {
+func presetDefaultImage(o AbilityImageOption) bool {
 	m, p := o.Credential, o.Profile
 	if p.Protocol != PresetImageProtocol || m != m.WithIdentity() || m.Provider != p.Provider || p.EndpointDigest != m.EndpointDigest || o.BaseURL != m.BaseURL ||
-		p.Billing.OfficialTariff.Channel != m.Channel || !p.Billing.ImageTerms(m.Provider, "generation").Matches(m.Provider, p.Model, "generation") {
+		p.Billing.OfficialTariff.Channel != m.Channel || !p.Billing.ImageTerms(m.Provider, o.Ability).Matches(m.Provider, p.Model, o.Ability) {
 		return false
 	}
 	if m.OwnedGRSaiImageAccount() {
@@ -43,12 +43,19 @@ func presetGeneration(o AbilityImageOption) bool {
 }
 
 func generationOption(org string, o AbilityImageOption) (ModelOption, error) {
+	return defaultImageOption(org, GenerationDefault, o)
+}
+
+func defaultImageOption(org, purpose string, o AbilityImageOption) (ModelOption, error) {
 	var opt ModelOption
+	if !(purpose == GenerationDefault && o.Ability == "generation" || purpose == ManualProductImagePurpose && o.Ability == "editing") {
+		return opt, ErrNeedsConfiguration
+	}
 	profile := o.Profile
 	ref := ModelBindingReference{ID: o.BindingID, Version: o.RevisionID}
-	if !validReference(ref) || o.Ability != "generation" || o.CredentialOwner != o.Credential.OrganizationID ||
-		o.BindingID != AbilityImageBinding("generation", o.CredentialOwner, profile.ConnectionID, profile.Model) || profile.ConfigurationVersion != ref.Version ||
-		profile.Protocol != AbilityImageProtocol && !presetGeneration(o) && !(profile.Protocol == OpenAIAbilityImageProtocol && profile.Provider == "openai" && o.Credential.Channel == cred.OfficialOpenAIChannel && o.BaseURL == cred.OfficialOpenAIBaseURL) || profile.CredentialReference != o.Credential.Reference || profile.ConnectionID != o.Credential.ConnectionID ||
+	if !validReference(ref) || o.CredentialOwner != o.Credential.OrganizationID ||
+		o.BindingID != AbilityImageBinding(o.Ability, o.CredentialOwner, profile.ConnectionID, profile.Model) || profile.ConfigurationVersion != ref.Version ||
+		profile.Protocol != AbilityImageProtocol && !presetDefaultImage(o) && !(profile.Protocol == OpenAIAbilityImageProtocol && profile.Provider == "openai" && o.Credential.Channel == cred.OfficialOpenAIChannel && o.BaseURL == cred.OfficialOpenAIBaseURL) || profile.CredentialReference != o.Credential.Reference || profile.ConnectionID != o.Credential.ConnectionID ||
 		!o.Credential.Enabled || !o.Credential.KeyPresent {
 		return opt, ErrNeedsConfiguration
 	}
@@ -64,7 +71,7 @@ func generationOption(org string, o AbilityImageOption) (ModelOption, error) {
 	default:
 		return ModelOption{}, ErrNeedsConfiguration
 	}
-	quote, err := sharedDigest([]any{org, GenerationDefault, opt})
+	quote, err := sharedDigest([]any{org, purpose, opt})
 	opt.Quote = quote
 	return opt, err
 }
@@ -131,7 +138,12 @@ func (s *SharedModelService) lockGenerationChoice(ctx context.Context, tx Creden
 	if err != nil {
 		return none, err
 	}
-	opt, err := generationOption(org, row)
+	return lockedImageSelection(org, input, row)
+}
+
+func lockedImageSelection(org string, input ModelPurposeInput, row AbilityImageOption) (PurposeSelection, error) {
+	var none PurposeSelection
+	opt, err := defaultImageOption(org, input.Purpose, row)
 	if err != nil {
 		return none, err
 	}

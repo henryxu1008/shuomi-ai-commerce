@@ -461,7 +461,8 @@ function ModelSearch({value,onChange,label="搜索型号或渠道"}:{value:strin
 function purposeFee(option:ModelOption,purpose?:string){
  if(!option.ready&&!option.billingMode)return "暂不可选";
  if(option.configurationOnly)return "发起任务时会核验模型是否可用";
- if(generationPurposes.some(p=>p===purpose)){
+ if(purpose==="product.image.manual"&&option.billingMode==="usage_only")return businessFeeLabel(option);
+ if(purpose==="product.image.manual"||generationPurposes.some(p=>p===purpose)){
   if(option.billingMode==="usage_only"&&option.channel!=="bailian"&&option.channel!=="enterprise-bailian-beijing-catalog-v1")
    return "企业直接向 "+(option.channel==="openai-direct"?"OpenAI":"服务商")+" 付费，硕米不扣点。超额由企业承担，并暂停该账号的图片调用";
   if(option.price?.usageVersion===openAIImageTokensVersion||isPresetImagePrice(option.price?.usageVersion))return "按实际用量结算，每张最多扣 70 点。超额由平台承担，并暂停该账号的图片调用";
@@ -477,7 +478,7 @@ function ChoiceDetails({option,purpose}:{option:ModelOption;purpose?:string}) {
   <span className="block">{purposeFee(option,purpose)}</span>
   {price&&(option.category==="image-generation"?
    isPresetImagePrice(price.usageVersion)?<span className="block">{formatPresetImagePrice({
-    ability:"generation",currency:price.currency==="CNY"?"CNY":"USD",imageMicros:price.rates.outputImagePerItem,
+    ability:purpose==="product.image.manual"?"editing":"generation",currency:price.currency==="CNY"?"CNY":"USD",imageMicros:price.rates.outputImagePerItem,
     inputText:price.rates.inputText,inputImage:price.rates.inputImage,outputText:price.rates.outputText,outputImage:price.rates.outputImage,
    })}</span>:
    price.usageVersion===openAIImageTokensVersion?
@@ -505,11 +506,11 @@ function usePurposeOptions(scope:ModelRouteScope,purpose?:PurposeRow["purpose"])
 export function EnterpriseConversation({scope,disabled}:{scope:ModelRouteScope;disabled:boolean}) {
  const query=usePurposeView(scope,!disabled);
  const selection=query.data?.view.rows.find(row=>row.purpose===conversation);
- const current=!disabled&&!query.isError&&!query.isFetching&&selection?.specified?selection.current:undefined;
+ const current=!disabled&&!query.isError&&!query.isFetching?selection?.current:undefined;
  return <BusinessServiceRow title={conversationLabel} category="text"
   identity={current?<ModelName model={current}/>:"型号待确认"} source={current?.source}
   fee={current?.ready?businessFeeLabel(current):undefined}
-  status={!current?"待确认":current.ready?"已选用":"暂不可用"} ready={current?.ready} attention={!current?.ready}
+  status={!current?"待确认":!current.ready?"暂不可用":selection?.specified?"已选用":"跟随企业文本模型"} ready={current?.ready} attention={!current?.ready}
   note={current?.configurationOnly?"发送时核验模型是否可用。":undefined}
   action={<Link className={panel.link} prefetch={false} href={chatHref}>按业务选 Chat 模型</Link>}/>;
 }
@@ -794,7 +795,7 @@ export function EnterpriseTextChoice({scope,member,focusId,providerEntry,onSaved
   {providerEntry?query.isError||query.isFetching?null:
     view.current?.ready&&fromProvider(view.current,providerEntry)?<span>已是企业默认文本模型</span>:
     preferred?<Button type="button" ref={button} variant="outline" size="sm" disabled={cannotChoose} onClick={openChooser}>设为默认文本模型</Button>:
-    <><span>暂不能设为企业默认文本模型{purposesEnabled?"，可按业务单独选用":"。"}</span>
+    <><span>暂不能设为企业默认文本模型。{providerDefaultReason(view.options,providerEntry)}</span>
      {purposesEnabled&&!cannotChoose&&<ProviderContentDefault scope={scope} origin={providerEntry}/>}</>:
    inline?selectModel:workspace?<div className={panel.setting}>
    <header>
@@ -829,7 +830,7 @@ export function EnterpriseTextChoice({scope,member,focusId,providerEntry,onSaved
   {choosing&&<AccountDialog title="切换企业文本模型" onClose={()=>setChoosing(false)} returnFocusRef={button}>
    <div className={styles.form}>
    {workspace&&focusId&&!view.options.some(item=>item.reference.id===focusId&&item.ready&&!!item.quote)&&<p role="status">这个型号当前不能选用，企业原来的设置没有改变。</p>}
-   {view.options.length===0?<p>暂无可选渠道，请联系平台管理员。</p>:<fieldset className={styles.form}>
+   {view.options.length===0?<p>暂无可选文本模型，请核对自有型号的文字能力或平台开放范围。</p>:<fieldset className={styles.form}>
     <legend>选择型号</legend>
     <ModelSearch value={search} onChange={value=>{setSearch(value);setSelected(undefined)}}/>
     <div className={styles.optionList}>
@@ -844,7 +845,7 @@ export function EnterpriseTextChoice({scope,member,focusId,providerEntry,onSaved
      </label>}/>
     </div>
    </fieldset>}
-   <p>这会更改企业默认文本模型。跟随默认的用途会随之切换，单独指定的用途不变。</p>
+   <p>这会更改企业默认文本模型。跟随默认的用途会随之切换，单独指定的用途不变。某项业务的使用条件未满足时，只影响该业务。</p>
    {purposes.length>0&&<details className={styles.help}><summary>查看跟随默认的用途（{purposes.length}）</summary><p>{purposes.join("、")}。</p></details>}
    {selected&&<p><strong>{serviceSourceLabel(selected.source)}</strong> · {businessFeeLabel(selected)}。</p>}
    {purposesEnabled&&<p>普通聊天可用的型号和费用请在「按业务选模型」中查看。</p>}
@@ -884,7 +885,7 @@ const purposeHelp:Record<string,string>={
  aiworkbench_chat_image_question:"通过看图测试的新型号每次支持 1 张图片，百炼限约 100 万像素（1024 × 1024）以内",
  "product.content.decision":"根据商品资料判断要生成的内容",
  "product.image.analysis":"分析图片中的商品信息",
- "product.image.manual":"根据参考图和编辑要求处理商品图片，使用企业自有模型",
+ "product.image.manual":"根据参考图和编辑要求处理商品图片",
  "image.generation.default":"根据文字生成新图，POD 原创图案也使用此设置",
  "product.content.default":"多类文案一起生成，或单项未指定模型时，使用此默认模型。未设置时跟随企业文本模型。",
  "product.own.intake.generate":"从图片中提取录入商品所需的信息",
@@ -939,7 +940,7 @@ function SeparateTitles({row}:{row:PurposeRow}) {
  </>;
 }
 function restoreLabel(row:PurposeRow, shared=false) {
- if(shared&&row.purpose===conversation)return "取消共用模型";
+ if(shared&&row.purpose===conversation)return row.default?.ready?"恢复跟随企业文本模型":"取消共用模型";
  return row.purpose===generationDefault?"清除指定":"恢复"+followLabel(row);
 }
 function purposePreview(row:PurposeRow,choice?:ModelOption|null) {
@@ -967,6 +968,12 @@ function skillRouteNotice(rows:PurposeRow[]){
 function fromProvider(option:ModelOption,hint:ProviderModelHint){
  return option.source==="enterprise"&&option.model===hint.model&&
   option.reference.version===(hint.commerce?"commerce-v1-":"owned-v1-")+hint.connectionId+"."+hint.version;
+}
+
+function providerDefaultReason(options:ModelOption[],origin:ProviderModelHint){
+ const matches=options.filter(option=>fromProvider(option,origin));
+ if(matches.length!==1)return "请核对当前账号、型号版本和可选范围。";
+ return explanation[matches[0].reason??""]??"当前选择条件尚未确认，请刷新后再试。";
 }
 
 function eligibleOption(options:ModelOption[],origin:ProviderModelHint){
@@ -1130,14 +1137,14 @@ export function EnterpriseModelPurposes({scope,member,disabled,retryRead,publish
    setEditing({purpose:item.purpose,revision:view.revision});
   }
   if(imageDefaults&&item.category==="image-generation"){
-   const status=item.artworkNeedsConfirmation?"待确认原图案设置":!current?"未设置":!current.ready?"原型号暂不可用":!item.specified&&isDefault?"自动选用 · "+current.model:current.model;
+   const status=item.artworkNeedsConfirmation?"待确认原图案设置":!current?"未设置":!current.ready?(current.model==="UNKNOWN"?"原型号暂不可用":current.model+" · 原型号暂不可用"):!item.specified&&isDefault?"自动选用 · "+current.model:current.model;
    return <section className={styles.imageDefault} key={item.purpose} aria-label={label}
     id={isDefault?"enterprise-default-generation":"enterprise-default-image-generation"}>
     <button type="button" ref={item.purpose===requestedPurpose?requestedButton:undefined} className={styles.prototypeDefaultCard} aria-label={"设置"+label} disabled={blocked} onClick={event=>open(event.currentTarget)}>
      <span>企业默认 · {label}<ChevronDown size={15} aria-hidden/></span>
      <strong>{status}</strong>
      {current?.ready&&!item.artworkNeedsConfirmation?<small>{modelChannelLabel(current.channel,current.channelName)} · {serviceSourceLabel(current.source)} · {purposeFee(current,item.purpose)}</small>:
-      <small>{item.artworkNeedsConfirmation?"请确认后让新图案使用此设置":purposeHelp[item.purpose]}</small>}
+      <small>{item.artworkNeedsConfirmation?"请确认后让新图案使用此设置":current&&!current.ready?unavailableOption(current,item.purpose):purposeHelp[item.purpose]}</small>}
     </button>
    </section>;
   }
@@ -1167,7 +1174,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,retryRead,publish
    <div className={workspace?purposeStyles.actions:undefined}>
     <Button variant="outline" className={workspace?styles.prototypeMode:undefined} data-specified={workspace&&item.specified||undefined}
      ref={item.purpose===requestedPurpose?requestedButton:undefined} aria-label={"设置"+label} disabled={blocked} onClick={event=>open(event.currentTarget)}>{workspace?<>{mode}<ChevronDown size={14} aria-hidden="true"/></>:"设置"}</Button>
-    {dedicated&&item.specified&&<Button variant="ghost" title={restoreLabel(item,!!conversationRoute)} aria-label={(conversationRoute&&item.purpose===conversation?"取消共用模型":isDefault?"清除指定":"恢复跟随")+" · "+label} disabled={blocked}
+    {dedicated&&item.specified&&<Button variant="ghost" title={restoreLabel(item,!!conversationRoute)} aria-label={(conversationRoute&&item.purpose===conversation&&!item.default?.ready?"取消共用模型":isDefault?"清除指定":"恢复跟随")+" · "+label} disabled={blocked}
      onClick={event=>open(event.currentTarget,true)}><RotateCcw size={16} aria-hidden/></Button>}
    </div>
   </section>;
@@ -1244,8 +1251,12 @@ export function EnterpriseModelPurposes({scope,member,disabled,retryRead,publish
       <label className={styles.option}>
        <input type="radio" name="purpose-choice" checked={choice===null||choice===undefined&&!row.specified&&!row.artworkNeedsConfirmation&&!row.combinedNeedsConfirmation}
         onChange={()=>setChoice(null)}/>
-       {configuringChat?<span>{row.specified?"取消共用模型":"不单独指定"}
+       {configuringChat&&row.default?.ready?<span>跟随企业文本模型
+        <ChoiceDetails option={row.default} purpose={row.purpose}/>
+        {row.default.configurationOnly&&<small className="block">{businessFeeLabel(row.default)}</small>}
+       </span>:configuringChat?<span>{row.specified?"取消共用模型":"不单独指定"}
         <small className="block">普通聊天沿用原设置，不开启经营任务。</small>
+        {row.default&&<small className="block">{unavailableOption(row.default,conversation)}</small>}
        </span>:editDefault?<span>{row.default?.ready?"沿用原图片编辑模型":"不预选图片编辑模型"}
         {row.default?.ready?<ChoiceDetails option={row.default} purpose={row.purpose}/>:<small className="block">新建计划时手动选择可用的编辑型号。</small>}
        </span>:row.purpose===generationDefault?<span>{row.specified?"清除指定":"自动选用"}
@@ -1256,7 +1267,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,retryRead,publish
       </label>
       <h3>{selectingDefault?"选择企业默认模型":"单独指定模型"}</h3>
       {row.current&&!row.current.ready&&row.specified&&<p>{row.purpose==="product.title"?"原指定模型暂不能同时用于两项标题业务。":"原指定模型已失效。"}请重新选择，或{editDefault?"清除指定":restoreLabel(row,configuringChat)}。</p>}
-      {!offer.options.length?<p>{generationPurposes.some(p=>p===row.purpose)?"暂无可选的文生图模型。"+generationHelp:row.purpose==="product.image.manual"?"暂无可指定的企业自有图片编辑模型，请核对模型能力和渠道授权。":row.purpose==="commerce.goal.decision"?"暂无已登记的经营用途候选。请在提供方模型添加型号并完成核验。":"此用途暂无可单独指定的模型，请检查渠道和使用权限。"}</p>:<>
+      {!offer.options.length?<p>{generationPurposes.some(p=>p===row.purpose)?"暂无可选的文生图模型。"+generationHelp:row.purpose==="product.image.manual"?"暂无可选的图片编辑模型，请核对自有型号的编辑能力或平台开放范围。":row.purpose==="commerce.goal.decision"?"暂无已登记的经营用途候选。请在提供方模型添加型号并完成核验。":"此用途暂无可单独指定的模型，请检查渠道和使用权限。"}</p>:<>
        {locating&&!preferred&&<p className={purposeStyles.notice}>此用途没有匹配入口账号、型号和版本的候选。请核对测试结果与授权，或手动选择其他型号。</p>}
        {mediaPurpose===row.purpose&&<p className={purposeStyles.notice}>请核对自有渠道和型号。同名型号可能来自不同账号，需手动选择并确认。</p>}
        <ModelSearch value={search} onChange={value=>{setSearch(value);setChoice(undefined)}}/>
@@ -1277,6 +1288,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,retryRead,publish
      </fieldset>
      </div>
      {choice!==undefined&&<p aria-live={editDefault?"polite":undefined}>保存后将{choice?"使用"+serviceSourceLabel(choice.source)+" · "+purposeFee(choice,row.purpose):
+      configuringChat&&row.default?.ready?"恢复跟随企业文本模型 · "+row.default.model+" · "+businessFeeLabel(row.default)+"。已单独指定的普通聊天或任务规划设置保持不变":
       configuringChat?"取消共用模型，普通聊天恢复原设置，经营任务暂停。任务规划的设置保持不变":
       editDefault?(row.default?.ready?"沿用 "+row.default.model+" · "+modelChannelLabel(row.default.channel,row.default.channelName)+" · "+purposeFee(row.default,row.purpose):"不再为新计划预选图片编辑模型"):
       row.purpose===generationDefault?(row.default?.ready?"自动选用 "+row.default.model+" · "+purposeFee(row.default,row.purpose):"清除文生图默认模型"):
@@ -1859,7 +1871,7 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
   const problem=enterpriseBlock(row,name);
   return <>
    <p>{!canManageAccess?"当前账号只能查看，请联系有权限的平台管理员设置开放企业。":
-    problem??"开放后，企业可按业务查看可选型号。使用平台模型按实际用量扣点。"}</p>
+    problem??"开放后，企业可设为默认文本模型或按业务选用，按实际用量扣点。"}</p>
    {!!saved?.priceId&&canManageAccess&&<Button variant="outline" type="button" disabled={blocked||inlinePriceEditor||(!saved.organizations.length&&!!problem)}
     onClick={()=>openEdit("organizations",row,Date.now,name)}>{saved.organizations.length?"调整开放企业":"设置开放企业"}</Button>}
   </>;

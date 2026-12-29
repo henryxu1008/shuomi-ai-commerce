@@ -26,7 +26,9 @@ export function ImagePlanRoutePicker({scope,value,disabled,onChange,onValidity,o
   :!option.route||allowOwned&&(option.ability!=="editing"||option.provider==="bailian"||ownProduct)&&
    (option.unitVersion===providerImageUsageUnit||isPlatformRoute(option)))??[];
  const platformDefault=options.find(option=>option.route?.BindingID===platformImageBinding);
- const selected=options.find(option=>optionKey(option.route)===optionKey(value));
+ const recommended=options.find(option=>option.recommendedForPlan);
+ const unavailable=preferManualPlan&&!value&&ownProduct&&allowOwned&&options.some(option=>option.editingDefaultUnavailable);
+ const selected=unavailable?undefined:options.find(option=>optionKey(option.route)===optionKey(value));
  const valid=!!selected,owned=selected?.unitVersion===providerImageUsageUnit;
  const platformSelected=isPlatformRoute(selected);
  const hasPlatform=options.some(option=>isPlatformRoute(option));
@@ -35,7 +37,7 @@ export function ImagePlanRoutePicker({scope,value,disabled,onChange,onValidity,o
  const hasEnterpriseOpenAI=options.some(option=>option.provider==="openai"&&option.unitVersion===providerImageUsageUnit);
  const editing=selected?.ability==="editing";
  const provider=imageProviderName(selected?.provider??"grsai");
- const showChoices=hasPlatform||options.some(option=>option.unitVersion===providerImageUsageUnit);
+ const showChoices=unavailable||hasPlatform||options.some(option=>option.unitVersion===providerImageUsageUnit);
  const defaultModel=options.find(option=>!option.route);
  useLayoutEffect(()=>{
   onValidity(valid);
@@ -43,12 +45,11 @@ export function ImagePlanRoutePicker({scope,value,disabled,onChange,onValidity,o
  },[valid,onValidity]);
  const maximumReferences=selected?.maximumReferences??1;
  useEffect(()=>onOwnedSelection?.(owned,openAI?"openai":editing&&owned?(selected.provider==="bailian"?"bailian":"image"):owned&&!toapis?"grsai":undefined,platformSelected,maximumReferences),[owned,toapis,openAI,editing,selected?.provider,platformSelected,maximumReferences,onOwnedSelection]);
- const recommended=options.find(option=>option.recommendedForPlan);
  useEffect(()=>{
-  if(value||disabled||defaultModel)return;
-  if(preferManualPlan&&recommended?.route)onChange(recommended.route);
-  else if(preferPlatformDefault&&!hasEnterpriseOpenAI&&platformDefault?.route)onChange(platformDefault.route);
- },[preferManualPlan,recommended,preferPlatformDefault,value,defaultModel,hasEnterpriseOpenAI,disabled,platformDefault,onChange]);
+  if(value||disabled||unavailable)return;
+  if(preferManualPlan&&ownProduct&&allowOwned&&recommended?.route)onChange(recommended.route);
+  else if(!defaultModel&&preferPlatformDefault&&!hasEnterpriseOpenAI&&platformDefault?.route)onChange(platformDefault.route);
+ },[preferManualPlan,ownProduct,allowOwned,recommended,unavailable,preferPlatformDefault,value,defaultModel,hasEnterpriseOpenAI,disabled,platformDefault,onChange]);
  return <section aria-label={hasPlatform?"图片模型":"企业配置的图片模型"} className="space-y-2 rounded-lg border border-border p-4">
   <label className="flex flex-col gap-2 text-sm font-medium">{hasPlatform?"图片模型":"企业图片模型"}{showChoices?<select disabled={disabled} value={selected?optionKey(selected.route):""} onChange={event=>{
    const option=options.find(row=>optionKey(row.route)===event.target.value);
@@ -59,6 +60,7 @@ export function ImagePlanRoutePicker({scope,value,disabled,onChange,onValidity,o
   </select>:<input readOnly value={defaultModel?.model??(grsaiOnly?"尚未取得可用的企业 GRSai 模型":"尚未取得可用的企业模型")}/>}</label>
   {selected&&<p className="text-xs text-muted-foreground">{selected.model} · {selected.quality} · {toapis?"1K 档位，成品 1024×1024":owned?"成品 1024×1024":"原始输出 1024×1024"}{owned?` · 企业自有 ${provider}`:platformSelected?" · 平台提供":""}</p>}
   <p className="text-xs text-muted-foreground">{editing?`确认生成后，每张成品所选的 1 张原图和生成要求将发给 ${provider}。`:openAI?`每张候选图最多选 ${maximumReferences} 张原图。确认生成后，所选原图和生成要求会一起发送给 OpenAI。`:owned?(toapis?"可生成主图、轮播图和详情图。确认后会将选用的 1688 公共原图链接发送给 ToAPIs。":"可生成主图、轮播图和详情图。确认后会将各项选用的原图发送给 GRSai。"):"确认后，本次使用的模型和技能版本将固定。"}</p>
+  {unavailable&&<p role="status">图片编辑默认模型已不可用，请为本次计划重新选择模型。</p>}
   {value&&!selected&&<><p role="status">原计划绑定 {value.BindingID} / {value.RevisionID} 只读保留。请核实原请求，再为新计划选择模型。</p>{!showChoices&&<Button variant="outline" size="sm" disabled={disabled||!defaultModel} onClick={()=>onChange(null)}>新计划使用企业模型</Button>}</>}
   {failure&&<p role="status">{failure==="unavailable"?"图片模型暂不可用。已有请求和结果仍可查看。":"企业图片模型读取失败。请重新读取，已有请求和结果仍可查看。"}</p>}
   {!selected&&(data||failure)&&modelSettings}<Button variant="outline" size="sm" disabled={disabled} onClick={()=>{setData(undefined);setNonce(v=>v+1)}}>重新读取图片模型</Button>

@@ -321,7 +321,7 @@ it.each(["current","outdated"])("opens default editors in place and matches curr
  expect(chooser.getByText("未找到匹配的型号或渠道。")).toBeVisible();
  expect(chooser.queryByText(/当前没有可设为企业默认/)).toBeNull();
  await user.clear(search);
- expect(chooser.getByRole("region",{name:"平台已开放"})).toHaveTextContent("可按业务选用");
+ expect(chooser.getByRole("region",{name:"平台已开放"})).toHaveTextContent("核对文字能力和企业开放范围");
  await user.click(within(dialog).getByRole("button",{name:"取消"}));
  await waitFor(()=>expect(text).toHaveFocus());
  await user.click(cards.getByRole("button",{name:"修改商品图片模型"}));
@@ -1618,6 +1618,8 @@ it("keeps an unavailable editing selection separate until explicitly restored, p
  const requests=imageDefaultsFixture("images",false,true),user=userEvent.setup();
  const edit=await screen.findByRole("region",{name:"图片编辑"});
  expect(edit).toHaveTextContent("原型号暂不可用");
+ expect(edit).toHaveTextContent("chosen-editor");
+ expect(edit).not.toHaveTextContent(/不扣点|直付|点数扣除/);
  expect(edit).not.toHaveTextContent("original-editor");
  await user.click(within(edit).getByRole("button",{name:"设置图片编辑"}));
  const dialog=within(await screen.findByRole("dialog"));

@@ -85,7 +85,7 @@ func TestManualPreferenceBoundToLockedApproval(t *testing.T) {
 	require.False(t, v.Rows[0].Current.Ready)
 	require.NotEqual(t, o.Reference.Version, v.Options[0].Reference.Version)
 	r, e = s.ManualProductImagePreference(ctx, org)
-	require.NoError(t, e)
+	require.ErrorIs(t, e, d.ErrNeedsConfiguration)
 	require.Zero(t, r)
 	require.NoError(t, choose(d.ModelPurposeInput{ExpectedRevision: v.Revision, Purpose: p, Clear: true}))
 }

@@ -37,9 +37,9 @@ export const imageGenerationOptionSchema=z.strictObject({
  referencePriceVersion:id.optional(),route:imageRouteSelectionSchema.optional(),model:id,
  provider:z.enum(Object.keys(providerLabels) as (keyof typeof providerLabels)[]).optional(),quality:z.enum(["auto","medium","high","low"]),
  resolution:z.literal("1024x1024"),unitVersion:imageUnits,points:micropoints,channelName:id.optional(),
- maximumReferences:positive.min(2).max(8).optional(),recommendedForPlan:z.literal(true).optional(),
+ maximumReferences:positive.min(2).max(8).optional(),recommendedForPlan:z.literal(true).optional(),editingDefaultUnavailable:z.literal(true).optional(),
 }).refine(option=>{
- if(option.recommendedForPlan&&(option.provider!=="openai"||option.ability))return false;
+ if(option.recommendedForPlan&&(option.editingDefaultUnavailable||option.ability!=="editing"&&(option.provider!=="openai"||option.ability)))return false;
  if(option.ability){
   const route=option.route;
   if(!route||option.maximumReferences!==undefined||!option.channelName)return false;

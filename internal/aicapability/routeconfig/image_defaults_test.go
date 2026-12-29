@@ -2,6 +2,8 @@ package routeconfig
 
 import (
 	"context"
+	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/stretchr/testify/require"
 	"testing"
 )
@@ -69,5 +71,70 @@ func TestImageDefaultsFirstPublishAndOtherOrganizations(t *testing.T) {
 		} else {
 			require.NoError(t, err)
 		}
+	}
+}
+
+type editingDefaultsCatalog struct {
+	imageDefaultsCatalog
+	options []AbilityImageOption
+	locked  AbilityImageOption
+}
+
+func (*editingDefaultsCatalog) ModelOperations(string) []ai.Operation { return nil }
+func (c *editingDefaultsCatalog) EditingImages(context.Context, string, bool) ([]AbilityImageOption, error) {
+	return c.options, nil
+}
+func (c *editingDefaultsCatalog) LockEditingImage(context.Context, CredentialReader, string, ModelBindingReference) (AbilityImageOption, error) {
+	return c.locked, nil
+}
+
+func TestEditingDefaultsByExactAbilityAndOwner(t *testing.T) {
+	const org = "org-a"
+	for _, owner := range []string{org, cred.PlatformOwner} {
+		t.Run(owner, func(t *testing.T) {
+			ctx := t.Context()
+			o := presetGenerationFixture(owner)
+			o.Ability = "editing"
+			o.BindingID = AbilityImageBinding("editing", owner, o.Profile.ConnectionID, o.Profile.Model)
+			o.ChannelName = "channel"
+			if owner == cred.PlatformOwner {
+				o.Profile.Points = 13000000
+			}
+			cat := &editingDefaultsCatalog{options: []AbilityImageOption{o}, locked: o}
+			repo := &generationRepositoryFixture{}
+			s := SharedModelService{Repository: repo, Catalog: cat, PurposeSelectionOnly: true}
+			v, err := s.ModelPurposes(ctx, org, ManualProductImagePurpose)
+			require.NoError(t, err)
+			require.Len(t, v.Options, 1)
+			require.Nil(t, v.Rows[0].Current)
+			opt := v.Options[0]
+			require.Equal(t, o.BindingID, opt.Reference.ID)
+			require.Equal(t, owner == org, opt.BillingMode == ai.ModelUsageOnly)
+			require.Equal(t, owner == cred.PlatformOwner, opt.Price != nil)
+			in := ModelPurposeInput{ExpectedRevision: v.Revision, Purpose: ManualProductImagePurpose, Reference: &opt.Reference, Quote: opt.Quote}
+			choose := func() error {
+				_, err := s.ChooseModelPurpose(ctx, org, "actor", "choose", in, func(context.Context) error { return nil })
+				return err
+			}
+			cat.locked = presetGenerationFixture(owner)
+			require.Error(t, choose())
+			cat.locked = o
+			in.Quote = "stale"
+			require.ErrorIs(t, choose(), ErrConflict)
+			in.Quote = opt.Quote
+			require.NoError(t, choose())
+			ref, err := s.ManualProductImagePreference(ctx, org)
+			require.NoError(t, err)
+			require.Equal(t, opt.Reference, ref)
+			cat.options = nil
+			v, err = s.ModelPurposes(ctx, org, ManualProductImagePurpose)
+			require.NoError(t, err)
+			require.True(t, v.Rows[0].Specified)
+			require.False(t, v.Rows[0].Current.Ready)
+			require.Equal(t, opt.Reference, v.Rows[0].Current.Reference)
+			ref, err = s.ManualProductImagePreference(ctx, org)
+			require.ErrorIs(t, err, ErrNeedsConfiguration)
+			require.Zero(t, ref)
+		})
 	}
 }

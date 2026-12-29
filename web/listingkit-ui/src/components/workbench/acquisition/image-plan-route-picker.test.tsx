@@ -18,7 +18,7 @@ it("retains the enterprise default before any automatic platform choice",async()
  expect(change).toHaveBeenCalledExactlyOnceWith(platform.route);
 });
 
-it("allows a single manual recommendation only for an eligible OpenAI listing option",()=>{
+it("allows a single recommendation only for eligible listing editors",()=>{
  const option={unitVersion:"provider-image-count-v1",provider:"openai",model:"gpt-image-2.5-flare-2026-09-08",quality:"auto",resolution:"1024x1024",points:"0",channelName:"企业渠道",
   route:{BindingID:"b".repeat(64),RevisionID:"c".repeat(64)},recommendedForPlan:true};
  const valid=(options:unknown[],contextKind="supply")=>imageGenerationOptionsSchema.safeParse({...response,contextKind,options}).success;
@@ -28,8 +28,10 @@ it("allows a single manual recommendation only for an eligible OpenAI listing op
  expect(valid([option,option])).toBe(false);
  expect(valid([{...option,provider:"grsai",model:"gpt-image-2.6"}])).toBe(false);
  expect(valid([{...response.options[0],recommendedForPlan:true}])).toBe(false);
- expect(valid([{...editing,recommendedForPlan:true}])).toBe(false);
- expect(valid([{...editing,unitVersion:"provider-image-count-v1",points:"0",recommendedForPlan:true}])).toBe(false);
+ expect(valid([{...editing,recommendedForPlan:true}])).toBe(true);
+ expect(valid([{...editing,unitVersion:"provider-image-count-v1",points:"0",recommendedForPlan:true}])).toBe(true);
+ expect(valid([{...editing,recommendedForPlan:true}],"acquisition")).toBe(false);
+ expect(valid([{...editing,ability:"generation",route:{...editing.route,BindingID:editing.route.BindingID.replace("editing","generation")},recommendedForPlan:true}])).toBe(false);
 });
 it("shows model and output dimensions while reference pricing stays internal",async()=>{
  vi.stubGlobal("fetch",vi.fn(async()=>Response.json({...response,options:[{...response.options[0],referencePriceVersion:"reference-v1"}]})));
@@ -142,4 +144,30 @@ it("requires explicit selection and identifies enterprise OpenAI, never falling 
  await waitFor(()=>expect(validity).toHaveBeenLastCalledWith(false));
  expect(change).toHaveBeenCalledTimes(1);
  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it.each([true,false])("preselects the exact editing default only for a fresh manual plan (owned=%s)",async owned=>{
+ const saved={...editing,recommendedForPlan:true,...(owned?{unitVersion:"provider-image-count-v1",points:"0"}:{})};
+ vi.stubGlobal("fetch",vi.fn(async()=>Response.json({...response,contextKind:"supply",options:[...response.options,saved]})));
+ const change=vi.fn();
+ const props={scope:{...scope,kind:"supply" as const},value:null,disabled:false,allowOwned:true,ownProduct:true,onChange:change,onValidity:vi.fn()};
+ const view=render(<ImagePlanRoutePicker {...props}/>);
+ await screen.findByRole("combobox");
+ expect(change).not.toHaveBeenCalled();
+ view.rerender(<ImagePlanRoutePicker {...props} preferManualPlan value={route}/>);
+ expect(change).not.toHaveBeenCalled();
+ view.rerender(<ImagePlanRoutePicker {...props} preferManualPlan/>);
+ await waitFor(()=>expect(change).toHaveBeenCalledExactlyOnceWith(editing.route));
+});
+it("keeps an unavailable editing default from selecting a different payer",async()=>{
+ const platform={...response.options[0],route:{BindingID:"platform-product-image-default",RevisionID:"version"},editingDefaultUnavailable:true};
+ vi.stubGlobal("fetch",vi.fn(async()=>Response.json({...response,contextKind:"supply",options:[platform]})));
+ const change=vi.fn(),validate=vi.fn();
+ render(<ImagePlanRoutePicker scope={{...scope,kind:"supply"}} value={null} disabled={false} onChange={change} onValidity={validate} allowOwned ownProduct preferPlatformDefault preferManualPlan/>);
+ const picker=await screen.findByRole("combobox");
+ expect(screen.getByText(/图片编辑默认模型.*不可用/)).toBeVisible();
+ expect(validate).toHaveBeenLastCalledWith(false);
+ expect(change).not.toHaveBeenCalled();
+ fireEvent.change(picker,{target:{value:"platform-product-image-default/version"}});
+ expect(change).toHaveBeenCalledExactlyOnceWith(platform.route);
 });

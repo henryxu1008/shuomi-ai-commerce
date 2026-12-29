@@ -8,6 +8,11 @@ import (
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 )
 
+type editingCatalog interface {
+	EditingImages(context.Context, string, bool) ([]AbilityImageOption, error)
+	LockEditingImage(context.Context, CredentialReader, string, ModelBindingReference) (AbilityImageOption, error)
+}
+
 type manualImageCatalog interface {
 	OwnedProductImageReader
 	ManualProductImagesEnabled(string) bool
@@ -61,7 +66,7 @@ func manualMatch(q ModelQualification, o OwnedProductImageOption) bool {
 
 // A recommendation is only a preference between already admitted reference-image
 // options. Never convert a default by model name or substitute a different revision.
-func (s *SharedModelService) manualImageChoices(ctx context.Context, org string, choice SharedModelSelection) (ModelPurposeRow, []ModelOption, error) {
+func (s *SharedModelService) manualImageChoices(ctx context.Context, org string, choice SharedModelSelection, refresh bool) (ModelPurposeRow, []ModelOption, error) {
 	var base ModelQualification
 	if choice.Image.ID != "" {
 		var err error
@@ -70,17 +75,20 @@ func (s *SharedModelService) manualImageChoices(ctx context.Context, org string,
 			return ModelPurposeRow{}, nil, err
 		}
 	}
-	return s.manualImageRows(ctx, org, choice, base)
+	return s.manualImageRows(ctx, org, choice, base, refresh)
 }
 
-func (s *SharedModelService) manualImageRows(ctx context.Context, org string, choice SharedModelSelection, base ModelQualification) (ModelPurposeRow, []ModelOption, error) {
+func (s *SharedModelService) manualImageRows(ctx context.Context, org string, choice SharedModelSelection, base ModelQualification, refresh bool) (ModelPurposeRow, []ModelOption, error) {
 	row := ModelPurposeRow{Purpose: ManualProductImagePurpose, Category: ModelCategoryImage}
 	options := []ModelOption{}
 	saved, specified := choice.ModelPurposes[row.Purpose]
 	row.Specified = specified
 	if specified {
 		row.Current = &ModelOption{Category: row.Category, Reference: saved.Reference, Model: saved.Model, ChannelName: saved.ChannelName,
-			Channel: credential.OfficialOpenAIChannel, Source: "enterprise", BillingMode: ai.ModelUsageOnly, Reason: "OPEN_CONSUMER_MISSING"}
+			Channel: "UNKNOWN", Reason: "OPEN_CONSUMER_MISSING"}
+		if ImageBindingAbility(saved.Reference.ID) == "" {
+			row.Current.Channel, row.Current.Source, row.Current.BillingMode = credential.OfficialOpenAIChannel, "enterprise", ai.ModelUsageOnly
+		}
 	}
 	raw, err := s.ReadOwnedProductImages(ctx, org)
 	if err != nil {
@@ -107,6 +115,25 @@ func (s *SharedModelService) manualImageRows(ctx context.Context, org string, ch
 			row.Current = &opt
 		}
 	}
+	// Only an exact saved edit may preselect a metered route. A listing,
+	// matching model name or generation grant cannot change the payer.
+	if edits, ok := s.Catalog.(editingCatalog); ok {
+		images, err := edits.EditingImages(ctx, org, refresh)
+		if err != nil {
+			return row, nil, err
+		}
+		for _, image := range images {
+			opt, err := defaultImageOption(org, ManualProductImagePurpose, image)
+			if err != nil {
+				return row, nil, err
+			}
+			options = append(options, opt)
+			if specified && saved.Reference == opt.Reference && saved.Model == opt.Model {
+				opt.Quote = ""
+				row.Current = &opt
+			}
+		}
+	}
 	if !specified {
 		row.Current = row.Default
 	}
@@ -126,9 +153,12 @@ func (s *SharedModelService) ManualProductImagePreference(ctx context.Context, o
 	if err != nil {
 		return none, err
 	}
-	row, _, err := s.manualImageChoices(ctx, org, choice)
-	if err != nil || row.Current == nil || !row.Current.Ready {
+	row, _, err := s.manualImageChoices(ctx, org, choice, false)
+	if err != nil || row.Current == nil {
 		return none, err
+	}
+	if !row.Current.Ready {
+		return none, ErrNeedsConfiguration
 	}
 	return row.Current.Reference, nil
 }
@@ -138,6 +168,17 @@ func (s *SharedModelService) lockManualImageChoice(ctx context.Context, tx Crede
 	c, ok := s.Catalog.(manualImageCatalog)
 	if !ok || !c.ManualProductImagesEnabled(org) {
 		return none, ErrNotFound
+	}
+	if ability := ImageBindingAbility(input.Reference.ID); ability != "" {
+		edits, ok := s.Catalog.(editingCatalog)
+		if ability != "editing" || !ok || tx == nil {
+			return none, ErrNeedsConfiguration
+		}
+		row, err := edits.LockEditingImage(ctx, tx, org, *input.Reference)
+		if err != nil {
+			return none, err
+		}
+		return lockedImageSelection(org, input, row)
 	}
 	locker, ok := tx.(interface {
 		LockRegisteredChatCredential(context.Context, string, string) (credential.Registration, credential.Metadata, error)

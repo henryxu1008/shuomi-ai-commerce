@@ -142,10 +142,10 @@ for(const mode of ["desktop","mobile","shared-chat"])test("separates enterprise 
     const rect=button.getBoundingClientRect();
     return document.elementsFromPoint(rect.left+rect.width/2,rect.top+rect.height/2).some(el=>el.closest("fieldset"));
    })).toBe(false);
-   await expect(modal.getByRole("button",{name:/^(取消共用模型|确认选择)$/})).toBeInViewport({ratio:1});
+   await expect(modal.getByRole("button",{name:/^(恢复跟随企业文本模型|确认选择)$/})).toBeInViewport({ratio:1});
   };
-  await modal.getByRole("radio",{name:/取消共用模型/}).check();
-  await expect(modal.getByRole("button",{name:"取消共用模型"})).toBeEnabled();
+  await modal.getByRole("radio",{name:/跟随企业文本模型.*gpt-6-luna/}).check();
+  await expect(modal.getByRole("button",{name:"恢复跟随企业文本模型"})).toBeEnabled();
   await checkActions();
   await current.check();
   await expect(modal.getByText(/保存后将使用企业自有/)).toBeInViewport({ratio:1});
@@ -195,6 +195,7 @@ for(const mode of ["desktop","mobile","shared-chat"])test("separates enterprise 
  await inOwn.check();
  await expect(inPlatform).not.toBeChecked();
  await expect(dialog).toContainText("跟随默认的用途会随之切换，单独指定的用途不变");
+ await expect(dialog).toContainText("只影响该业务");
  await page.screenshot({path:info.outputPath("choose-source.png"),animations:"disabled"});
  await dialog.getByRole("button",{name:"取消"}).click();
  await expect(textButton).toBeFocused();
