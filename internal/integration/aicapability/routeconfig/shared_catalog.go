@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"slices"
 	"sort"
@@ -22,6 +23,8 @@ import (
 type SharedCatalog struct {
 	CommerceDecisionEvidence   []CommerceDecisionEvidence
 	ManualImageOrganization    string
+	ProductVisionOrganization  string
+	ProductVisionLimits        agent.Limits
 	ContentTitleOnly           bool
 	ExplicitTitleOrganizations []string
 	TitleMaximumTokens         int64

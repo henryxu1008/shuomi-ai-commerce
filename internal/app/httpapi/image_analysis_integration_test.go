@@ -105,7 +105,7 @@ func configureOwnedProductVisionFixture(t *testing.T, f *acquisitionHTTPFixture,
 	p := aicapability.ModelProfile{
 		ProviderID: "openai", ModelID: aicapability.SingleImageMiniModel, AdapterKind: "openai-compatible",
 		UsageMappingVersion: "openai-text-v1", RoutingPolicyVersion: "fixture-owned-v1",
-		MaximumPromptTokens: 24_000, MaximumCompletionTokens: 4_000, MaximumInputBytes: 1 << 20, MaximumOutputBytes: 16 << 10, DeadlineBound: 3 * time.Second,
+		MaximumPromptTokens: 8_000, MaximumCompletionTokens: 512, MaximumInputBytes: 1 << 20, MaximumOutputBytes: 16 << 10, DeadlineBound: 3 * time.Second,
 		PromptVersion: agentconfig.ImageAnalysisPromptVersion, OutputSchemaVersion: agentconfig.ImageAnalysisResultVersion,
 	}
 	if op == aicapability.OperationOwnProductIntake {
@@ -115,13 +115,17 @@ func configureOwnedProductVisionFixture(t *testing.T, f *acquisitionHTTPFixture,
 	p.ConnectionID, p.CredentialVersion, p.EndpointIdentityDigest = meta.ConnectionID, meta.Reference, meta.EndpointDigest
 	p.AdapterPolicyVersion, p.VisionSnapshot = aicapability.SharedProductVisionPolicy, p.ModelID
 	p.BillingMode = aicapability.ModelUsageOnly
-	p.DirectVisionCurrency, p.DirectVisionMaxCostMicros = "CNY", 2_000
+	p.DirectVisionCurrency, p.DirectVisionMaxCostMicros = "USD", 2_000
+	app.config.ContentOnly, app.config.ContentImageConfigurationOnly, app.config.OwnedTitleOptimization = true, true, true
+	app.config.ProductVisionOrganization = "B"
+	app.config.ImageAnalysisPolicies = nil
+	app.config.Limits.Currency, app.config.Limits.CostMicros, app.config.Limits.Tokens = "USD", 61_440, 40_960
 	app.config.ChannelCredentials = store
 	app.config.CurrentTextPolicies = protectedTextLegacyPolicy{governed.RoutePolicy{Profile: p, AdmittedCredentialVersion: meta.Reference, AdmittedEndpointIdentityDigest: meta.EndpointDigest, PlatformTextOrganization: "B"}}
 	app.config.TextTransport = analysisFixtureTransport(func(r *http.Request) (*http.Response, error) {
 		calls.Add(1)
 		body, err := io.ReadAll(r.Body)
-		if err != nil || r.URL.Path != "/v1/responses" || !bytes.Contains(body, []byte("data:image/png;base64,")) {
+		if err != nil || r.URL.Path != "/v1/responses" || bytes.Count(body, []byte("data:image/png;base64,")) != 1 || !bytes.Contains(body, []byte(`"max_output_tokens":512`)) {
 			return nil, fmt.Errorf("missing analysis wire")
 		}
 		raw := fmt.Sprintf(`{"id":"resp_fixture","object":"response","model":%q,"service_tier":"default","status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":30,"input_tokens_details":{"cached_tokens":2},"output_tokens":5,"total_tokens":35}}`, p.ModelID, output)

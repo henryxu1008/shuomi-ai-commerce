@@ -46,6 +46,12 @@ func (c *SharedCatalog) visionAnchors(org string) []Definition {
 		scope := d.Scope{OrganizationID: org, Capability: string(op)}
 		// Never choose a more permissive limit from ambiguous deployment policies.
 		ids := c.Catalog.Candidates(scope)
+		if len(ids) == 0 {
+			if budget, ok := c.productVisionBudget(scope); ok {
+				anchors = append(anchors, budget)
+			}
+			continue
+		}
 		if len(ids) != 1 {
 			continue
 		}
@@ -247,8 +253,12 @@ func (a admittedAbility) visionFor(org string, anchor Definition, op ai.Operatio
 		}
 	}
 	if op != ai.OperationAIWorkbenchChatImages {
-		// Both payers must fit the complete product request before the
-		// enterprise tariff is stripped. Never shrink a structured task.
+		// Only the explicit trial has an adjustable envelope. Existing
+		// product bindings keep their original fixed bounds. The actual
+		// request must always fit in full, without truncating business data.
+		if anchor.productVisionTrial && !fitProductVisionBudget(&p, limits) {
+			return q
+		}
 		cost, e := p.MaximumCost()
 		points, pe := price.ReserveTextMicropoints(p.MaximumPromptTokens, p.MaximumCompletionTokens)
 		if e != nil || pe != nil || !limits.Covers(cost, points) {

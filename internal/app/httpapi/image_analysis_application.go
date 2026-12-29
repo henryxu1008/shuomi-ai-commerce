@@ -41,7 +41,7 @@ type imageAnalysisApplication struct {
 }
 
 func buildImageAnalysisApplication(parent *productAgentApplication, supply *listingapp.Application, images *FullImageSetDependencies, media *collectionSourceMediaDependencies) (*imageAnalysisApplication, error) {
-	if parent == nil || parent.config.ContentOnly || parent.config.ContentTitleOnly || parent.config.AssetDB == nil {
+	if parent == nil || !parent.config.productVisionEnabled() || parent.config.AssetDB == nil {
 		return nil, nil
 	}
 	a := &imageAnalysisApplication{parent: parent, supply: supply, limits: parent.config.Limits}
@@ -71,7 +71,7 @@ func buildImageAnalysisApplication(parent *productAgentApplication, supply *list
 		return nil, err
 	}
 	a.route = func(ctx context.Context, org string) (governed.QualifiedRoute, error) {
-		if _, ok := parent.config.ImageAnalysisPolicies[org]; !ok {
+		if _, ok := parent.config.ImageAnalysisPolicies[org]; !ok && !parent.config.managedProductVision(org) {
 			return governed.QualifiedRoute{}, agent.ErrUnavailable
 		}
 		r, e := routes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: org, Operation: aicapability.OperationProductImageAnalysis})

@@ -265,6 +265,9 @@ func LoadConfig(path string) (*Config, error) {
 	if err := cfg.applyPlatformBailianDirectoryEnvironment(os.Getenv(platformBailianDirectoryEnvironment)); err != nil {
 		return nil, err
 	}
+	if err := cfg.applyProductVisionEnvironment(os.Getenv(productVisionEnvironment)); err != nil {
+		return nil, err
+	}
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}

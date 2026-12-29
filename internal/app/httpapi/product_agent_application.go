@@ -76,6 +76,7 @@ type ProductAgentDependencies struct {
 	ResearchTextPolicies          map[string]governed.RoutePolicy
 	SelectionTextPolicies         map[string]governed.RoutePolicy
 	ImageAnalysisPolicies         map[string]governed.RoutePolicy
+	ProductVisionOrganization     string
 	Enabled                       bool
 	ContentOnly                   bool
 	ContentConfigurationOnly      bool
@@ -175,6 +176,9 @@ func buildProductAgentApplication(ctx context.Context, productDB *gorm.DB, recei
 		return nil, agent.ErrUnavailable
 	}
 	if cfg.OwnedTitleOptimization && (!cfg.ContentOnly || !cfg.ContentImageConfigurationOnly || cfg.CurrentTextPolicies == nil || cfg.TitlePilotOperator != nil || cfg.AssetDB == nil) {
+		return nil, agent.ErrUnavailable
+	}
+	if org := cfg.ProductVisionOrganization; org != "" && (!cfg.managedProductVision(org) || cfg.ChannelCredentials == nil) {
 		return nil, agent.ErrUnavailable
 	}
 	if cfg.OwnedResearchSelection && (!cfg.ContentOnly || !cfg.ContentImageConfigurationOnly || cfg.CurrentTextPolicies == nil || !governed.OwnedDecisionTemplates(cfg.AllowedOrganizationIDs, cfg.ResearchTextPolicies, cfg.SelectionTextPolicies, cfg.Limits.Tokens)) {

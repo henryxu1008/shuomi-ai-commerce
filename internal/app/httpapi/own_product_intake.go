@@ -35,7 +35,8 @@ type ownIntakeApplication struct {
 }
 
 func buildOwnIntakeApplication(parent *productAgentApplication, readMedia ownIntakeMediaReader) (*ownIntakeApplication, error) {
-	if parent == nil || parent.config.ContentOnly || parent.config.ContentTitleOnly || parent.configuration == nil || parent.store == nil || parent.config.CurrentTextPolicies == nil {
+	if parent == nil || !parent.config.productVisionEnabled() || parent.configuration == nil || parent.store == nil || parent.config.CurrentTextPolicies == nil ||
+		parent.config.ProductVisionOrganization != "" && readMedia == nil {
 		return nil, nil
 	}
 	routes, err := newProductTextRouteResolver(parent.config, nil)

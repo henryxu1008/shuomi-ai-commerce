@@ -59,6 +59,20 @@ type workbenchPilotTextReader struct {
 }
 
 func (r workbenchPilotTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey) (governed.RoutePolicy, error) {
+	if cfg := r.product; cfg != nil && (cfg.ContentOnly || cfg.ContentTitleOnly || cfg.ProductVisionOrganization != "") &&
+		(key.Operation == aicapability.OperationProductImageAnalysis || key.Operation == aicapability.OperationOwnProductIntake) {
+		if !cfg.managedProductVision(key.OrganizationID) || r.current == nil {
+			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+		}
+		policy, err := r.current.ReadPolicy(ctx, key)
+		if err != nil {
+			return governed.RoutePolicy{}, err
+		}
+		if !cfg.validProductVisionPolicy(key, policy) {
+			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+		}
+		return policy, nil
+	}
 	if cfg := r.product; cfg != nil && key.Operation == aicapability.OperationProductAgentDecision && (cfg.ContentOnly || cfg.ContentTitleOnly) {
 		if !cfg.OwnedTitleOptimization || !slices.Contains(cfg.AllowedOrganizationIDs, key.OrganizationID) || r.current == nil {
 			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
