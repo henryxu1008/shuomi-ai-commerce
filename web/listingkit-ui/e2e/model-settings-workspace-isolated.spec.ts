@@ -234,13 +234,17 @@ for (const mode of ["desktop","mobile"]) test("model settings workspace navigati
  await expect(picker).toHaveValue(secondId);
  await expect(page.getByRole("button",{name:"去选用模型"})).toHaveCount(0);
  await picker.selectOption(connectionId);
+ await expect(picker).toHaveValue(connectionId);
+ await expect(page.getByRole("button",{name:"去选用模型"})).toHaveCount(0);
+ await page.getByRole("link",{name:"管理渠道与密钥"}).click();
+ await expect(page.getByRole("heading",{name:"运营团队 · OpenAI",exact:true})).toBeVisible();
  await page.getByRole("button",{name:"去选用模型"}).click();
  const chooser=page.getByRole("dialog",{name:"切换企业文本模型"});
  await expect(chooser.getByRole("radio")).toBeChecked();
  await expect(chooser.getByRole("button",{name:"确认切换"})).toBeEnabled();
  await chooser.getByRole("button",{name:"取消"}).click();
- await page.getByRole("button",{name:"返回提供方模型"}).click();
- await expect(picker).toHaveValue(connectionId);
+ await page.getByRole("button",{name:"返回渠道详情"}).click();
+ await expect(page.getByRole("heading",{name:"运营团队 · OpenAI",exact:true})).toBeVisible();
  // Neither save-only template may expose test, registration or publication.
  for(const {connection:account} of setups) {
   await page.goto(platformPath+"&providerStep=detail&providerChannel="+account.connectionId);

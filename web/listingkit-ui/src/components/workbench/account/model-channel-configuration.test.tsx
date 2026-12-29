@@ -1235,7 +1235,7 @@ it.each(["exact","already","other","unquoted"])("offers the original default edi
   expect(dialog.getByRole("radio",{name:/渠道乙/})).not.toBeChecked();
   expect(dialog.queryByRole("button",{name:"确认切换"})).toBeNull();
  }else{
-  expect(await screen.findByText(state==="already"?"已是企业默认文本模型":/暂不能设为企业默认/)).toBeVisible();
+  expect(await screen.findByText(state==="already"?"已是企业默认文本模型":/暂不能设为企业默认文本模型/)).toBeVisible();
   expect(screen.queryByRole("button",{name:"设为默认文本模型"})).toBeNull();
  }
  expect(screen.queryByRole("button",{name:"切换文本模型"})).toBeNull();
@@ -1890,6 +1890,7 @@ it.each(["saved","drift","recovered","full","siliconflow"])("auto-loads a catalo
  const test=await screen.findByRole("button",{name:"测试模型"});
  expect(test).toBeDisabled();
  expect(test).toHaveAccessibleDescription(restriction);
+ expect(within(screen.getByRole("region",{name:"文本生成"})).getByText("测试受限")).toBeVisible();
  expect(screen.getByText("各项能力分别设置开放企业")).toBeVisible();
  expect(screen.queryByText(/当前仅可查看和登记文本型号|暂不可测试/)).toBeNull();
  await user.click(screen.getByRole("button",{name:"管理账号"}));

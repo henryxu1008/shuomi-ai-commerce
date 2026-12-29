@@ -39,6 +39,20 @@ it("returns to account management without opening a modal and preserves the mode
  expect(onAccountList).toHaveBeenCalledOnce();
 });
 
+it("uses a single full detail for one model and a selector for two models",async()=>{
+ const alpha={name:"alpha",verified:true,hasPrice:true,count:1};
+ const config=props({models:[alpha],onSelectModel:vi.fn()});
+ const view=render(<PlatformAccountWorkspace {...config}/>);
+ expect(screen.getByRole("heading",{name:"alpha"})).toBeVisible();
+ expect(screen.queryByRole("group",{name:"已添加的型号"})).toBeNull();
+ view.rerender(<PlatformAccountWorkspace {...config} models={[alpha,{...alpha,name:"beta"}]}/>);
+ const list=within(screen.getByRole("group",{name:"已添加的型号"}));
+ expect(list.getByRole("button",{name:/alpha/})).toHaveAttribute("aria-pressed","true");
+ await userEvent.click(list.getByRole("button",{name:/beta/}));
+ expect(config.onSelectModel).toHaveBeenCalledWith("beta");
+ expect(screen.getByRole("searchbox",{name:"查找已添加模型"})).toBeVisible();
+});
+
 it("keeps the selected model and its controls when filtering or clearing the added list",async()=>{
  const user=userEvent.setup(),choose=vi.fn();
  const alpha={name:"alpha",verified:true,hasPrice:true,count:1},beta={...alpha,name:"beta"};

@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import {createContext,useContext,useState} from "react";
-import {Search} from "lucide-react";
+import {ModelListDetail} from "./model-list-detail";
+import layout from "./provider-model-workspace.module.css";
+import abilityStyles from "./model-abilities.module.css";
 import {Button} from "@/components/ui/button";
 import type {ModelRouteScope} from "@/lib/api/model-route-pricing";
 import type {ManagedConnection} from "@/lib/contracts/channel-credentials";
@@ -62,9 +64,9 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
   consumeFreshKey?.();setPicker("open");
  }:undefined;
  function close(){consumeFreshKey?.();setPicker(undefined)}
- return <section className={styles.form} aria-label="企业自有型号">
+ return <section className={layout.workspace} aria-label="企业自有型号">
   <div className={styles.sectionHeader}>
-   <div><h3>已添加型号（{matching.length}）</h3>
+   <div><h2>自有型号</h2>
     <p>{commerceActionTestOnly?"这里测试模型能否按要求返回经营动作，不会启动经营任务。":"企业直接向服务商付费，不扣企业点数。测试不会更改已选模型。"}</p>
    </div>
    {!unavailable&&!picker&&!consumeFreshKey&&<Button variant="outline" disabled={disabled} onClick={()=>setPicker("load")}>获取型号与参考价</Button>}
@@ -79,19 +81,22 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
       selected={new Set()} disabled={disabled} consumeDirectoryRequest={consumeDirectoryRequest}/>
      <Button variant="outline" onClick={close}>关闭目录</Button>
     </>)}
-  {notice&&!picker&&!models.length&&<p>{notice}</p>}
-  {!!models.length&&<label className={styles.search}>
-   <Search size={16} aria-hidden="true"/>
-   <input type="search" aria-label="查找已添加模型" placeholder="查找已添加模型" value={search} onChange={event=>setSearch(event.target.value)}/>
-  </label>}
+  {!picker&&!consumeFreshKey&&!models.length&&<p>{notice??"尚未添加型号。"}</p>}
   {onCategoryChange&&<ModelCategoryFilter value={category} onChange={onCategoryChange} items={found.map(item=>item.abilities)}/>}
-  {!!models.length&&!matching.length&&<p role="status">{search.trim()?"没有匹配的型号。":"该分类暂无已添加型号。"}</p>}
-  {matching.map(item=>{
+  {!!models.length&&<ModelListDetail total={models.length} rows={matching.map(item=>({name:item.model,abilities:item.abilities??[]}))}
+   search={search} onSearch={setSearch} selected={current?.model} onSelect={setSelected}
+   header={<h3>已添加型号（{matching.length}）</h3>}
+   empty={<p role="status">{search.trim()?"没有匹配的型号。":"该分类暂无已添加型号。"}</p>}>
+   {current&&renderModel(current)}
+  </ModelListDetail>}
+ </section>;
+
+ function renderModel(item:EnterpriseTextProvider["models"][number]){
    const terms="测试会请模型回复 OK，核对文字回复和用量。"+testBudget(provider,connection.provider);
    const origin={connectionId,model:item.model,version:item.version,commerce:false};
    const canTestCommerce=commerceActionTestEnabled&&(!item.abilities?.length||matchesCategory(item.abilities,"text"));
    const commerceStep:TestStep|undefined=canTestCommerce?commerceTestStep(provider,item.commerceActionCurrent):undefined;
-   const strictControls=<div className={styles.sectionHeader}>
+   const strictControls=<div className={layout.commerce}>
      <div><strong>共用 Chat · 普通聊天和经营任务</strong>
       <p>{commerceStatus(item)}</p></div>
      <div className={styles.actions}>
@@ -100,7 +105,7 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
        revision={revision} model={item.model} modelVersion={item.version} disabled={disabled||!!unavailable} onBusyChange={onBusyChange} onVerified={refresh}/>}
      </div>
     </div>;
-   const controls=(checking:boolean,retryAbility?:()=>void)=><div key="controls" className={styles.sectionHeader}>
+   const controls=(checking:boolean,retryAbility?:()=>void)=><div key="controls" className={abilityStyles.actionsRow}>
      <p>{item.textReplyReused?"已通过实际聊天验证文字回复，无需重复测试。":item.ready?"文字回复测试通过":item.credentialRevision!==revision?"密钥已变更，请重新测试。":notice??(item.commerceActionCurrent&&item.commerceCapacityVerified&&!item.commerceDocumentsPending?"其他文字用途待核验，不影响已通过的共用 Chat。":"文字回复待测试")}</p>
      <div className={styles.actions}>
       {item.ready&&canChoose&&(availability?.text?<EnterpriseTextChoice key={item.version} inline workspace scope={scope} member={member} disabled={choiceBlocked||checking} publishedRevision={availability.revision} retryRead={availability.retry??retryRead??retryAbility}
@@ -110,16 +115,15 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
       </Button>}
      </div>
     </div>;
-   return <article className={styles.history} key={item.model} aria-label={item.model}>
-    {matching.length>1?<Button variant="ghost" className="h-auto max-w-full whitespace-normal break-all"
-     aria-expanded={current===item} onClick={()=>setSelected(item.model)}>{item.model}</Button>:<strong>{item.model}</strong>}
-    {onCategoryChange&&<small className="block text-muted-foreground">{abilityLabel(item.abilities)}</small>}
-    {current===item&&canTestCommerce&&(category==="all"||category==="text"||category==="unknown")&&strictControls}
-    {current===item&&!commerceActionTestOnly&&(unavailable?(category==="text"||category==="all"&&matchesCategory(item.abilities,"text")?controls(true):null):
+   return <article className={layout.model} key={item.model} aria-label={item.model}>
+    <header className={layout.modelHeader}><div><h2>{item.model}</h2>
+     {onCategoryChange&&<p>{abilityLabel(item.abilities)}</p>}</div>
+    </header>
+    {canTestCommerce&&(category==="all"||category==="text"||category==="unknown")&&strictControls}
+    {!commerceActionTestOnly&&(unavailable?(category==="text"||category==="all"&&matchesCategory(item.abilities,"text")?controls(true):null):
      <ModelAbilities owner="enterprise" canChoose={canUsePurpose} canChooseVision={canChoose&&!choiceBlocked&&!!availability?.text} category={category} provider={connection.provider} scope={scope} member={member} connectionId={connectionId} revision={revision}
       textStep={!notice&&template!=="grsai-product-image-v1"?{terms,verified:item.ready}:undefined} commerceStep={commerceStep} refreshModel={()=>refresh(item.model)} onBusyChange={onBusyChange}
       model={item.model} modelVersion={item.version} disabled={disabled} currency={currency} maxCostMicros={provider.maxCostMicros}>{template==="grsai-product-image-v1"?null:controls}</ModelAbilities>)}
    </article>;
-  })}
- </section>;
+ }
 }
