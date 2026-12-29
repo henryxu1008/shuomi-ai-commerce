@@ -79,22 +79,30 @@ func (c *SharedCatalog) DecisionFromText(org string, op ai.Operation, q d.ModelQ
 		}
 		limits = ai.TextPurposeSpendLimits{MaximumCostMicros: min(bound.MaximumCostMicros, l.CostMicros/2), MaximumMicropoints: bound.MaximumMicropoints}
 		prior := q.TextPurposeSpendLimits[content]
+		if prior.MaximumCostMicros < 0 || prior.MaximumMicropoints < 0 || limits.MaximumMicropoints < 0 {
+			return q
+		}
 		if prior.MaximumCostMicros > 0 {
 			limits.MaximumCostMicros = min(prior.MaximumCostMicros, limits.MaximumCostMicros)
 		}
-		if prior.MaximumMicropoints > 0 {
-			limits.MaximumMicropoints = min(prior.MaximumMicropoints, limits.MaximumMicropoints)
-		}
-		if limits.MaximumMicropoints <= 0 {
+		// Only the original partitioned tariff can price the full envelope
+		// without a separate point limit. A reference estimate still requires
+		// its own explicit decision allowance, never a borrowed content limit.
+		if limits.MaximumMicropoints == 0 && q.Price.UsageVersion != "openai-text-v1" {
 			q.Reason = "POINT_BUDGET_MISSING"
 			return q
 		}
+		cost, e := p.MaximumCost()
+		points, pe := q.Price.ReserveTextMicropoints(p.MaximumPromptTokens, p.MaximumCompletionTokens)
+		if e != nil || pe != nil || !limits.Covers(cost, points) ||
+			prior.MaximumMicropoints > 0 && points > prior.MaximumMicropoints {
+			return q
+		}
+		limits.MaximumMicropoints = points
 		if p.PlatformOpenAIText() {
 			p.PlatformTextLimits = limits
 		}
-		cost, e := p.MaximumCost()
-		points, pe := q.Price.ReserveTextMicropoints(p.MaximumPromptTokens, p.MaximumCompletionTokens)
-		if e != nil || pe != nil || !limits.Covers(cost, points) || !governed.ValidRouteProfile(p, op) {
+		if !governed.ValidRouteProfile(p, op) {
 			return q
 		}
 	default:

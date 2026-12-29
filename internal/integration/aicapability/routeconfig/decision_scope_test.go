@@ -38,6 +38,18 @@ func TestDecisionUsesSelectedTextWithinOriginalEnvelope(t *testing.T) {
 			sc := d.Scope{OrganizationID: org, Capability: string(op)}
 			id := c.Catalog.Candidates(sc)[0]
 			def := c.Catalog.definitions[sc][id]
+			// No independent point limit means the original member budget
+			// remains in force for exact partitions. Fix the reservation to
+			// this model's full envelope, never an FX conversion of a budget.
+			def.MaximumMicropoints = 0
+			c.Catalog.definitions[sc][id] = def
+			first, e := reader.ReadPolicy(ctx, key)
+			require.NoError(t, e)
+			require.Equal(t, ref.ID, first.Profile.ClientName)
+			full, e := first.Profile.OfficialTariff.ReserveTextMicropoints(first.Profile.MaximumPromptTokens, first.Profile.MaximumCompletionTokens)
+			require.NoError(t, e)
+			require.Positive(t, full)
+			require.Equal(t, full, first.TextPurposeSpendLimits.MaximumMicropoints)
 			def.MaximumMicropoints = 22000000
 			c.Catalog.definitions[sc][id] = def
 			q, _, err := svc.ReadModelPurpose(ctx, org, op, "")
@@ -54,6 +66,10 @@ func TestDecisionUsesSelectedTextWithinOriginalEnvelope(t *testing.T) {
 			source, _, e := svc.ReadModelPurpose(ctx, org, ai.OperationProductContentDecision, ai.ContentDescription)
 			require.NoError(t, e)
 			require.True(t, c.DecisionFromText(org, op, source).Ready)
+			prior := source.TextPurposeSpendLimits
+			source.TextPurposeSpendLimits = map[string]ai.TextPurposeSpendLimits{content: {MaximumMicropoints: full - 1}}
+			require.False(t, c.DecisionFromText(org, op, source).Ready)
+			source.TextPurposeSpendLimits = prior
 			source.TextCapacities = map[string]ai.TextCapacityEvidence{content: {ValidUntil: 1}}
 			rejected := c.DecisionFromText(org, op, source)
 			require.False(t, rejected.Ready)
@@ -62,7 +78,11 @@ func TestDecisionUsesSelectedTextWithinOriginalEnvelope(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, view.Rows[0].Current.Ready)
 			require.NotEmpty(t, view.Options)
-			def.MaximumMicropoints = 1
+			def.MaximumMicropoints = -1
+			c.Catalog.definitions[sc][id] = def
+			_, _, err = svc.ReadModelPurpose(ctx, org, op, "")
+			require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+			def.MaximumMicropoints = full - 1
 			c.Catalog.definitions[sc][id] = def
 			_, _, err = svc.ReadModelPurpose(ctx, org, op, "")
 			require.ErrorIs(t, err, d.ErrNeedsConfiguration)
