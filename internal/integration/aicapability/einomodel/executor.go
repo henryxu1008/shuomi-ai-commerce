@@ -134,9 +134,10 @@ type Executor struct {
 	BaseTransport             http.RoundTripper
 	// PresetTransport is restricted to a qualified platform preset. Other
 	// models must never inherit a preset's DNS or credential policy.
-	PresetTransport      http.RoundTripper
-	OwnedPresetTransport http.RoundTripper
-	Logger               *logrus.Entry `json:"-"`
+	PresetTransport       http.RoundTripper
+	PresetVisionTransport http.RoundTripper
+	OwnedPresetTransport  http.RoundTripper
+	Logger                *logrus.Entry `json:"-"`
 }
 
 func endpointDigest(endpoint string) string {
@@ -742,7 +743,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		return TextOutput{}, ErrNotDispatched
 	}
 	if guardCfg.presetVision() {
-		baseTransport = e.PresetTransport
+		baseTransport = e.PresetVisionTransport
 		if usageOnly {
 			baseTransport = e.OwnedPresetTransport
 		}

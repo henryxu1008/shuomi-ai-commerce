@@ -205,7 +205,7 @@ func verifyVisionDefault(t *testing.T, s *titleCatalogStore, c *visionSelectionF
 	stale.Reason = "COST_BOUND_MISSING"
 	c.current = []d.ModelQualification{stale}
 	_, e = svc.Publish(ctx, "org", "actor", "stale", cmd)
-	require.Error(t, e)
+	require.ErrorIs(t, e, d.ErrConflict)
 	require.Empty(t, s.heads)
 	c.current = []d.ModelQualification{q}
 	_, e = svc.Publish(ctx, "org", "actor", "save", cmd)
@@ -289,4 +289,20 @@ func verifyVisionPurposeProjection(t *testing.T, q d.ModelQualification, op ai.O
 		require.NotEqual(t, last, policy.Profile.RoutingPolicyVersion)
 		last = policy.Profile.RoutingPolicyVersion
 	}
+}
+
+func TestSharedVisionUsesProbeTransportWithoutChangingTextGrant(t *testing.T) {
+	var channels *PlatformChannels
+	require.Nil(t, channels.PresetVisionTransport())
+	channels = &PlatformChannels{}
+	require.Nil(t, channels.PresetVisionTransport())
+	tr := governed.NewRegisteredChannelTransport()
+	p, e := newTextTests(TextTestConfig{UnifiedText: true}, nil, nil, tr, nil)
+	require.NoError(t, e)
+	channels.TextTests = p
+	require.Nil(t, channels.PresetTextTransport())
+	require.Same(t, tr, channels.PresetVisionTransport())
+	require.Nil(t, channels.OwnedPresetTransport())
+	p.cfg.UnifiedText = false
+	require.Nil(t, channels.PresetVisionTransport())
 }

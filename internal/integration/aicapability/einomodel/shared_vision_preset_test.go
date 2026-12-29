@@ -141,7 +141,7 @@ func TestSharedVisionPresetActualWire(t *testing.T) {
 					if own {
 						e.OwnedPresetTransport = transport
 					} else {
-						e.PresetTransport = transport
+						e.PresetVisionTransport = transport
 					}
 					e.Resolve = resolver.Resolve
 					wrong := in

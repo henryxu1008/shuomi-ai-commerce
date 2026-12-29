@@ -50,7 +50,7 @@ func newIntakeRuntime(parent *productAgentApplication, readMedia ownIntakeMediaR
 		return nil, nil
 	}
 	a := &ownIntakeApplication{parent: parent, readMedia: readMedia, resolve: resolve, receipts: receipts, proposals: chat}
-	a.executor = &governed.Executor{Ledger: parent.config.Ledger, Logger: parent.config.TextLogger, Admission: parent.textAdmission, Resolve: a.resolve, BaseTransport: parent.config.TextTransport, PresetTransport: parent.config.PlatformChannels.PresetTextTransport(),
+	a.executor = &governed.Executor{Ledger: parent.config.Ledger, Logger: parent.config.TextLogger, Admission: parent.textAdmission, Resolve: a.resolve, BaseTransport: parent.config.TextTransport, PresetVisionTransport: parent.config.PlatformChannels.PresetVisionTransport(),
 		Authorize: func(ctx context.Context, in aicapability.TextInputIdentity) error {
 			id, err := a.identity(ctx)
 			if err != nil || in.Operation != aicapability.OperationOwnProductIntake || id.OrganizationID != in.OrganizationID || id.ActorID != in.ActorID || id.MemberID != in.MemberID {

@@ -261,6 +261,9 @@ func validateModelQualification(org string, category ModelCategory, ref ModelBin
 }
 
 func (s *SharedModelService) Preview(ctx context.Context, org string, selection SharedModelSelection) (SharedModelPreview, error) {
+	return s.preview(ctx, org, selection, false)
+}
+func (s *SharedModelService) preview(ctx context.Context, org string, selection SharedModelSelection, refresh bool) (SharedModelPreview, error) {
 	if selection.Validate() != nil {
 		return SharedModelPreview{}, ErrInvalid
 	}
@@ -279,7 +282,13 @@ func (s *SharedModelService) Preview(ctx context.Context, org string, selection 
 			out.Ready = false
 			continue
 		}
-		q, err := s.qualify(ctx, org, category, ref)
+		var q ModelQualification
+		var err error
+		if refresh && category == ModelCategoryMultimodal && chatVisionConnection(ref) != "" {
+			q, err = s.visionQualification(ctx, org, ref, true)
+		} else {
+			q, err = s.qualify(ctx, org, category, ref)
+		}
 		if err != nil {
 			return SharedModelPreview{}, err
 		}
@@ -354,6 +363,9 @@ func (s *SharedModelService) Publish(ctx context.Context, org, actor, key string
 		}
 		if input.changedVision(prior) {
 			if err := lockModelChoice(ctx, transaction, org, input.Selection.Multimodal); err != nil {
+				if errors.Is(err, ErrNeedsConfiguration) && input.VisionQuote != "" {
+					return Payload{}, ErrConflict
+				}
 				return Payload{}, err
 			}
 		}
@@ -502,12 +514,7 @@ func (s *SharedModelService) readCategory(ctx context.Context, org string, categ
 		return ModelQualification{}, "", ErrNotFound
 	}
 	_, explicit := p.SharedModels.modelChoice(purpose)
-	var q ModelQualification
-	if category == ModelCategoryMultimodal && chatVisionConnection(ref) != "" {
-		q, err = s.visionQualification(ctx, org, ref, true)
-	} else {
-		q, err = s.purposeBase(ctx, org, category, ref, purpose != "" && (explicit || purpose == string(aicapability.OperationCommerceGoalDecision)), s.usesTitleScope(org, purpose))
-	}
+	q, err := s.readPurposeBase(ctx, org, category, ref, purpose != "" && (explicit || purpose == string(aicapability.OperationCommerceGoalDecision)), s.usesTitleScope(org, purpose))
 	if err == nil && purpose != "" {
 		q, err = s.forPurpose(ctx, org, aicapability.PurposeOperation(purpose), q)
 	}
@@ -576,7 +583,7 @@ func (s *SharedModelService) Current(ctx context.Context, org string) (Revision,
 	if r.Scope != scope || r.SchemaVersion != 1 || p.SharedModels == nil || p.PlatformPrices != nil || p.Image != nil || p.Text != nil || p.Optional || p.BindingID != "" || p.CredentialVersion != "" || p.Rates != (Rates{}) {
 		return Revision{}, SharedModelPreview{}, ErrInvalid
 	}
-	preview, err := s.Preview(ctx, org, *p.SharedModels)
+	preview, err := s.preview(ctx, org, *p.SharedModels, true)
 	return r, preview, err
 }
 

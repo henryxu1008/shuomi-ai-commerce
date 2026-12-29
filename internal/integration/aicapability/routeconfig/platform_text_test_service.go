@@ -147,6 +147,16 @@ func newTextTests(cfg TextTestConfig, ledger *store.GormInvocationRecorder, secr
 	return p, nil
 }
 
+// PresetVisionTransport uses exactly the same registered public-only or
+// pinned transport as the platform image-understanding probe. Ordinary
+// preset text and enterprise-owned routes have independent transport grants.
+func (s *PlatformChannels) PresetVisionTransport() http.RoundTripper {
+	if s == nil || s.TextTests == nil || !s.TextTests.cfg.UnifiedText {
+		return nil
+	}
+	return s.TextTests.presetTransport
+}
+
 func (s *PlatformChannels) PresetTextTransport() http.RoundTripper {
 	if s == nil || s.TextTests == nil || !s.TextTests.cfg.UnifiedText || len(s.TextTests.cfg.ModelPins) == 0 {
 		return nil

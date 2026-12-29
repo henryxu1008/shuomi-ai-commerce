@@ -125,14 +125,13 @@ func (in SharedModelInput) CheckVision(prior *SharedModelSelection, preview Shar
 		if q.Reference != in.Selection.Multimodal || q.Category != ModelCategoryMultimodal {
 			continue
 		}
+		// Withdrawal makes a quoted draft stale. Do not reuse the old
+		// confirmation even if the user has yet to reload the overview.
 		quote, e := q.visionQuote()
-		if e != nil {
-			return e
-		}
-		if quote != in.VisionQuote {
+		if e != nil || quote != in.VisionQuote {
 			return ErrConflict
 		}
 		return nil
 	}
-	return ErrNeedsConfiguration
+	return ErrConflict
 }

@@ -194,6 +194,15 @@ func chatVisionConnection(ref ModelBindingReference) string {
 	return conn
 }
 
+// Business and overview reads can recover the selected anonymous price
+// after a restart. Save paths use purposeBase under the original lock.
+func (s *SharedModelService) readPurposeBase(ctx context.Context, org string, category ModelCategory, ref ModelBindingReference, explicit, dedicatedTitle bool) (ModelQualification, error) {
+	if category == ModelCategoryMultimodal && chatVisionConnection(ref) != "" {
+		return s.visionQualification(ctx, org, ref, true)
+	}
+	return s.purposeBase(ctx, org, category, ref, explicit, dedicatedTitle)
+}
+
 // A purpose-only publication may be considered only for an explicit choice.
 func (s *SharedModelService) purposeBase(ctx context.Context, org string, category ModelCategory, ref ModelBindingReference, explicit, dedicatedTitle bool) (ModelQualification, error) {
 	if dedicatedTitle {
@@ -446,7 +455,7 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 			base, ok := qualified[k]
 			if !ok {
 				var err error
-				base, err = s.purposeBase(ctx, org, cat, ref, k.explicit, k.dedicatedTitle)
+				base, err = s.readPurposeBase(ctx, org, cat, ref, k.explicit, k.dedicatedTitle)
 				if err != nil {
 					return nil, err
 				}
