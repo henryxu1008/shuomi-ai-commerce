@@ -85,17 +85,13 @@ func (c *SharedCatalog) DecisionFromText(org string, op ai.Operation, q d.ModelQ
 		if prior.MaximumCostMicros > 0 {
 			limits.MaximumCostMicros = min(prior.MaximumCostMicros, limits.MaximumCostMicros)
 		}
-		// Only the original partitioned tariff can price the full envelope
-		// without a separate point limit. A reference estimate still requires
-		// its own explicit decision allowance, never a borrowed content limit.
-		if limits.MaximumMicropoints == 0 && q.Price.UsageVersion != "openai-text-v1" {
-			q.Reason = "POINT_BUDGET_MISSING"
+		points, reason := decisionReservation(p, limits)
+		if reason != "" {
+			q.Reason = reason
 			return q
 		}
-		cost, e := p.MaximumCost()
-		points, pe := q.Price.ReserveTextMicropoints(p.MaximumPromptTokens, p.MaximumCompletionTokens)
-		if e != nil || pe != nil || !limits.Covers(cost, points) ||
-			prior.MaximumMicropoints > 0 && points > prior.MaximumMicropoints {
+		if prior.MaximumMicropoints > 0 && points > prior.MaximumMicropoints {
+			q.Reason = "POINT_BUDGET_EXCEEDED"
 			return q
 		}
 		limits.MaximumMicropoints = points
@@ -122,4 +118,42 @@ func (c *SharedCatalog) DecisionFromText(org string, op ai.Operation, q d.ModelQ
 		Model: q.Model, Ready: true, Source: q.Source, CredentialOwner: q.CredentialOwner, Price: q.Price,
 		BoundEvidenceVersion: q.BoundEvidenceVersion, ProfileVersion: hex.EncodeToString(sum[:]),
 		Text: &p, TextProfiles: map[string]ai.ModelProfile{string(op): p}, TextPurposeSpendLimits: map[string]ai.TextPurposeSpendLimits{string(op): limits}}
+}
+
+// Both decision stages must fit their full envelope, even for models
+// that support a smaller dynamic quote in other operations. A configured
+// point ceiling can only restrict the reservation, never set its amount.
+func decisionReservation(p ai.ModelProfile, limits ai.TextPurposeSpendLimits) (int64, string) {
+	cost, err := p.MaximumCost()
+	if err != nil || cost <= 0 || cost > limits.MaximumCostMicros {
+		return 0, "COST_BOUND_MISSING"
+	}
+	points, err := p.OfficialTariff.ReserveTextMicropoints(p.MaximumPromptTokens, p.MaximumCompletionTokens)
+	if err != nil || points <= 0 {
+		return 0, "POINT_BUDGET_MISSING"
+	}
+	if !limits.Covers(cost, points) {
+		return 0, "POINT_BUDGET_EXCEEDED"
+	}
+	return points, ""
+}
+
+// Direct definitions may quote a retail reference independently of channel
+// cost. Without a separate retail ceiling, both must fit the amount limit.
+// This copy is only for the comparison. It never changes the frozen profile.
+func directDecisionReferenceFits(p ai.ModelProfile, ceiling int64) bool {
+	t := p.OfficialTariff
+	if p.Currency == t.Currency {
+		p.InputMicrosPerMillion, p.OutputMicrosPerMillion = t.Rates.InputText, t.Rates.OutputText
+	} else if p.Currency == "CNY" && t.Currency == "USD" {
+		in, out, err := t.ReferenceCNYTextRates()
+		if err != nil {
+			return false
+		}
+		p.InputMicrosPerMillion, p.OutputMicrosPerMillion = in, out
+	} else {
+		return false
+	}
+	cost, err := p.MaximumCost()
+	return err == nil && cost > 0 && cost <= ceiling
 }

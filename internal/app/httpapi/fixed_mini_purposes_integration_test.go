@@ -717,18 +717,37 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		require.Nil(t, again.Offer)
 		require.Equal(t, granted.ID, get().ID)
 		require.Equal(t, 2, sends)
-		t.Run("reference estimates require dedicated decision point limits", func(t *testing.T) {
+		t.Run("native price reserves both decision purposes without a point setting", func(t *testing.T) {
 			catalog.DecisionLimits = decisionLimits
 			defer func() { catalog.DecisionLimits = agent.Limits{} }()
-			base, err := catalog.QualifyExplicitText(ctx, org, ref)
-			require.NoError(t, err)
-			require.True(t, base.Ready)
-			require.True(t, base.Price.IsReferenceEstimate())
+			setDefault(ref)
+			defer setDefault(owned.Reference())
 			for _, op := range []ai.Operation{selection, research} {
-				got := catalog.DecisionFromText(org, op, base)
-				require.False(t, got.Ready)
-				require.Equal(t, "POINT_BUDGET_MISSING", got.Reason)
+				q, _, err := f.service.ReadModelPurpose(ctx, org, op, "")
+				require.NoError(t, err, q.Reason)
+				require.Equal(t, ref, q.Reference)
+				require.Equal(t, cred.PlatformOwner, q.CredentialOwner)
+				require.True(t, q.Price.IsReferenceEstimate())
+				live, err := resolver.Resolve(ctx, ai.TextInputIdentity{OrganizationID: org, Operation: op})
+				require.NoError(t, err)
+				p := live.Profile
+				require.True(t, p.PlatformBailianText())
+				require.Equal(t, ai.ModelPlatformPoints, p.BillingMode)
+				require.Equal(t, "CNY", p.OfficialTariff.Currency)
+				require.Equal(t, "USD", p.Currency)
+				full, err := p.OfficialTariff.ReserveTextMicropoints(p.MaximumPromptTokens, p.MaximumCompletionTokens)
+				require.NoError(t, err)
+				require.Positive(t, full)
+				require.Equal(t, full, live.TextPurposeSpendLimits.MaximumMicropoints)
+				require.Equal(t, decisionLimits.CostMicros/2, live.TextPurposeSpendLimits.MaximumCostMicros)
+				unit, err := p.MaximumCost()
+				require.NoError(t, err)
+				catalog.DecisionLimits.CostMicros = 2*unit - 1
+				_, _, err = f.service.ReadModelPurpose(ctx, org, op, "")
+				require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+				catalog.DecisionLimits = decisionLimits
 			}
+			require.Equal(t, 2, sends, "selection and budget checks must not probe again")
 		})
 		choose(string(chat))
 		choose(d.ProductTitlePurpose)
