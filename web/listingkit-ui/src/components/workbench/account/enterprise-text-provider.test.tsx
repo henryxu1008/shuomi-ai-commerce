@@ -77,7 +77,7 @@ it("refreshes an owned text rate and unopened image abilities serially without c
    testMemberId={allowed?memberId:undefined} providerWorkspace activeChannelId={connectionId}
    blocked={false} onSaved={saved} onCredentials={vi.fn()} onSelect={selected}/></QueryClientProvider>;
   const page=render(renderPanel(true));
-  expect(await screen.findByText(/文字回复已通过.*参考价/)).toBeVisible();
+  expect(await screen.findByText(/文字参考价待更新/)).toBeVisible();
   expect(screen.getByRole("button",{name:"测试模型"})).toBeDisabled();
   vi.useFakeTimers();
   await act(async()=>{await vi.advanceTimersByTimeAsync(500)});
@@ -136,6 +136,54 @@ it.each(["text","vision"])("rereads the open account's own %s detail after anoth
  expect(lookups).toEqual([first]);
  expect(details).toEqual([connectionId,connectionId]);
  expect(read.mock.calls.every(([url,init])=>init?.method!=="POST"&&!url.includes("/text-test"))).toBe(true);
+});
+
+it("keeps a reused Chat reply verified while retrying only the current owned text rate",async()=>{
+ const client=new QueryClient();clients.push(client);
+ const online=vi.spyOn(navigator,"onLine","get").mockReturnValue(false);
+ const account={...provider,commerceActionTestEnabled:true,models:[{...entry,ready:true,textReplyReused:true,
+  commerceActionVerified:true,commerceActionCurrent:true,commerceCapacityVerified:true,abilities:["text","vision"]}]};
+ const target={organizationId,actorId:scope.userId,memberId,connectionId,model,modelVersion:entry.version,credentialRevision:"1"};
+ const vision={ability:"vision",currency:"USD",inputText:100000,outputText:500000,verified:true,organizations:[]};
+ const lookup=vi.fn().mockRejectedValueOnce(new TypeError("offline")).mockResolvedValue(
+  Response.json({...target,ability:"text",status:"current"}));
+ const saved=vi.fn();
+ const read=vi.fn<(url:string,init?:RequestInit)=>Promise<Response>>(async url=>{
+  const current=lookup.mock.calls.length===2;
+  if(url.endsWith("/managed-channels"))return Response.json({...list,textProviders:{[connectionId]:{...account,
+   pendingAbilityPrices:current?[]:[{model,modelVersion:entry.version,abilities:["text"]}]}}});
+  if(url.includes("recover=text"))return lookup();
+  return Response.json({...target,text:true,revision:"NONE",abilities:[vision],...current?
+   {textRate:{currency:"USD",inputText:2000000,outputText:8000000,cachedInputText:500000}}:{textPricePending:true}});
+ });
+ vi.stubGlobal("fetch",read);
+ try{
+  render(<QueryClientProvider client={client}><ManagedModelChannels scope={scope} memberId={memberId}
+   testMemberId={memberId} providerWorkspace activeChannelId={connectionId} blocked={false}
+   onSaved={saved} onCredentials={vi.fn()}/></QueryClientProvider>);
+  const text=within(await screen.findByRole("region",{name:"文本生成"}));
+  expect(text.getByText(/已通过实际聊天验证文字回复/)).toBeVisible();
+  expect(text.getByText("已验证")).toBeVisible();
+  expect(text.getByText(/文字参考价待更新/)).toBeVisible();
+  expect(screen.getByRole("button",{name:"测试模型"})).toBeDisabled();
+  expect(lookup).not.toHaveBeenCalled();
+  online.mockReturnValue(true);
+  vi.useFakeTimers();
+  await act(async()=>{window.dispatchEvent(new Event("online"));await vi.advanceTimersByTimeAsync(500)});
+  expect(lookup).toHaveBeenCalledTimes(1);
+  expect(text.getByText("已验证")).toBeVisible();
+  expect(text.queryByText(/US[$]0[.]1/)).toBeNull();
+  expect(screen.getByText(/联网后会自动核对参考价.*无需重复测试/)).toBeVisible();
+  await act(async()=>{await vi.advanceTimersByTimeAsync(16000)});
+  vi.useRealTimers();
+  expect(await text.findByText(/文字参考价.*USD.*输入 2.*输出 8.*缓存输入 0[.]5/)).toBeVisible();
+  expect(text.getByText("已验证")).toBeVisible();
+  expect(screen.getByRole("button",{name:"测试模型"})).toBeDisabled();
+  expect(lookup).toHaveBeenCalledTimes(2);
+  expect(read.mock.calls.every(([url,init])=>(init?.method??"GET")==="GET"&&
+   (url.endsWith("/managed-channels")||url.includes("/abilities?")))).toBe(true);
+  expect(saved).not.toHaveBeenCalled();
+ }finally{vi.useRealTimers();online.mockRestore()}
 });
 
 it("waits for a user test to finish before recovering the other owned ability and bounds retries",async()=>{

@@ -27,7 +27,7 @@ func (s *PlatformChannels) ownedTestActor(ctx context.Context, op PlatformOpenAI
 }
 
 type ownedTextProof struct {
-	reused            bool
+	replyID           string
 	Version, Snapshot string
 	MaxInput          int64
 }

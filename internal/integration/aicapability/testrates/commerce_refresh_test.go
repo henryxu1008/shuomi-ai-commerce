@@ -66,6 +66,18 @@ func TestConfiguredCommerceDocumentsRefreshIsBoundedAndShared(t *testing.T) {
 	require.EqualValues(t, 2, reads.Load())
 	f, ok := c.Current("openai", model, now)
 	require.True(t, ok)
+	// A price shown on the model page never extends a test offer.
+	later := now.Add(2 * time.Minute)
+	_, ok = c.Current("openai", model, later)
+	require.False(t, ok)
+	display, ok := c.CurrentTextReference("openai", model, later)
+	require.True(t, ok)
+	require.Equal(t, f, display)
+	_, ok = c.CurrentTextReference("openai", model, now.Add(ai.CommerceModelCapacityLifetime))
+	require.False(t, ok)
+	_, ok = c.CurrentTextReference("bailian", model, later)
+	require.False(t, ok)
+	require.EqualValues(t, 2, reads.Load())
 	// The price owner may have cached this observation before qualification.
 	// Model a slightly later still-live receipt and expire only the observation.
 	receiptAt := now.Add(30 * time.Second)
@@ -146,4 +158,36 @@ func TestCommerceRefreshDifferentModelsShareFetchSlot(t *testing.T) {
 	require.EqualValues(t, 4, reads.Load())
 	_, ok := c.Current("openai", second, time.Now())
 	require.True(t, ok, "different model fetched rather than incorrectly backed off")
+}
+
+func TestTextReferenceNeverUsesMediaOrExtendsAPriceWindow(t *testing.T) {
+	const model = "future-text"
+	now := time.Now().UTC()
+	for _, provider := range []string{"bailian", "anthropic", "google", "openrouter"} {
+		t.Run(provider, func(t *testing.T) {
+			c := New(publicTransport(func(*http.Request) (*http.Response, error) {
+				t.Fatal("a local price read attempted HTTP")
+				return nil, nil
+			}))
+			b := c.books[provider]
+			b.keepSheet(nil, now, [32]byte{1})
+			r := Observation{Price: Price{Provider: provider, Model: model, Input: 3000000, Output: 12000000},
+				EnterpriseMaxInput: 64000, Document: b.digest, Until: now.Add(time.Minute), ValidBefore: now.Add(4 * time.Minute)}
+			vision := r
+			vision.Input = 1
+			b.rows[rateKey(model, "vision")] = vision
+			_, ok := c.CurrentTextReference(provider, model, now)
+			require.False(t, ok)
+			b.rows[rateKey(model, "")] = r
+			b.rememberCommerce(r, now)
+			display, ok := c.CurrentTextReference(provider, model, now.Add(3*time.Minute))
+			require.True(t, ok)
+			require.Equal(t, r, display)
+			_, ok = c.CurrentTextReference(provider, model, r.ValidBefore)
+			require.False(t, ok)
+			b.keepSheet(nil, now, [32]byte{2})
+			_, ok = c.CurrentTextReference(provider, model, now)
+			require.False(t, ok)
+		})
+	}
 }

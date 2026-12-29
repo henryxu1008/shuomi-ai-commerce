@@ -52,7 +52,7 @@ func (s *PlatformChannels) ownedTextEvidence(ctx context.Context, t textTestTarg
 	if !ok {
 		return proof, err
 	}
-	_, found, e := p.ledger.LatestTextReply(ctx, t.meta, t.meta.OrganizationID, t.model, t.version, profile, ai.OperationCommerceGoalDecision, s.ConfirmChatReply)
+	reply, found, e := p.ledger.LatestTextReply(ctx, t.meta, t.meta.OrganizationID, t.model, t.version, profile, ai.OperationCommerceGoalDecision, s.ConfirmChatReply)
 	if e != nil {
 		return ownedTextProof{}, d.ErrUnavailable
 	}
@@ -64,7 +64,7 @@ func (s *PlatformChannels) ownedTextEvidence(ctx context.Context, t textTestTarg
 		snapshot = profile.ModelID
 	}
 	result := p.ordinaryEvidence(t, snapshot, maxInput)
-	result.reused = true
+	result.replyID = reply.InvocationID
 	return result, nil
 }
 
