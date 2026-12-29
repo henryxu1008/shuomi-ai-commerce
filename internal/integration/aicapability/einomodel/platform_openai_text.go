@@ -68,11 +68,14 @@ func (c GuardConfig) longCommerceRoute() bool {
 }
 
 func validPlatformOpenAIConfig(c GuardConfig) bool {
-	if c.UsageOnly != c.ownedText || c.BillingUsageVersion != "openai-text-v1" || c.registeredResponsesReasoning != "" || c.decisionFormat != "" || c.MaximumOutputTokens < 16 || c.MaximumOutputTokens > 4096 && !c.longCommerceRoute() ||
+	if c.UsageOnly != c.ownedText || c.BillingUsageVersion != "openai-text-v1" || c.registeredResponsesReasoning != "" || c.MaximumOutputTokens < 16 || c.MaximumOutputTokens > 4096 && !c.longCommerceRoute() ||
 		c.ProductPlanning || c.ProjectSellingPoints != "" || c.SingleImage != nil || c.visionText != nil || c.chatImages != nil || c.estimatedSettlement || c.directSettlement != (c.operation == ai.OperationCommerceGoalDecision && !c.UsageOnly) ||
 		c.platformProbeMetering || c.nativeProductContentDigest != nil || c.nativeBailianContentDigest != nil || c.Endpoint != credential.OfficialOpenAIBaseURL ||
 		!ai.ValidRegisteredPlatformTextModel(c.ResponseModelID) || ai.TextTestLimit("openai", c.ResponseModelID) != ai.TextTestLimit("openai", c.ModelID) {
 		return false
+	}
+	if c.decisionFormat != "" {
+		return c.validSharedDecision()
 	}
 	if c.operation == ai.OperationCommerceGoalDecision {
 		return c.plainMessages == nil && c.responsesInput != nil && c.responsesInput.System != "" && c.responsesInput.Prompt != ""

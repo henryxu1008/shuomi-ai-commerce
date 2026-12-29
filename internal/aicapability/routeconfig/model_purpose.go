@@ -16,6 +16,12 @@ import (
 const ContentAgentDefault = "product.content.default"
 const ManualProductImagePurpose = "product.image.manual"
 
+// Keep the old selection readable and clearable. The repository checks a
+// previously committed idempotency receipt before evaluating new commands.
+func retiredPlanningChoice(enabled []string, p string) bool {
+	return p == string(ai.OperationAIWorkbenchChatPlan) && slices.Contains(enabled, string(ai.OperationCommerceGoalDecision))
+}
+
 func choiceOperation(p string) ai.Operation {
 	if p == ContentAgentDefault {
 		return ai.OperationProductContentDecision
@@ -279,6 +285,16 @@ func (s *SharedModelService) forPurpose(ctx context.Context, org string, op ai.O
 	if op == ai.OperationCommerceGoalDecision {
 		return s.qualifyCommerceDecision(ctx, org, q)
 	}
+	if op == ai.OperationProductResearchDecision || op == ai.OperationProductSelectionDecision {
+		if _, exists := q.TextProfiles[string(op)]; !exists {
+			if c, ok := s.Catalog.(interface {
+				DecisionFromText(string, ai.Operation, ModelQualification) ModelQualification
+			}); ok {
+				q = c.DecisionFromText(org, op, q)
+				return validateModelQualification(org, ModelCategoryText, ref, q, nil)
+			}
+		}
+	}
 	if q.Category == ModelCategoryMultimodal && chatVisionConnection(ref) != "" {
 		profile, ok := q.TextProfiles[string(op)]
 		if !ok || ai.VisionPurpose(profile.PromptVersion, profile.OutputSchemaVersion) != op {
@@ -525,7 +541,7 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 		}
 		result.Rows = append(result.Rows, row)
 	}
-	if p == "" || p == ProductTitlePurpose && !bothTitles || generationPurpose(p) || p == ManualProductImagePurpose || p == ContentAgentDefault && !fullContent {
+	if retiredPlanningChoice(enabled, p) || p == "" || p == ProductTitlePurpose && !bothTitles || generationPurpose(p) || p == ManualProductImagePurpose || p == ContentAgentDefault && !fullContent {
 		return result, nil
 	}
 	cat := result.Rows[0].Category
@@ -670,7 +686,11 @@ func (s *SharedModelService) ChooseModelPurpose(ctx context.Context, org, actor,
 		if input.ExpectedRevision != version {
 			return Payload{}, ErrConflict
 		}
-		purposes, bothTitles := old.choicePurposes(s.EnabledPurposes(org))
+		enabled := s.EnabledPurposes(org)
+		if !input.Clear && retiredPlanningChoice(enabled, input.Purpose) {
+			return Payload{}, ErrNotFound
+		}
+		purposes, bothTitles := old.choicePurposes(enabled)
 		if !slices.Contains(purposes, input.Purpose) && !(input.Clear && input.Purpose == ContentAgentDefault && old.hasContentSettings()) {
 			return Payload{}, ErrNotFound
 		}

@@ -61,20 +61,21 @@ var (
 )
 
 type ComponentConfig struct {
-	commerceDecision      bool
-	explicitNoCache       bool
-	countedCommerceStream bool
-	commerceSchema        string
-	ProductPlanning       bool
-	ProjectSellingPoints  aicapability.Operation
-	ThinkingMode          string
-	Adapter               AdapterKind
-	ProviderID            string
-	AdapterPolicyVersion  string
-	Endpoint              string
-	APIKey                string
-	ModelID               string
-	MaximumOutputTokens   int
+	decisionResponsesFormat string
+	commerceDecision        bool
+	explicitNoCache         bool
+	countedCommerceStream   bool
+	commerceSchema          string
+	ProductPlanning         bool
+	ProjectSellingPoints    aicapability.Operation
+	ThinkingMode            string
+	Adapter                 AdapterKind
+	ProviderID              string
+	AdapterPolicyVersion    string
+	Endpoint                string
+	APIKey                  string
+	ModelID                 string
+	MaximumOutputTokens     int
 }
 
 // NewComponent always constructs an unbound model instance. Neither callers
@@ -94,6 +95,10 @@ func NewComponent(ctx context.Context, cfg ComponentConfig, guard *GuardedClient
 	}
 	switch cfg.Adapter {
 	case AdapterGRSaiResponses, AdapterOpenAIResponses, AdapterBailianResponses:
+		if cfg.AdapterPolicyVersion == aicapability.PlatformOpenAITextPolicy {
+			contract, _ := matchDecision(guard.cfg.operation, guard.cfg.decisionFormat)
+			cfg.decisionResponsesFormat = contract.responsesFormat
+		}
 		return newResponsesTextComponent(cfg, guard), nil
 	case AdapterGRSaiGenerateContent:
 		return &grsaiProductVisionComponent{config: cfg, guard: guard}, nil
@@ -124,10 +129,15 @@ func NewComponent(ctx context.Context, cfg ComponentConfig, guard *GuardedClient
 		if cfg.AdapterPolicyVersion == aicapability.PlatformBailianTextPolicy {
 			maxTokens -= aicapability.BailianPlainChatVerificationOutputTolerance
 			fields := map[string]any{"enable_thinking": false}
-			if guard.cfg.plainMessages == nil {
+			var format *openaimodel.ChatCompletionResponseFormat
+			if guard.cfg.decisionFormat != "" {
+				if !guard.cfg.validDecisionFormat() || json.Unmarshal([]byte(guard.cfg.decisionFormat), &format) != nil {
+					return nil, ErrInvalid
+				}
+			} else if guard.cfg.plainMessages == nil {
 				fields["response_format"] = map[string]string{"type": "json_object"}
 			}
-			return openaimodel.NewChatModel(ctx, &openaimodel.ChatModelConfig{APIKey: cfg.APIKey, BaseURL: cfg.Endpoint, Model: cfg.ModelID, MaxCompletionTokens: &maxTokens, HTTPClient: guard.Client, ExtraFields: fields})
+			return openaimodel.NewChatModel(ctx, &openaimodel.ChatModelConfig{APIKey: cfg.APIKey, BaseURL: cfg.Endpoint, Model: cfg.ModelID, MaxCompletionTokens: &maxTokens, ResponseFormat: format, HTTPClient: guard.Client, ExtraFields: fields})
 		}
 		if officialPlainResponsesPolicy(cfg.AdapterPolicyVersion) {
 			return newOfficialPlainResponsesModel(cfg, guard), nil
@@ -684,7 +694,7 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 	diagnostic.set("response_bytes", len(raw))
 	diagnostic.emit(req.Context(), "response", "response_received")
 	g.observeOpenAIParameterRejection(req, body, response, raw)
-	if g.cfg.AdapterPolicyVersion == OwnedDecisionPolicy && !validDecisionCompletion(raw) {
+	if _, strict := matchDecision(g.cfg.operation, g.cfg.decisionFormat); strict && g.cfg.Adapter == AdapterOpenAICompatible && !validDecisionCompletion(raw) {
 		// The SDK may discard a refusal paired with nonempty content. Keep
 		// observing usage below, but never accept the accompanying action.
 		g.decisionRejected.Store(true)
@@ -835,6 +845,10 @@ func (cfg GuardConfig) validDecisionFormat() bool {
 	}
 	if cfg.plainMessages != nil || cfg.decisionFormat == aicapability.PlainReplyFormat {
 		return len(cfg.plainMessages) >= 2 && cfg.operation == aicapability.OperationAIWorkbenchChatPlan && cfg.decisionFormat == aicapability.PlainReplyFormat && (cfg.UsageOnly || cfg.platformPlainMini) && cfg.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy
+	}
+	if cfg.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy && !cfg.UsageOnly && (cfg.operation == aicapability.OperationProductSelectionDecision || cfg.operation == aicapability.OperationProductResearchDecision) {
+		_, ok := matchDecision(cfg.operation, cfg.decisionFormat)
+		return ok
 	}
 	if cfg.AdapterPolicyVersion != OwnedDecisionPolicy {
 		return cfg.decisionFormat == ""

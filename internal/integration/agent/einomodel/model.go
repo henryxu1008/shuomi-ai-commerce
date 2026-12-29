@@ -342,7 +342,8 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 		return p, agent.ErrInvalid
 	}
 	in.History = append([]agent.Observation(nil), in.History...)
-	strictDecision := p.profile.AdapterPolicyVersion == governed.OwnedDecisionPolicy
+	strictDecision := p.profile.AdapterPolicyVersion == governed.OwnedDecisionPolicy ||
+		p.profile.IsSharedDecision(aicapability.OperationProductSelectionDecision) || p.profile.IsSharedDecision(aicapability.OperationProductResearchDecision)
 	if strictDecision && (!(m.selection || m.research) || len(m.tools) != 1 || len(in.History) > 0 && !VerifiedDecisionHistory(in, m.tools[0])) {
 		return p, agent.ErrInvalid
 	}

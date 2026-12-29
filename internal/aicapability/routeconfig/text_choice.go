@@ -86,8 +86,12 @@ func (s *SharedModelService) TextChoices(ctx context.Context, org string) (TextC
 		current := textOption(q)
 		result.Current = &current
 	}
-	purposes, _ := choice.choicePurposes(s.EnabledPurposes(org))
+	enabled := s.EnabledPurposes(org)
+	purposes, _ := choice.choicePurposes(enabled)
 	for _, p := range purposes {
+		if retiredPlanningChoice(enabled, p) {
+			continue
+		}
 		if p == string(aicapability.OperationCommerceGoalDecision) {
 			separate, e := s.separateChat(ctx, org, choice)
 			if e != nil {

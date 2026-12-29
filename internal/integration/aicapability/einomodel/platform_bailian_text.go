@@ -84,9 +84,12 @@ func validBailianTextConfig(c GuardConfig) bool {
 	return c.Endpoint != "" && credential.BailianResponsesBaseURL(c.Endpoint) == c.Endpoint && validBoundTextConfig(c)
 }
 func validBoundTextConfig(c GuardConfig) bool {
-	if c.UsageOnly != c.ownedText || c.BillingUsageVersion != ai.ReferenceTextTotalsV1 || c.decisionFormat != "" || c.MaximumOutputTokens <= ai.BailianPlainChatVerificationOutputTolerance || c.MaximumOutputTokens > 4096 ||
+	if c.UsageOnly != c.ownedText || c.BillingUsageVersion != ai.ReferenceTextTotalsV1 || c.MaximumOutputTokens <= ai.BailianPlainChatVerificationOutputTolerance || c.MaximumOutputTokens > 4096 ||
 		c.ProductPlanning || c.ProjectSellingPoints != "" || c.SingleImage != nil || c.visionText != nil || c.chatImages != nil || c.estimatedSettlement {
 		return false
+	}
+	if c.decisionFormat != "" {
+		return c.validSharedDecision()
 	}
 	if c.operation == ai.OperationCommerceGoalDecision {
 		// GuardedClient checks the exact serialized SDK bytes and framing
@@ -134,6 +137,9 @@ func validBailianTextWire(raw []byte, c GuardConfig) bool {
 	}
 	if c.plainMessages != nil {
 		return len(req.Format) == 0 && slices.Equal(c.plainMessages, req.Messages)
+	}
+	if c.decisionFormat != "" {
+		return string(req.Format) == c.decisionFormat && slices.Equal(req.Messages, []ai.PlainReplyMessage{{Role: "system", Content: c.responsesInput.System}, {Role: "user", Content: c.responsesInput.Prompt}})
 	}
 	var format struct {
 		Type string `json:"type"`

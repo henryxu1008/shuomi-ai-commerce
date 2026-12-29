@@ -40,8 +40,9 @@ for(const mode of ["desktop","mobile","shared-chat"])test("separates enterprise 
  const chatPurpose={purpose:"commerce.goal.decision",category:"text",specified:true,current:shared,default:shared};
  const chatOptions=[...Array.from({length:4},(_,i)=>({...own,reference:{id:"other-"+i,version:"v1"},
   model:i===0?shared.model:"other-model-"+i,ready:false,quote:undefined,billingMode:undefined,reason:"OPEN_CONSUMER_MISSING"})),shared];
+ const advisory=["product.research.decision","product.selection.decision"].map(purpose=>({purpose,category:"text",specified:false,current:own,default:own}));
  const purposes=()=>[
-  ...(mode==="shared-chat"?[chatPurpose]:[]),
+  ...(mode==="shared-chat"?[chatPurpose,...advisory]:[]),
   {purpose:"aiworkbench_chat_plan",category:"text",specified:false,current,default:current},
   {purpose:"product.title",category:"text",specified:!!purposeChoice,current:purposeChoice??current,default:current},
   {purpose:"product.content.default",category:"text",specified:true,current:own,default:current},
@@ -97,6 +98,8 @@ for(const mode of ["desktop","mobile","shared-chat"])test("separates enterprise 
   if(scope.endsWith("/enterprise/registered-chat"))return json({organizationId:"org",view:{revision:"registered-1",current:chatProfile,models:[chatProfile],channels:[channelInfo]}});
   if(scope.endsWith("/enterprise/model-purposes"))return json({organizationId:"org",view:{revision:enterpriseRevision,rows:purposes(),options:[]}});
   if(scope.endsWith("/enterprise/model-purposes/options/commerce.goal.decision"))return json({organizationId:"org",view:{revision:enterpriseRevision,rows:[chatPurpose],options:chatOptions}});
+  const decision=advisory.find(row=>scope.endsWith("/enterprise/model-purposes/options/"+row.purpose));
+  if(decision)return json({organizationId:"org",view:{revision:enterpriseRevision,rows:[decision],options:[platform,own]}});
   if(scope.endsWith("/enterprise/model-purposes/options/product.title"))return json({organizationId:"org",view:{revision:enterpriseRevision,rows:[purposes()[1]],options:[platform,own]}});
   if(scope.endsWith("/enterprise/options"))return json({organizationId:"org",channels:[channel],models:[platform,own,gaze,draft,secondImage]});
   if(scope.endsWith("/search/enterprise"))return json({...readContext,organizationId:wrongSearch?"other":"org",result:{selection:{source:searchChoice,revision:searchRevision},options:[
@@ -125,6 +128,19 @@ for(const mode of ["desktop","mobile","shared-chat"])test("separates enterprise 
    await fits();
    await page.keyboard.press("Escape");
    await expect(vision).toBeFocused();
+   await expect(page.getByRole("button",{name:"全部 5"})).toBeVisible();
+   await expect(page.getByRole("button",{name:/Chat 专项设置|设置任务规划/})).toHaveCount(0);
+   await expect(page.getByRole("region",{name:"Chat · 普通聊天与经营任务"})).toContainText("文字技能跟随 Chat 模型");
+   for(const title of ["市场调研","商品选品"]){
+    const decision=page.getByRole("button",{name:"设置"+title});
+    await decision.click();
+    const detail=page.getByRole("dialog",{name:title+" · 选择模型"});
+    await expect(detail.getByRole("radio",{name:/平台 OpenAI.*硕米点数扣除/})).toBeEnabled();
+    await expect(detail.getByRole("radio",{name:/^团队 OpenAI.*不扣硕米点数/})).toBeEnabled();
+    await fits();
+    await detail.getByRole("button",{name:"取消",exact:true}).click();
+    await expect(decision).toBeFocused();
+   }
   }
   const open=page.getByRole("button",{name:/设置Chat/});
   await expect(open).toBeVisible({timeout:45000});

@@ -140,6 +140,17 @@ func workbenchModelPurpose(work aiworkbench.WorkScope) string {
 	return agentconfig.ContentPurpose(work.TaskSelection.Parameters)
 }
 
+// Planning keeps its own operation, prompt, limits and proof. Only its model
+// source follows the selected execution field. Rebuild this from the saved
+// scope on each dispatch, without carrying request state across a restart.
+func productPlanningContext(ctx context.Context, work aiworkbench.WorkScope) context.Context {
+	source := workbenchModelPurpose(work)
+	if work.TaskSelection == nil {
+		source = string(aicapability.OperationProductAgentDecision)
+	}
+	return routeconfiguration.WithWorkbenchPlanningSource(ctx, source)
+}
+
 type titleGatedPlanningText struct {
 	executor           *governed.Executor
 	selectTitleProfile func(context.Context, string) (aicapability.ModelProfile, error)
@@ -497,11 +508,15 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		executionProfile = scopedWorkbenchContentProfile(executionProfile, projectStep, input.WorkScope(), agentconfig.BailianProjectSellingPointsNonThinkingPromptVersion)
 	}
 	routeInput := aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchChatPlan}
-	route, routeErr := p.routes.Resolve(ctx, routeInput)
+	planCtx := productPlanningContext(ctx, work)
+	route, routeErr := p.routes.Resolve(planCtx, routeInput)
 	if routeErr != nil {
 		return unavailable()
 	}
 	profile := route.Profile
+	if !p.matchesPlanningSource(profile, executionProfile) {
+		return unavailable()
+	}
 	legacySellingPoints := agentconfig.IsBailianProjectSellingPointsPrompt(executionProfile.PromptVersion)
 	projectSellingPoints := projectStep && work.TaskSelection != nil && work.TaskSelection.Parameters.SellingPointsOnly()
 	sharedSellingPoints := route.ProjectSellingPointsPublished && projectSellingPoints && !input.UseRecentProjectHistory &&
@@ -533,7 +548,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		}
 		routeInput.Profile = aicapability.ModelProfile{PromptVersion: aicapability.ProjectSellingPointsBriefPlanPromptVersion,
 			OutputSchemaVersion: aicapability.ProjectSellingPointsPlanSchemaVersion}
-		route, routeErr = p.routes.Resolve(ctx, routeInput)
+		route, routeErr = p.routes.Resolve(planCtx, routeInput)
 		if routeErr != nil {
 			return unavailable()
 		}
@@ -552,7 +567,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		return unavailable()
 	} else if route.ProductPlanningReady && einoplanner.SupportsProductPlanningScope(frozen, work) && (frozen.Scope.Kind != "project" || projectStep) {
 		routeInput.ProductPlanning = true
-		route, routeErr = p.routes.Resolve(ctx, routeInput)
+		route, routeErr = p.routes.Resolve(planCtx, routeInput)
 		if routeErr != nil || !route.Profile.UsesProductPlanning() {
 			return unavailable()
 		}
@@ -586,7 +601,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 			}
 		}
 		if structuredPolicy != "" {
-			route, routeErr = p.routes.Resolve(ctx, routeInput)
+			route, routeErr = p.routes.Resolve(planCtx, routeInput)
 			if routeErr != nil || route.Profile.AdapterPolicyVersion != structuredPolicy {
 				return unavailable()
 			}
@@ -840,12 +855,24 @@ func sameWorkbenchTextRoute(planning, execution aicapability.ModelProfile) bool 
 	return planning.ModelID == execution.ModelID && planning.ProviderID == execution.ProviderID &&
 		planning.ConnectionID == execution.ConnectionID && planning.CredentialVersion == execution.CredentialVersion &&
 		planning.EndpointIdentityDigest == execution.EndpointIdentityDigest && planning.RoutingPolicyVersion == execution.RoutingPolicyVersion &&
-		planning.OfficialTariff == execution.OfficialTariff
+		planning.BillingMode == execution.BillingMode && planning.OfficialTariff == execution.OfficialTariff
+}
+
+// Recheck the selected field before sending and after a paid decision.
+// A change during the call cannot silently create a proposal for a new payer.
+// Standalone deployments with separate static policies keep their own gates.
+func (p *workbenchPlanner) matchesPlanningSource(planning, execution aicapability.ModelProfile) bool {
+	switch p.agent.config.CurrentTextPolicies.(type) {
+	case routeconfiguration.SharedTextReader, *routeconfiguration.SharedTextReader:
+		return sameWorkbenchTextRoute(planning, execution)
+	default:
+		return true
+	}
 }
 
 func sameMiniTextAllocationRoute(planning, execution aicapability.ModelProfile) bool {
 	return planning.SupportsBoundedTextAllocation() && execution.SupportsBoundedTextAllocation() &&
-		planning.BillingMode == execution.BillingMode && sameWorkbenchTextRoute(planning, execution) &&
+		sameWorkbenchTextRoute(planning, execution) &&
 		governed.ValidRouteProfile(execution, aicapability.OperationProductContentDecision)
 }
 
@@ -1169,7 +1196,9 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	callCtx, cancel := context.WithDeadline(ctx, command.Deadline)
 	defer cancel()
 	callCtx = context.WithValue(callCtx, workbenchPlannerScopeGate{}, func(gateCtx context.Context) error {
-		if _, e := p.agent.selectedProfile(gateCtx, command.Scope.OrganizationID, workbenchModelPurpose(command.WorkScope)); e != nil {
+		execution, e := p.agent.selectedProfile(gateCtx, command.Scope.OrganizationID, workbenchModelPurpose(command.WorkScope))
+		// Shared selling points attests its specialized projection in scopeGate.
+		if e != nil || !sharedSellingPoints && !p.matchesPlanningSource(profile, execution) {
 			return governed.ErrNotDispatched
 		}
 		if scopeGate != nil {
@@ -1177,7 +1206,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 		}
 		return nil
 	})
-	decision, err := p.model.Decide(callCtx, prepared)
+	decision, err := p.model.Decide(productPlanningContext(callCtx, command.WorkScope), prepared)
 	if err != nil {
 		return aiworkbench.PlanTerminal{}, err
 	}
@@ -1263,7 +1292,8 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 		sellingPrompt := agentconfig.BailianProjectSellingPointsPromptForCount(sellingPointsCount)
 		profile = scopedWorkbenchContentProfile(profile, projectStep, c.WorkScope, sellingPrompt)
 	}
-	if planningProfile.UsesProductPlanning() && !sameWorkbenchTextRoute(planningProfile, profile) {
+	if planningProfile.UsesProductPlanning() && !sameWorkbenchTextRoute(planningProfile, profile) ||
+		len(c.ModelProfile) != 0 && (planErr != nil || !p.matchesPlanningSource(planningProfile, profile)) {
 		return aiworkbench.ExecutionProposal{}, aiworkbench.ErrProposalStale
 	}
 	if !sharedSellingPoints && sellingPointsCount != 0 && aicapability.BailianShortSellingPointsCount(profile.AdapterPolicyVersion) != sellingPointsCount {

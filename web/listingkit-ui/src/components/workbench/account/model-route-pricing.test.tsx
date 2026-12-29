@@ -64,8 +64,11 @@ it.each(["SELECTED", "UNAVAILABLE"])("shows one Chat model across the overview a
   expect(chat).not.toHaveTextContent("日常问答和经营任务使用同一模型");
  }else expect(chat).toHaveTextContent("日常问答和经营任务使用同一模型");
  expect(screen.queryByRole("region",{name:"任务规划"})).toBeNull();
- fireEvent.click(screen.getByRole("button",{name:/Chat 专项设置/}));
- expect(screen.getByRole("region",{name:"任务规划"})).toHaveTextContent(planning.model);
+ expect(screen.queryByRole("button",{name:/Chat 专项设置/})).toBeNull();
+ expect(screen.getByRole("button",{name:"全部 1"})).toBeVisible();
+ expect(screen.getByRole("button",{name:"跟随企业 0"})).toBeVisible();
+ fireEvent.change(screen.getByRole("searchbox",{name:"搜索业务用途或模型"}),{target:{value:planning.model}});
+ expect(screen.queryByRole("button",{name:"设置任务规划"})).toBeNull();
  expect(screen.queryByRole("button",{name:"选择普通聊天模型"})).toBeNull();
  expect(screen.queryByText(/普通聊天与任务规划/)).toBeNull();
  expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
@@ -383,6 +386,14 @@ it("lets the administrator check models when only version history fails", async 
  expect(await screen.findByRole("heading",{name:"确认企业模型配置"})).toBeVisible();
 });
 
+it("directs missing planning readiness to business models without asking for a planning override",async()=>{
+ state.context.aiWorkbenchPlanningReadiness="NEEDS_CONFIGURATION";
+ fixture(true);
+ mount(true);
+ expect(await screen.findByText("请核对企业默认文本模型和对应业务的模型设置。")).toBeVisible();
+ expect(screen.queryByText("Chat 任务规划需要先选模型")).toBeNull();
+});
+
 it("uses the published qualification per image model and the workbench projection for Chat", async () => {
  state.context.aiWorkbenchPlanningReadiness="UNAVAILABLE";
  const fetch=fixture(),original=fetch.getMockImplementation()!;
@@ -566,7 +577,7 @@ it("reads again after a publish receipt arrives during an earlier manual refresh
  await act(async()=>finishPublish(Response.json({receipt:revision("saved",new Headers(write?.[1]?.headers).get("Idempotency-Key")!)})));
  expect(await screen.findByRole("heading",{name:"发布回执"})).toBeVisible();
  await act(async()=>finishFirstRead({}));
- expect(await screen.findByText("Chat 任务规划已选好模型")).toBeVisible();
+ expect(await screen.findByText("Chat 任务规划可用")).toBeVisible();
  expect(screen.getByText("当前版本：saved · 已发布")).toBeVisible();
  expect(state.context.retry).toHaveBeenCalledTimes(2);
 });

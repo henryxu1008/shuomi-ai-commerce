@@ -62,6 +62,40 @@ func TestSelectionModelUsesExactConsumerAndFreshAllCandidateDispatchGate(t *test
 	executor.response = `{"Kind":"propose","Candidate":{"Changes":[{"Field":"title","Value":"unauthorized"}]}}`
 	_, err = m.Decide(ctx, in)
 	require.ErrorIs(t, err, agent.ErrModelInvalidOutput)
+
+	t.Run("registered selection keeps strict stages", func(t *testing.T) {
+		profile.ConnectionID = aicapability.ScopedCommandID("uc-", "conn", "org", "actor", "account")
+		profile.ClientName = aicapability.ScopedCommandID("um-", "binding", "org", profile.ConnectionID, "model")
+		profile.ProviderID, profile.AdapterKind, profile.AdapterPolicyVersion = "openai", "openai-responses", aicapability.PlatformOpenAITextPolicy
+		profile.EndpointIdentityDigest = governed.EndpointIdentityDigest(aicapability.OfficialOpenAITextEndpoint)
+		profile.UsageMappingVersion, profile.OwnedTextEvidence, profile.OwnedTextSnapshot = "openai-text-v1", "proof", profile.ModelID
+		profile.BillingMode, profile.Currency, profile.CostPricingVersion = aicapability.ModelUsageOnly, "", ""
+		profile.OfficialTariff = aicapability.OfficialModelTariff{}
+		profile.InputMicrosPerMillion, profile.OutputMicrosPerMillion = 0, 0
+		snapshot.ExecutionModelProfile = profile
+		m.snapshots = testSnapshotReader{snapshot}
+		require.True(t, governed.SupportsSharedDecision(profile, aicapability.OperationProductSelectionDecision))
+		in.InvocationID, in.UpperBound = "", agent.Quote{}
+		q, err := m.Quote(ctx, in)
+		require.NoError(t, err)
+		require.True(t, q.UsageOnly)
+		require.Zero(t, q.CostMicros)
+		in.InvocationID, in.UpperBound = "registered-invoke", q
+		executor.response = `{"action":{"Kind":"interrupt","Unresolved":["missing candidate facts"]}}`
+		got, err := m.Decide(ctx, in)
+		require.NoError(t, err)
+		require.True(t, got.Usage.UsageOnly)
+		require.EqualValues(t, 15, got.Usage.Tokens)
+		want, err := governed.OwnedDecisionFormat(aicapability.OperationProductSelectionDecision, false)
+		require.NoError(t, err)
+		require.Equal(t, want, executor.input.DecisionFormat)
+		executor.response = `{"Kind":"interrupt","Unresolved":["missing candidate facts"]}`
+		_, err = m.Decide(ctx, in)
+		require.ErrorIs(t, err, agent.ErrModelInvalidOutput)
+		in.History = []agent.Observation{{Step: 1, Tool: agentconfig.SelectionInspectToolRef()}}
+		_, err = m.Quote(ctx, in)
+		require.ErrorIs(t, err, agent.ErrInvalid)
+	})
 }
 
 func TestOwnedDecisionHistoryRequiresSettledSameRunInspection(t *testing.T) {

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
@@ -977,7 +978,13 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 			require.Equal(t, cred.PlatformOwner, inherited.CredentialOwner)
 			require.Equal(t, ai.ModelPlatformPoints, inherited.Text.BillingMode)
 			require.Equal(t, profiles[0].OfficialTariff, inherited.Text.OfficialTariff)
-			choose(string(chat))
+			require.Empty(t, chatMenu.Options)
+			// The historical pin can be cleared but not recreated while unified Chat is enabled.
+			skill, e := (qualified.SharedTextReader{Service: f.service}).ReadPolicy(qualified.WithWorkbenchPlanningSource(ctx, string(ai.OperationCommerceGoalDecision)), governed.RouteKey{OrganizationID: org, Operation: chat})
+			require.NoError(t, e)
+			require.True(t, skill.ChatTextSkillReady)
+			require.Equal(t, ref.ID, skill.Profile.ClientName)
+			require.Equal(t, cred.PlatformOwner, skill.CredentialOwner)
 			setDefault(owned.Reference())
 			choose(string(ai.OperationCommerceGoalDecision))
 			route, version, err := f.service.CommerceDecisionRoute(ctx, org)
@@ -1002,6 +1009,7 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 			_, err = f.service.ChooseModelPurpose(ctx, org, "admin", uuid.NewString(), d.ModelPurposeInput{Purpose: string(ai.OperationCommerceGoalDecision), ExpectedRevision: view.Revision, Clear: true}, allow)
 			require.NoError(t, err)
 		})
+		choose(string(chat))
 		t.Run("cached ledger", func(t *testing.T) {
 			// Isolate the existing ordinary probes without changing the model,
 			// the automatic price, or the underlying purpose authorization.
@@ -1224,6 +1232,18 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		require.Empty(t, defaultContent.CredentialOwner)
 		_, _, e = f.service.ReadModelPurpose(ctx, org, selection, "")
 		require.ErrorIs(t, e, d.ErrNeedsConfiguration)
+		catalog.DecisionLimits = agent.Limits{Currency: "USD", Tokens: 40960, CostMicros: 61440, Steps: 8, ModelCalls: 3, Runtime: 110 * time.Second}
+		for _, op := range []ai.Operation{selection, research} {
+			q, _, err := f.service.ReadModelPurpose(ctx, org, op, "")
+			require.NoError(t, err, q.Reason)
+			require.Equal(t, self, q.Reference)
+			require.Empty(t, q.CredentialOwner)
+			require.True(t, q.Text.IsSharedDecision(op))
+			require.Equal(t, ai.ModelUsageOnly, q.Text.BillingMode)
+			live, err := resolver.Resolve(ctx, ai.TextInputIdentity{OrganizationID: org, Operation: op})
+			require.NoError(t, err)
+			require.Equal(t, connection, live.Profile.ConnectionID)
+		}
 		setDefault(owned.Reference())
 		sharedOptions, e := f.service.Catalog.Options(ctx, org)
 		require.NoError(t, e)
@@ -1258,9 +1278,13 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		for _, purpose := range []string{string(research), string(selection)} {
 			view, e := f.service.ModelPurposes(ctx, org, purpose)
 			require.NoError(t, e)
+			var available bool
 			for _, o := range view.Options {
-				require.NotEqual(t, model, o.Model)
+				if o.Reference == self && o.Ready && o.BillingMode == ai.ModelUsageOnly && o.Quote != "" {
+					available = true
+				}
 			}
+			require.True(t, available)
 		}
 		require.Equal(t, 1, sends)
 	})

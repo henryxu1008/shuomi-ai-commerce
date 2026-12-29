@@ -17,9 +17,10 @@ import (
 const OwnedDecisionPolicy = aicapability.OwnedDecisionPolicy
 
 type decisionContract struct {
-	format         string
-	schema         *jsonschema.Schema
-	recommendation string
+	format          string
+	responsesFormat string
+	schema          *jsonschema.Schema
+	recommendation  string
 }
 
 // The two stages are private to this adapter version. Compile the same document
@@ -99,7 +100,35 @@ func compileDecision(op aicapability.Operation, observed bool) (decisionContract
 		return decisionContract{}, err
 	}
 	schema, err := compiler.Compile(location)
-	return decisionContract{string(wire), schema, rec}, err
+	if err != nil {
+		return decisionContract{}, err
+	}
+	// Responses flattens the chat-completions json_schema object into text.format.
+	spec := encoded["json_schema"].(doc)
+	spec["type"] = "json_schema"
+	responses, err := json.Marshal(doc{"format": spec})
+	return decisionContract{format: string(wire), responsesFormat: string(responses), schema: schema, recommendation: rec}, err
+}
+
+// SupportsSharedDecision requires both exact stages and the approved wire adapter.
+// Simple JSON object output is not a strict decision protocol.
+func SupportsSharedDecision(p aicapability.ModelProfile, op aicapability.Operation) bool {
+	if !p.IsSharedDecision(op) {
+		return false
+	}
+	contracts, err := decisionContracts()
+	pair, ok := contracts[op]
+	return err == nil && ok && pair[0].schema != nil && pair[1].schema != nil
+}
+
+func (c GuardConfig) validSharedDecision() bool {
+	if !(c.AdapterPolicyVersion == aicapability.PlatformBailianTextPolicy && c.Adapter == AdapterOpenAICompatible && c.ProviderID == "bailian" ||
+		c.AdapterPolicyVersion == aicapability.PlatformOpenAITextPolicy && c.Adapter == AdapterOpenAIResponses && c.ProviderID == "openai") {
+		return false
+	}
+	_, ok := matchDecision(c.operation, c.decisionFormat)
+	return ok && c.plainMessages == nil && c.responsesInput != nil && c.responsesInput.System != "" && c.responsesInput.Prompt != "" &&
+		!c.countedCommerceStream && !c.longCommerceReply && !c.explicitNoCache && c.commerceSchema == "" && c.boundedCommerceInput == 0 && !c.directSettlement
 }
 
 func OwnedDecisionFormat(op aicapability.Operation, observed bool) (string, error) {

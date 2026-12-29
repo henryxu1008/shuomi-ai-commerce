@@ -126,6 +126,27 @@ const miniAllocationFixtureGoal = "Prepare a title from the saved Mini allocatio
 
 const miniDescriptionGoal = "Prepare a description from the saved Mini allocation facts"
 
+// Exercise the real shared owner with no stand-alone planner. After the
+// initial readiness check, only the exact consumer under test is available.
+type workbenchScopedPlanningFixture struct {
+	*d.SharedModelService
+	expected atomic.Value
+}
+
+func (f *workbenchScopedPlanningFixture) ReadModelPurpose(ctx context.Context, org string, op aicapability.Operation, purpose string) (d.ModelQualification, string, error) {
+	if op == aicapability.OperationAIWorkbenchChatPlan {
+		return d.ModelQualification{}, "", d.ErrNeedsConfiguration
+	}
+	return f.SharedModelService.ReadModelPurpose(ctx, org, op, purpose)
+}
+
+func (f *workbenchScopedPlanningFixture) ReadWorkbenchPlanning(ctx context.Context, org, source string) (d.ModelQualification, string, error) {
+	if expected, ok := f.expected.Load().(string); ok && source != expected {
+		return d.ModelQualification{}, "", d.ErrNeedsConfiguration
+	}
+	return f.SharedModelService.ReadWorkbenchPlanning(ctx, org, source)
+}
+
 func TestOfficialMiniWorkbenchUsesRemainingTextBudget(t *testing.T) {
 	t.Run("enterprise description", func(t *testing.T) {
 		testProductAgentOwners(t, "full runtime content flow chat managed-mini mini budget allocation")
@@ -517,6 +538,12 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		require.Zero(t, planningCalls.Load())
 		return
 	}
+	var scoped *workbenchScopedPlanningFixture
+	if standaloneSkillBudget || miniAllocation && contentFixture == nil {
+		shared := a.config.CurrentTextPolicies.(qualified.SharedTextReader)
+		scoped = &workbenchScopedPlanningFixture{SharedModelService: shared.Service.(*d.SharedModelService)}
+		a.config.CurrentTextPolicies = qualified.SharedTextReader{Service: scoped}
+	}
 	wm, err := buildAIWorkbenchModule(ctx, chat, m.application)
 	require.NoError(t, err)
 	app := wm.(aiWorkbenchModule).application
@@ -762,6 +789,10 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		return
 	}
 	if standaloneSkillBudget {
+		scoped.expected.Store(aicapability.ContentTitle)
+		require.NotContains(t, string(call("GET", workbenchChatBase+"/skill-authoring", "", nil, 200)), `"textReady":true`)
+		scoped.expected.Store(string(aicapability.OperationCommerceGoalDecision))
+		require.Contains(t, string(call("GET", workbenchChatBase+"/skill-authoring", "", nil, 200)), `"textReady":true`)
 		var created struct{ Conversation aiworkbench.Conversation }
 		body := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
 		require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase, uuid.NewString(), json.RawMessage(body), 200), &created))
@@ -1026,6 +1057,8 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		snapshot, err := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
 		require.NoError(t, err)
 		require.Equal(t, aicapability.MiniTextAllocationV1, snapshot.AllocationVersion)
+		require.Equal(t, 1, snapshot.TaskBudget.ModelCalls)
+		require.Equal(t, 1, snapshot.Budget.ModelCallsRemaining)
 		invocation, err := a.config.Ledger.ReadModelInvocation(ctx, owner.OrganizationID, command.PlannerInvocationID)
 		require.NoError(t, err)
 		require.Equal(t, command.InputHash, invocation.InputHash)
@@ -1236,6 +1269,9 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		if strings.HasSuffix(t.Name(), "/enterprise_description") {
 			goal = miniDescriptionGoal
 			title.Parameters = reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}
+		}
+		if scoped != nil {
+			scoped.expected.Store(agentconfig.ContentPurpose(title.Parameters))
 		}
 		plan := func() (string, string, aicapability.InvocationRecord) {
 			t.Helper()

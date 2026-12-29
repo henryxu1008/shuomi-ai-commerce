@@ -60,7 +60,7 @@ func TestOpenAIMiniTextUsesBoundedOfficialWireForChatAndContent(t *testing.T) {
 
 func TestPlatformMiniUSDDispatch(t *testing.T) {
 	const suffix = "a7fb0cfe-0ec6-8a63-bd16-aae105cfd692"
-	for _, op := range []aicapability.Operation{aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationProductContentDecision, aicapability.OperationProductAgentDecision} {
+	for _, op := range []aicapability.Operation{aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationProductContentDecision, aicapability.OperationProductAgentDecision, aicapability.OperationProductResearchDecision, aicapability.OperationProductSelectionDecision} {
 		t.Run(string(op), func(t *testing.T) {
 			p := testTextProfile(credential.OfficialOpenAIBaseURL)
 			p.ProviderID, p.ModelID = "openai", aicapability.SingleImageMiniModel
@@ -73,6 +73,12 @@ func TestPlatformMiniUSDDispatch(t *testing.T) {
 			if op == aicapability.OperationProductAgentDecision {
 				p.PromptVersion, p.OutputSchemaVersion = "product-title-agent-v1", "product-title-action-v1"
 				require.False(t, ValidRouteProfile(p, aicapability.OperationProductContentDecision))
+			}
+			switch op {
+			case aicapability.OperationProductResearchDecision:
+				p.PromptVersion, p.OutputSchemaVersion = agentconfig.ResearchPromptVersion, agentconfig.ResearchActionVersion
+			case aicapability.OperationProductSelectionDecision:
+				p.PromptVersion, p.OutputSchemaVersion = agentconfig.SelectionPromptVersion, agentconfig.SelectionActionVersion
 			}
 			require.True(t, ValidRouteProfile(p, op))
 			require.False(t, ValidRouteProfile(p, aicapability.OperationAIWorkbenchStoreRoute))
@@ -95,6 +101,13 @@ func TestPlatformMiniUSDDispatch(t *testing.T) {
 			if op == aicapability.OperationProductAgentDecision {
 				in.AgentRunID = "title-run"
 			}
+			if p.IsSharedDecision(op) {
+				require.False(t, ValidRouteProfile(p, aicapability.OperationAIWorkbenchChatPlan))
+				in.AgentRunID = "decision-run"
+				var err error
+				in.DecisionFormat, err = OwnedDecisionFormat(op, false)
+				require.NoError(t, err)
+			}
 			q, err := aicapability.QuoteText(in)
 			require.NoError(t, err)
 			route := QualifiedRoute{Profile: p, Endpoint: credential.OfficialOpenAIBaseURL, APIKey: "fixture-only"}
@@ -104,17 +117,45 @@ func TestPlatformMiniUSDDispatch(t *testing.T) {
 			require.ErrorIs(t, err, ErrNotDispatched)
 			require.Zero(t, sends)
 			route.CredentialOwner = credential.PlatformOwner
-			if op == aicapability.OperationProductAgentDecision {
+			if op == aicapability.OperationProductAgentDecision || p.IsSharedDecision(op) {
 				route.TextPurposeSpendLimits.MaximumCostMicros = q.MaximumCostMicros - 1
 				_, err = executor.Generate(context.Background(), in, q, nil)
 				require.ErrorIs(t, err, ErrNotDispatched)
 				require.Zero(t, sends)
 				route.TextPurposeSpendLimits.MaximumCostMicros++
 			}
+			if p.IsSharedDecision(op) {
+				full, err := p.MaximumCost()
+				require.NoError(t, err)
+				require.Greater(t, full, q.MaximumCostMicros)
+				route.TextPurposeSpendLimits.MaximumMicropoints = 10_000_000
+				route.TextPurposeSpendLimits.MaximumCostMicros = full - 1
+				_, err = executor.Generate(t.Context(), in, q, nil)
+				require.ErrorIs(t, err, ErrNotDispatched)
+				require.Zero(t, sends)
+				route.TextPurposeSpendLimits.MaximumCostMicros = full
+			}
 			out, err := executor.Generate(context.Background(), in, q, nil)
 			require.NoError(t, err)
 			require.NotNil(t, out.Usage.BillableUsage)
 			require.Equal(t, 1, sends)
+			if op == aicapability.OperationAIWorkbenchChatPlan {
+				in.ChatTextSkill = true
+				in.InvocationID = "fixture-skill"
+				executor.Ledger = &recordingLedger{}
+				in.TaskBudget = aicapability.TextTaskBudget{Tokens: 8192, ModelCalls: 1, CostMicros: 61440, Currency: "USD"}
+				in.Budget = aicapability.MiniTextBudget(p, 8192, 61440, 1, 10000000)
+				skillQuote, err := aicapability.QuoteText(in)
+				require.NoError(t, err)
+				route.TextPurposeSpendLimits = aicapability.TextPurposeSpendLimits{MaximumCostMicros: skillQuote.MaximumCostMicros, MaximumMicropoints: skillQuote.EffectiveBudget.MaximumMicropoints - 1}
+				_, err = executor.Generate(t.Context(), in, skillQuote, nil)
+				require.ErrorIs(t, err, ErrNotDispatched)
+				require.Equal(t, 1, sends)
+				route.TextPurposeSpendLimits.MaximumMicropoints++
+				_, err = executor.Generate(t.Context(), in, skillQuote, nil)
+				require.NoError(t, err)
+				require.Equal(t, 2, sends)
+			}
 		})
 	}
 }
