@@ -2,9 +2,10 @@
 
 import {useId,useRef,useState,type ReactNode,type RefObject} from "react";
 import Link from "next/link";
-import {ArrowLeft, ArrowRight, Box, Check, ChevronDown, Plus, Search, Settings2, TestTube2, Unplug, X} from "lucide-react";
+import {ArrowLeft, ArrowRight, Check, ChevronDown, Plus, Settings2, TestTube2, Unplug} from "lucide-react";
 import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
+import {ModelListDetail} from "./model-list-detail";
 import {AccountDialog} from "./account-dialog";
 import {PlatformAccountName,type PlatformAccountNameOptions} from "./platform-account-name";
 import {ProviderFirstUseStatus} from "./provider-first-use-status";
@@ -33,7 +34,7 @@ type Props={
  selectedModel?:string;onSelectModel:(model:string)=>void;
  renderPrice:(model:string)=>ReactNode;
  renderEnterpriseAccess?:(model:string)=>ReactNode;
- renderAbilities?:(model:string,body:ReactNode,heading:ReactNode)=>ReactNode;
+ renderAbilities?:(model:string,body:ReactNode)=>ReactNode;
  renderDirectTest?:(model:AccountModel)=>ReactNode;textTests?:boolean;
  onSwitch:(channel:string)=>void;onAdd?:()=>void;addLabel?:string;addHint?:string;listHeading?:RefObject<HTMLHeadingElement|null>;
  onConfigure?:(model:string)=>void;onCompleteRegistration?:(model:string)=>void;priceHref?:string;verification?:ReactNode;verificationModel?:string;renderLocalModelCheck?:(model:AccountModel,actions:{register?:()=>void;reviewPrice?:()=>void;hasProbeEntry:boolean})=>ReactNode;renderTextProbe?:(model:string)=>ReactNode;renderOrdinaryChatProbe?:(model:string)=>ReactNode;renderTestStatus?:(model:string)=>ReactNode;
@@ -52,7 +53,6 @@ export function PlatformAccountWorkspace({channels,current,models,category="all"
  const [choose,setChoose]=useState(false);
  const [filter,setFilter]=useState("");
  const [modelQuery,setModelQuery]=useState("");
- const modelInput=useRef<HTMLInputElement>(null);
  const query=modelQuery.trim().toLowerCase();
  const matching=models.filter(item=>matchesCategory(item.abilities,category));
  const visibleModels=matching.filter(item=>item.name.toLowerCase().includes(query));
@@ -155,9 +155,11 @@ export function PlatformAccountWorkspace({channels,current,models,category="all"
   {showFirstUse&&<ProviderFirstUseStatus modelStatus={modelStatus} usageStatus={usageStatus} next={next}/>}
   {imageOnly&&services}
   {!imageOnly&&onCategoryChange&&<ModelCategoryFilter value={category} onChange={onCategoryChange} items={models.map(m=>m.abilities??[])}/>}
-  {!imageOnly&&<div className={styles.split}>
-   <aside className={styles.left}>
-    <Card className={styles.list}>
+  {!imageOnly&&<ModelListDetail total={models.length} selected={selection?.name} onSelect={onSelectModel}
+   rows={visibleModels.map(model=>({name:model.name,abilities:onCategoryChange?model.abilities??[]:undefined,status:status(model)}))}
+   search={modelQuery} onSearch={setModelQuery}
+   empty={!!models.length&&<p role="status">{matching.length?"没有匹配的型号。":"该分类暂无已添加型号。"}</p>}
+   header={<>
      <div className={platform.line}>
       <h2 ref={listHeading} tabIndex={-1}>已添加 <small className={platform.count}>{matching.length}</small></h2>
       {onAdd&&!needsRegistration&&<Button size="sm" variant="ghost" disabled={busy} onClick={onAdd}>
@@ -165,28 +167,15 @@ export function PlatformAccountWorkspace({channels,current,models,category="all"
      </div>
      {!models.length&&<p>{bailianSetup?"尚未添加型号。":storageOnly?"暂无可用型号":"尚未添加型号。"}</p>}
      {addHint&&<p>{addHint}</p>}
-     {(models.length>4||modelQuery)&&<div className={css.modelSearch}>
-      <Search size={15} aria-hidden/>
-      <input ref={modelInput} type="search" aria-label="查找已添加模型" placeholder="查找已添加模型" value={modelQuery}
-       onChange={event=>setModelQuery(event.currentTarget.value)}/>
-      {modelQuery&&<button type="button" aria-label="清空型号搜索" onClick={()=>{setModelQuery("");modelInput.current?.focus()}}>
-       <X size={15} aria-hidden/>
-      </button>}
-     </div>}
-     {!!models.length&&!visibleModels.length&&<p role="status">{matching.length?"没有匹配的型号。":"该分类暂无已添加型号。"}</p>}
-     <div className={css.listScroller} role="group" aria-label="已添加的型号">{visibleModels.map(model=><button type="button" key={model.name} aria-pressed={selection===model}
-      className={platform.option} onClick={()=>onSelectModel(model.name)}>
-      <Box size={17} aria-hidden/><span><strong>{model.name}</strong>
-       {onCategoryChange&&status(model)!==abilityLabel(model.abilities)&&<small>{abilityLabel(model.abilities)}</small>}
-       <small>{status(model)}</small></span>
-      {selection===model&&<Check aria-hidden size={15}/>}
-     </button>)}</div>
-    </Card>
-   </aside>
-   <div className={styles.left}>
-    <Card className={styles.detail}>
-     {selection?renderAbilities(selection.name,<><header className={css.detailHead}><div><h2>{selection.name}</h2>
-      {selection.status?<p>{selection.status}</p>:(selection.verified||selection.textProbeVerified)&&<p>{selection.verified?"业务用途已核验":"文字与用量已核验"}</p>}</div>
+   </>}>
+     {selection?<><header className={styles.modelHeader}><div><h2>{selection.name}</h2>
+      {onCategoryChange&&status(selection)!==abilityLabel(selection.abilities)&&<p>{abilityLabel(selection.abilities)}</p>}
+      </div>
+      <div>{!selection.status&&(selection.verified||selection.textProbeVerified)&&
+       <p>{selection.verified?"业务用途已核验":"文字与用量已核验"}</p>}
+       <p>{status(selection)}</p>
+      </div></header>
+      {renderAbilities(selection.name,<><header className={css.detailHead}>
       {renderDirectTest?.(selection)??<>
       <Button ref={testTrigger} size="sm" variant="outline" type="button" aria-haspopup="dialog" aria-describedby={testStatusID}
        disabled={busy||(!hasRealProbe&&!renderLocalModelCheck)}
@@ -218,9 +207,7 @@ export function PlatformAccountWorkspace({channels,current,models,category="all"
         reviewPrice:!selection.draftOnly&&!selection.hasPrice&&canUse&&onConfigure?()=>{setDiagnostic(undefined);onConfigure(selection.name);}:undefined,
        })}
        {!hasRealProbe&&!renderLocalModelCheck&&<p>当前型号没有可执行的调用测试。</p>}</AccountDialog>}
-     </>,<header className={css.detailHead}><h2>{selection.name}</h2></header>):<div className={platform.note}><h2>型号详情</h2><p>{matching.length?"请调整搜索条件查看已添加型号。":models.length?"请切换分类查看其他已添加型号。":bailianDrafts?.unavailable?"暂时无法读取已登记的百炼型号，请刷新。":bailianSetup&&!bailianDrafts?.available?"百炼账号已保存。当前尚未开放在此账号登记和测试型号，不需要重新填写密钥。":setup&&!onAdd?"此渠道只保存密钥，不能添加、测试或使用模型。":"此渠道没有已添加的型号。"}</p></div>}
-    </Card>
-   </div>
-  </div>}
+     </>)}</>:<div className={platform.note}><h2>型号详情</h2><p>{matching.length?"请调整搜索条件查看已添加型号。":models.length?"请切换分类查看其他已添加型号。":bailianDrafts?.unavailable?"暂时无法读取已登记的百炼型号，请刷新。":bailianSetup&&!bailianDrafts?.available?"百炼账号已保存。当前尚未开放在此账号登记和测试型号，不需要重新填写密钥。":setup&&!onAdd?"此渠道只保存密钥，不能添加、测试或使用模型。":"此渠道没有已添加的型号。"}</p></div>}
+  </ModelListDetail>}
  </div>;
 }

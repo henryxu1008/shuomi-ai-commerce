@@ -790,11 +790,11 @@ export function EnterpriseTextChoice({scope,member,focusId,providerEntry,onSaved
    aria-label="修改企业默认文本模型">{card}</button>:
   <Button variant={inline?"link":"default"} ref={button} disabled={cannotChoose} onClick={openChooser} aria-label={inline?"切换文本模型":undefined}>{inline?(view.current?"更换":"选择"):workspace?"选择文本模型":"切换"}</Button>;
  const Frame=inline?"div":Card;
- return <Frame className={card?styles.prototypeTextDefault:inline?undefined:styles.panel}>
+ return <Frame className={card?styles.prototypeTextDefault:providerEntry&&inline?styles.actions:inline?undefined:styles.panel}>
   {providerEntry?query.isError||query.isFetching?null:
     view.current?.ready&&fromProvider(view.current,providerEntry)?<span>已是企业默认文本模型</span>:
     preferred?<Button type="button" ref={button} variant="outline" size="sm" disabled={cannotChoose} onClick={openChooser}>设为默认文本模型</Button>:
-    <><span>暂不能设为企业默认{purposesEnabled?"，可按业务单独选用":"。"}</span>
+    <><span>暂不能设为企业默认文本模型{purposesEnabled?"，可按业务单独选用":"。"}</span>
      {purposesEnabled&&!cannotChoose&&<ProviderContentDefault scope={scope} origin={providerEntry}/>}</>:
    inline?selectModel:workspace?<div className={panel.setting}>
    <header>

@@ -81,7 +81,7 @@ for (const mode of ["desktop","mobile"]) test("model settings workspace navigati
   return page.getByRole("navigation",{name:"企业模型配置分区",exact:true});
  };
  const initial=await sidebar();
- await expect(initial.getByRole("link",{name:"按业务选模型",exact:true})).toHaveAttribute("aria-current","page",{timeout:30000});
+ await expect(initial.getByRole("link",{name:"默认模型",exact:true})).toHaveAttribute("aria-current","page",{timeout:30000});
  await expect(initial.getByRole("link",{name:"平台设置",exact:true})).toHaveCount(0);
  if(mode==="mobile")await page.keyboard.press("Escape");
  const search=page.getByRole("searchbox",{name:/\u641c\u7d22\u4e1a\u52a1\u7528\u9014/});
@@ -124,13 +124,14 @@ for (const mode of ["desktop","mobile"]) test("model settings workspace navigati
  await expect(editorDialog).toHaveCount(0);
  await page.screenshot({path:info.outputPath("defaults.png"),animations:"disabled"});
  await page.goto(path+"?view=text");
- await (await sidebar()).getByRole("link",{name:"使用概览",exact:true}).click();
- await expect(page.getByRole("heading",{level:1,name:"模型与服务",exact:true})).toBeVisible();
+ await (await sidebar()).getByRole("link",{name:"模型管理",exact:true}).click();
+ await expect(page.getByRole("heading",{level:1,name:"模型管理",exact:true})).toBeVisible();
  await verifyDefaults();
  await page.goto(path+"?view=provider-models");
  await expect(page.getByRole("heading",{level:1,name:/^提供方模型$/})).toBeVisible();
  await expect(page.getByText(/暂无企业自助渠道/)).toBeVisible();
- await (await sidebar()).getByRole("link",{name:/^变更记录$/}).click();
+ await (await sidebar()).getByRole("link",{name:"默认模型",exact:true}).click();
+ await page.getByRole("navigation",{name:"默认模型设置"}).getByRole("link",{name:"变更记录",exact:true}).click();
  await expect(page.getByText(/暂无发布记录/)).toBeVisible();
  const platformPath="/workbench/account/organization/platform-models?section=providers";
  await page.goto(platformPath);
@@ -234,13 +235,22 @@ for (const mode of ["desktop","mobile"]) test("model settings workspace navigati
  await expect(picker).toHaveValue(secondId);
  await expect(page.getByRole("button",{name:"去选用模型"})).toHaveCount(0);
  await picker.selectOption(connectionId);
+ await expect(picker).toHaveValue(connectionId);
+ await expect(page.getByRole("button",{name:"去选用模型"})).toHaveCount(0);
+ await page.getByRole("link",{name:"管理渠道与密钥"}).click();
+ await expect(page.getByRole("heading",{name:"运营团队 · OpenAI",exact:true})).toBeVisible();
  await page.getByRole("button",{name:"去选用模型"}).click();
  const chooser=page.getByRole("dialog",{name:"切换企业文本模型"});
- await expect(chooser.getByRole("radio")).toBeChecked();
+ const mini=chooser.getByRole("radio",{name:active.model});
+ await expect(mini).toBeVisible();
+ await expect(mini).not.toBeChecked();
+ await expect(chooser.getByRole("button",{name:"确认切换"})).toHaveCount(0);
+ await mini.check();
+ await expect(mini).toBeChecked();
  await expect(chooser.getByRole("button",{name:"确认切换"})).toBeEnabled();
  await chooser.getByRole("button",{name:"取消"}).click();
- await page.getByRole("button",{name:"返回提供方模型"}).click();
- await expect(picker).toHaveValue(connectionId);
+ await page.getByRole("button",{name:"返回渠道详情"}).click();
+ await expect(page.getByRole("heading",{name:"运营团队 · OpenAI",exact:true})).toBeVisible();
  // Neither save-only template may expose test, registration or publication.
  for(const {connection:account} of setups) {
   await page.goto(platformPath+"&providerStep=detail&providerChannel="+account.connectionId);

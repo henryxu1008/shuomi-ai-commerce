@@ -1,34 +1,70 @@
-.block,.title {
-  padding: 14px clamp(12px, 3vw, 22px);
-  border-top: 1px solid var(--border);
+.block, .platformText, .testPanel {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  border-top: 1px solid var(--model-rule, var(--border));
   font-size: 13px;
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }
+.block, .testPanel, .platformHeading, :where(article) > .actionsRow {
+  padding: 14px var(--model-detail-padding, clamp(14px, 2vw, 22px));
+}
 .block {
-  display: grid;
-  min-width: 0;
   gap: 10px;
   align-items: start;
   justify-items: start;
 }
-.row {
+.testPanel {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  background: color-mix(in srgb, var(--muted) 35%, transparent);
+}
+.testPanel:empty, .platformText > header:empty { display: none; }
+.platformText > p, .platformText > div:not(.platformHeading) {
+  padding: 8px var(--model-detail-padding, clamp(14px, 2vw, 22px));
+}
+.testPanel > div { flex: 1 1 18rem; align-self: center; }
+.testPanel > button { flex-shrink: 0; }
+.row, .platformHeading, .actionsRow {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 12px;
+  gap: 8px 12px;
   width: 100%;
   min-width: 0;
 }
-.row h3,.title {
+.block .row h3, .platformText .platformHeading h3 {
   font-size: 14px;
   font-weight: 600;
   color: var(--foreground);
 }
-.title { padding-bottom: 0; border-top: none; }
-.state { border-radius: 5px; background: var(--muted); padding: 2px 6px; font-size: 12px; }
-.state[data-ready="true"] { color: var(--primary); }
-.fee { font-variant-numeric: tabular-nums; }
+.actionsRow { justify-content: space-between; }
+.actionsRow > div, .actionsRow > div > div {
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+}
+.actionsRow > p { flex: 1 1 17rem; }
+.actionsRow [data-slot="button"] {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+  min-height: 32px;
+}
+.state {
+  border-radius: 5px;
+  background: var(--muted);
+  padding: 2px 6px;
+  font-size: 12px;
+}
+.state[data-ready="true"] {
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+  color: var(--primary);
+}
+.fee { font-variant-numeric: tabular-nums; min-width: 0; }
 @media (min-width: 760px) {
   .fee { margin-left: auto; }
 }

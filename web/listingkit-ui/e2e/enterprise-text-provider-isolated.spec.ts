@@ -25,7 +25,8 @@ for(const mode of ["vision","images","text"])for(const width of [1440,390])test(
  const recover=images?"generation":"text";
  const pending=()=>tests.length===1&&connection.revision==="1"&&!lookups.length;
  const rate={currency:"USD",inputText:2000000,outputText:8000000,cachedInputText:500000};
- let created=vision,added=vision,ready=false;
+ let created=vision,added=vision,ready=false,multiple=false;
+ const other="fixture-text-only";
  const selected={category:"multimodal",channel:connection.channel,model,channelName:registration.name,ready:true,source:"enterprise",billingMode:"usage_only",sourceVersion:version,quote:"a".repeat(64),
   reference:{id:"um-vision-self",version:"vision-v1-"+connectionId+".media-1234"}};
  const published={...selected,source:"platform",channelName:"平台自营",billingMode:"platform_points",sourceVersion:undefined,quote:"b".repeat(64),
@@ -45,6 +46,7 @@ for(const mode of ["vision","images","text"])for(const width of [1440,390])test(
   if(target===api+"/enterprise")return json({status:"UNCONFIGURED",revision:null,preview:null,textChoiceEnabled:true,modelPurposesEnabled:true});
   if(vision&&target===api+"/enterprise/model-purposes")return json({organizationId:"org",view:{revision:"NONE",options:[],
    rows:[{purpose:"aiworkbench_chat_image_question",category:"multimodal",specified:false}]}});
+  if(vision&&target===api+"/enterprise/text-choice")return json({organizationId:"org",view:{revision:"NONE",options:[],purposes:["aiworkbench_chat_plan"]}});
   if(vision&&target===api+"/enterprise/options")return json({organizationId:"org",channels:[connection.channel],models:[published,selected]});
   if(vision&&target===api+"/enterprise/validate"){
    const {expectedRevision,selection,visionQuote}=req.postDataJSON();
@@ -57,7 +59,10 @@ for(const mode of ["vision","images","text"])for(const width of [1440,390])test(
   if(target===managed)return json({organizationId:"org",channels:created?[connection]:[],bindings:[],bindingTemplates:[],
    canSave:true,canRename:true,canAttach:true,modelQueryTargets:null,textProviders:created?{[connectionId]:{
     pendingAbilityPrices:pending()?[{model,modelVersion:version,abilities:[recover]}]:undefined,
-    currency:"USD",maxCostMicros:10000,revision:added?version:"NONE",canRegister:true,models:added?[{model,version,credentialRevision:"1",ready,abilities:vision?["vision"]:undefined}]:[]}}:undefined});
+    currency:"USD",maxCostMicros:10000,revision:added?version:"NONE",canRegister:true,models:added?[
+     {model,version,credentialRevision:"1",ready:vision||ready,abilities:vision?["text","vision"]:undefined},
+     ...(multiple?[{model:other,version,credentialRevision:"1",ready:false,abilities:["text"]}]:[]),
+    ]:[]}}:undefined});
   if(target===managed+"/create"){
    expect(req.postDataJSON()).toEqual({expectedMemberId:"member",input:{template:registration.template,name:registration.name,account:connection.account,apiKey:"synthetic-key"}});
    created=true;return json({...scope,requestKey,result:{registration,connection}});
@@ -70,6 +75,8 @@ for(const mode of ["vision","images","text"])for(const width of [1440,390])test(
   }
   if(target===base+"/abilities"){
    expect(req.method()).toBe("GET");
+   if(multiple&&url.searchParams.get("model")===other)
+    return json({...scope,connectionId,credentialRevision:connection.revision,model:other,modelVersion:version,text:true,revision:"NONE",abilities:[]});
    expect(url.searchParams.get("model")).toBe(model);
    expect(req.headers()["x-expected-member-id"]).toBe(scope.memberId);
    if(url.searchParams.has("recover")){
@@ -79,7 +86,8 @@ for(const mode of ["vision","images","text"])for(const width of [1440,390])test(
     lookups.push(recover);
     return json({...scope,connectionId,model,modelVersion:version,credentialRevision:"1",ability:recover,status:"current"});
    }
-   return json({...scope,connectionId,credentialRevision:connection.revision,model,modelVersion:version,text:!images&&!vision,revision:"NONE",
+   return json({...scope,connectionId,credentialRevision:connection.revision,model,modelVersion:version,text:!images,revision:"NONE",
+    ...vision?{textRate:rate}:{},
     ...ready?pending()?{textPricePending:true}:{textRate:rate}:{},
     abilities:vision?[{ability:"vision",currency:"USD",inputText:1000000,outputText:3000000,verified:true,organizations:[]}]:images?["generation","editing"].map(ability=>pending()&&ability==="generation"?
      {ability,verified:false,reason:"price-missing",pricePending:true,organizations:[]}:
@@ -134,6 +142,19 @@ for(const mode of ["vision","images","text"])for(const width of [1440,390])test(
   const useModel=page.getByRole("link",{name:"设为默认图片理解模型"});
   await expect(useModel).toBeVisible({timeout:45000});
   await screenshot("verified-vision");
+  const account=page.getByRole("combobox",{name:"选择企业渠道"});
+  const picture=page.getByRole("region",{name:"看图理解"});
+  await expect(picture).toBeVisible();
+  // The only model should use the entire workspace, not start after an empty list.
+  expect((await picture.boundingBox())!.x).toBeLessThan((await account.boundingBox())!.x+40);
+  await expect(page.getByText(/固定 Mini 单独关联/)).toHaveCount(0);
+  await expect(picture).toContainText("测试通过");
+  await expect(picture).toContainText("US$1");
+  const text=page.getByRole("region",{name:"文本生成"});
+  await expect(text).toContainText("暂不能设为企业默认文本模型");
+  await expect(text).toContainText("文字参考价");
+  await expect(button("测试模型")).toBeDisabled();
+  await expect(page.getByRole("group",{name:"已添加的型号"})).toHaveCount(0);
   await useModel.click();
   const panel=page.getByRole("region",{name:"图片理解"});
   const select=panel.getByRole("combobox");
@@ -153,6 +174,30 @@ for(const mode of ["vision","images","text"])for(const width of [1440,390])test(
   await expect(button("确认保存图片模型")).toHaveCount(0);
   await expect(button("检查并预览")).toHaveCount(0);
   expect(previews).toEqual([width===390?published.quote:selected.quote]);
+
+  multiple=true;
+  await page.goto(path+"?view=provider-models&providerChannel="+connectionId);
+  const list=page.getByRole("group",{name:"已添加的型号"});
+  const chooseOther=list.getByRole("button",{name:new RegExp(other)});
+  await chooseOther.click();
+  await expect(chooseOther).toHaveAttribute("aria-pressed","true");
+  const detail=page.getByRole("article",{name:other});
+  await expect(detail).toBeVisible();
+  await expect(useModel).toHaveCount(0);
+  const left=(await list.boundingBox())!,right=(await detail.boundingBox())!;
+  if(width===390)expect(left.y+left.height).toBeLessThanOrEqual(right.y+1);
+  else expect(left.x+left.width).toBeLessThanOrEqual(right.x+1);
+  await screenshot("multiple-models");
+  const search=page.getByRole("searchbox",{name:"查找已添加模型"});
+  await search.fill(model);
+  await expect(chooseOther).toHaveCount(0);
+  await expect(useModel).toBeVisible();
+  await search.clear();
+  await page.getByRole("button",{name:/^看图理解/}).click();
+  await expect(chooseOther).toHaveCount(0);
+  await expect(useModel).toBeVisible();
+  await page.getByRole("link",{name:"管理渠道与密钥"}).click();
+  await expect(page.getByText(/固定 Mini 单独关联/)).toBeVisible();
   expect([...unexpected,...offers,...tests,...directories]).toEqual([]);
   return;
  }

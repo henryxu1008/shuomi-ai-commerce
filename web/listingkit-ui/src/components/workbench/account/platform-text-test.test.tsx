@@ -12,6 +12,12 @@ const scope={userId:"operator",organizationId:"org-a"},member="member";
 const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",organizationId="platform-model-channel-owner";
 const mini="gpt-5.4-mini-2026-03-17",credentialRevision="2";
 const clients:QueryClient[]=[];
+
+function singleModelHeader(model:string){
+ const heading=screen.getByRole("heading",{name:model,level:2});
+ expect(screen.queryByRole("button",{name:new RegExp(model)})).toBeNull();
+ return heading.closest("header");
+}
 beforeEach(()=>{
  Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true;}});
  Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false;}});
@@ -652,7 +658,7 @@ it("keeps generation and editing tests and grants separate for a non-text model"
  expect(await screen.findByRole("button",{name:/图片编辑.*调整开放企业/})).toBeVisible();
  expect(screen.queryByRole("button",{name:/图片生成.*开放企业/})).toBeNull();
  expect(published).toBe(true);
- expect(screen.getByRole("button",{pressed:true,name:new RegExp(t.model)})).not.toHaveTextContent("待测试");
+ expect(singleModelHeader(t.model)).not.toHaveTextContent("待测试");
  expect(screen.getByText(/商品图.*选用/)).toBeVisible();
 });
 it.each(["blocked","withdraw","renew"])("prevents an out-of-date image grant from being shown as live: %s",async action=>{
@@ -805,7 +811,8 @@ it.each(["overview","account"] as const)("links a tested Beijing model and grant
  expect(screen.getByText(/测试成功/)).toBeVisible();
  expect(screen.queryByRole("link",{name:"价格与企业开放"})).toBeNull();
  if(entry==="account")expect(screen.queryByText("连接未测试")).toBeNull();
- expect(screen.getAllByRole("button",{name:new RegExp(t.model)})).toHaveLength(1);
+ if(entry==="account")expect(singleModelHeader(t.model)).toBeVisible();
+ else expect(screen.getAllByRole("button",{name:new RegExp(t.model)})).toHaveLength(1);
  expect(t.publish).not.toHaveBeenCalled();
  await t.user.click(open);
  expect(screen.queryByRole("checkbox",{name:/outside-scope/})).toBeNull();
@@ -938,10 +945,12 @@ it.each(["overview","account"] as const)("tests a catalog preset manually, then 
  expect(t.calls).toEqual([]);
  expect(button).toHaveAccessibleDescription(/回复 OK/);
  expect(button).not.toHaveAccessibleDescription(/JSON|reply/);
- expect(screen.getByRole("button",{pressed:true,name:new RegExp(t.model)})).toHaveTextContent("待测试");
+ const selection=()=>entry==="account"?singleModelHeader(t.model):
+  screen.getByRole("button",{pressed:true,name:new RegExp(t.model)});
+ expect(selection()).toHaveTextContent("待测试");
  await t.user.click(button);
  const grant=await screen.findByRole("button",{name:"设置开放企业"});
- expect(screen.getByRole("button",{pressed:true,name:new RegExp(t.model)})).toHaveTextContent("已通过测试");
+ expect(selection()).toHaveTextContent("已通过测试");
  expect(screen.getByText(/测试成功/)).toBeVisible();
  expect(screen.getByText(/自动跟随官方参考价/)).toBeVisible();
  expect(t.publish).not.toHaveBeenCalled();

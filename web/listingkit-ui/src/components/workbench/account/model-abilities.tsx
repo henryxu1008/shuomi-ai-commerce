@@ -139,10 +139,14 @@ export function ModelAbilities({children,heading,category="all",textStep,commerc
    {query.isError?<><p role="alert">未能核对该型号的能力，请确认账号和权限后重试。</p>
     <Button size="sm" variant="outline" disabled={busy} onClick={()=>void refresh()}>重新读取能力</Button></>:<p role="status">正在读取型号能力…</p>}
   </div>
-  {retainText&&<section key="text" aria-label="文本生成">{children(true,()=>void refresh())}</section>}
+  {retainText&&<section key="text" className={css.block} aria-label="文本生成">{children(true,()=>void refresh())}</section>}
  </>;
  const showText=data.text&&matchesCategory(["text"],selected);
  const rows=data.abilities.filter(row=>matchesCategory([row.ability],selected));
+ const textVerified=owned?textStep?.verified:data.textVerified;
+ const textPending=owned?data.textPricePending:textStep?.verified;
+ const textStatus=query.isPlaceholderData?"待确认":textPending?"已验证 · 待恢复参考价":textVerified?"已验证":
+  !textStep?"未开放测试":textStep.unavailable?"测试受限":"待测试";
  // Filtering changes the detail cards, never the checks bound to this model.
  const steps:TestStep[]=[];
  if(data.text&&textStep)steps.push({...textStep,verified:textStep.verified||(owned?data.textPricePending:data.textVerified)===true});
@@ -159,17 +163,21 @@ export function ModelAbilities({children,heading,category="all",textStep,commerc
  }
  return <>
   {!showText&&heading}
-  <div className={css.block}>
+  <section className={css.testPanel} aria-label="型号测试">
    <PlatformTextTest owner={owner} scope={scope} member={member} connectionId={connectionId} revision={revision}
     model={model} modelVersion={modelVersion} steps={steps} automaticPriceOnly={automaticPriceOnly}
     disabled={busy} onBusyChange={onBusyChange} onVerified={refreshAfterTest}/>
-   {showText&&!owned&&action?.verified&&<span role="status">{data.commerceDocumentsPending?
-    "经营动作已验证，正在自动核对规格和费率。确认前暂停使用，无需重复测试。":"经营动作已验证（含商品录入）。"}</span>}
-  </div>
-  {showText&&owned&&data.textPricePending&&<p role="status" className={css.block}>文字回复已通过，参考价待恢复。</p>}
-  {showText&&owned&&data.textRate&&<p className={css.block}>文字参考价 · {formatTextRate(data.textRate)}</p>}
-  {showText&&<section key="text" aria-label="文本生成">
-   {(!!data.abilities.length||data.priceUnavailable)&&<div className={css.title}>文本生成</div>}
+  </section>
+  {showText&&<section key="text" className={owned?css.block:css.platformText} aria-label="文本生成">
+   <div className={owned?css.row:css.platformHeading}>
+    <h3>文本生成</h3>
+    <span className={css.state} data-ready={!!textVerified&&!textPending&&!query.isPlaceholderData}>{textStatus}</span>
+    {owned&&!query.isPlaceholderData&&!textPending&&<span className={css.fee}>{data.textRate?
+     "文字参考价 · "+formatTextRate(data.textRate):"暂未提供文字参考价"}</span>}
+    {owned&&data.textPricePending&&<p role="status">文字回复已通过，参考价待恢复。</p>}
+    {!owned&&action?.verified&&<span role="status">{data.commerceDocumentsPending?
+     "经营动作已验证，正在自动核对规格和费率。确认前暂停使用，无需重复测试。":"经营动作已验证（含商品录入）。"}</span>}
+   </div>
    {typeof children==="function"?children(busy):children}
   </section>}
   {target.provider==="grsai"&&rows.some(row=>row.presetPrice)&&<p className={css.block}>GRSai 每 2 万积分折合 1 元，实际套餐差额由{owned?"企业":"平台"}承担。</p>}
@@ -187,26 +195,28 @@ export function ModelAbilities({children,heading,category="all",textStep,commerc
     <div className={css.row}>
      <h3>{label}</h3>
      <span className={css.state} data-ready={row.verified&&!unavailable}>{row.pricePending?"测试通过 · 待恢复参考价":unavailable?"暂不可测试":row.verified?"测试通过":"待测试"}</span>
-     {fee&&<span className={css.fee}>{fee}</span>}
+     {!row.pricePending&&<span className={css.fee}>{fee??"暂未提供参考价"}</span>}
     </div>
     {fxUnavailable?<p>{row.currency==="CNY"?"当前图片业务额度不足或预计费用超过每张 70 点，暂不能向企业开放。":"缺少有效美元汇率或预计费用超出每张 70 点的业务上限，暂不能向企业开放。"}</p>:
      row.publicationBlocked&&row.reason!=="image-spend-stopped"&&<p>尚未设置平台图片业务费用上限，或单价超过上限，暂不能向企业开放。</p>}
     {(row.imageTokens||row.presetPrice)&&!unavailable&&!fxUnavailable&&!row.publicationBlocked&&<p>{owned?
      "业务使用由企业直接付费，不扣点。单张实际费用如"+(row.imageTokens?"超出估算":"超过 "+(row.currency==="USD"?"US$0.10":"¥0.70"))+"，超额由企业承担":
      "企业使用时按实际用量结算，每张最多扣 70 点。超额由平台承担"}，并暂停该账号的图片调用。</p>}
-    {!owned&&renderAccess&&(canGrant||count>0)&&<div className={css.row}>
+    {!owned&&renderAccess&&(canGrant||count>0)&&<div className={css.actionsRow}>
      <span>{row.pricePending?"已保留 "+count+" 家企业的开放范围，参考价核对前暂停使用。":
       inactive?"开放范围已失效 · 原有 "+count+" 家企业":count?"已设置开放 "+count+" 家企业":"尚未向企业开放"}</span>
      <Button variant="outline" size="sm" aria-label={label+(count?" · 调整开放企业":" · 设置开放企业")} disabled={busy}
       onClick={()=>{setNotice(undefined);setEditing(row)}}>{count?"调整开放企业":"设置开放企业"}</Button>
     </div>}
     {!owned&&row.verified&&!count&&!data.availableOrganizations?.length&&<p>当前没有可开放的企业。</p>}
-    {row.verified&&!unavailable&&(owned||count>0&&!inactive)&&<p>{owned?(canChoose?"本企业":"本企业的模型配置管理员"):"已开放的企业"}可在「{(row.imageTokens||row.presetPrice)&&row.ability==="editing"?"手动商品图（自有商品）":usage[row.ability]}」中选用。</p>}
-    {owned&&canChoose&&!busy&&row.verified&&!unavailable&&<Button variant="outline" size="sm" asChild>
-     <Link prefetch={false} href={providerPurposeHref(scope.organizationId,connectionId,{model,version:modelVersion},row.ability)}>
-      {row.ability==="vision"?"设为默认图片理解模型":"设置"+label}
-     </Link>
-    </Button>}
+    {row.verified&&!unavailable&&(owned||count>0&&!inactive)&&<div className={css.actionsRow}>
+     <p>{owned?(canChoose?"本企业":"本企业的模型配置管理员"):"已开放的企业"}可在「{(row.imageTokens||row.presetPrice)&&row.ability==="editing"?"手动商品图（自有商品）":usage[row.ability]}」中选用。</p>
+     {owned&&canChoose&&!busy&&<Button variant="outline" size="sm" asChild>
+      <Link prefetch={false} href={providerPurposeHref(scope.organizationId,connectionId,{model,version:modelVersion},row.ability)}>
+       {row.ability==="vision"?"设为默认图片理解模型":"设置"+label}
+      </Link>
+     </Button>}
+    </div>}
    </section>;
   })}
   {notice&&matchesCategory([notice.ability],selected)&&<p className={css.block} role="status">{notice.message}</p>}
