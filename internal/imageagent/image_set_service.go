@@ -92,18 +92,19 @@ type ImageSetQuoteReader interface {
 
 // Member-facing projection excludes endpoints and credential references.
 type ImageGenerationOption struct {
-	Ability               string               `json:"ability,omitempty"`
-	ChannelName           string               `json:"channelName,omitempty"`
-	RecommendedForPlan    bool                 `json:"recommendedForPlan,omitempty"`
-	ReferencePriceVersion string               `json:"referencePriceVersion,omitempty"`
-	UnitVersion           string               `json:"unitVersion"`
-	Route                 *ImageRouteSelection `json:"route,omitempty"`
-	Model                 string               `json:"model"`
-	Provider              string               `json:"provider,omitempty"`
-	Quality               string               `json:"quality"`
-	Resolution            string               `json:"resolution"`
-	Points                int64                "json:\"points,string\""
-	MaximumReferences     int                  `json:"maximumReferences,omitempty"`
+	Ability                   string               `json:"ability,omitempty"`
+	ChannelName               string               `json:"channelName,omitempty"`
+	RecommendedForPlan        bool                 `json:"recommendedForPlan,omitempty"`
+	EditingDefaultUnavailable bool                 `json:"editingDefaultUnavailable,omitempty"`
+	ReferencePriceVersion     string               `json:"referencePriceVersion,omitempty"`
+	UnitVersion               string               `json:"unitVersion"`
+	Route                     *ImageRouteSelection `json:"route,omitempty"`
+	Model                     string               `json:"model"`
+	Provider                  string               `json:"provider,omitempty"`
+	Quality                   string               `json:"quality"`
+	Resolution                string               `json:"resolution"`
+	Points                    int64                "json:\"points,string\""
+	MaximumReferences         int                  `json:"maximumReferences,omitempty"`
 }
 type ImageGenerationOptionsReader interface {
 	ReadImageGenerationOptions(context.Context, ExecutionIdentity) ([]ImageGenerationOption, error)

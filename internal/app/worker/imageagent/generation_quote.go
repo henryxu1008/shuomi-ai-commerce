@@ -105,15 +105,21 @@ func (r imageGenerationQuoteReader) ReadImageGenerationOptions(ctx context.Conte
 	if err != nil {
 		return nil, err
 	}
-	// A preference can only highlight an already admitted option. Missing or
-	// stale preferences must not change the available routes or a frozen quote.
+	// Resolve public ability prices before reading the local preference. It
+	// may highlight only the exact route that still passes execution checks.
+	abilities, readErr := r.factory.abilityOptions(ctx, identity.TenantID)
 	var preferred d.ModelBindingReference
-	if len(owned) > 0 && r.factory.price.OwnedOpenAIOrganization == identity.TenantID {
-		if reader, ok := r.factory.current.(manualProductImagePreferenceReader); ok {
-			if ref, err := reader.ManualProductImagePreference(ctx, identity.TenantID); err == nil {
-				preferred = ref
-			}
+	var preferenceErr error
+	if reader, ok := r.factory.current.(manualProductImagePreferenceReader); ok && r.factory.price.OwnedOpenAIOrganization == identity.TenantID {
+		preferred, preferenceErr = reader.ManualProductImagePreference(ctx, identity.TenantID)
+	}
+	matched := false
+	preselect := func(route *imageagent.ImageRouteSelection) bool {
+		if preferenceErr != nil || preferred.ID == "" || preferred.ID != route.BindingID || preferred.Version != route.RevisionID {
+			return false
 		}
+		matched = true
+		return true
 	}
 	for _, option := range owned {
 		route := imageagent.ImageRouteSelection{BindingID: option.BindingID, RevisionID: option.RevisionID}
@@ -123,10 +129,9 @@ func (r imageGenerationQuoteReader) ReadImageGenerationOptions(ctx context.Conte
 		}
 		row := project(&route, quote)
 		row.ChannelName = option.ChannelName
-		row.RecommendedForPlan = quote.UsesOwnedFlare() && preferred.ID == route.BindingID && preferred.Version == route.RevisionID
+		row.RecommendedForPlan = quote.UsesOwnedFlare() && preselect(&route)
 		rows = append(rows, row)
 	}
-	abilities, readErr := r.factory.abilityOptions(ctx, identity.TenantID)
 	if readErr != nil && len(rows) == 0 {
 		return nil, readErr
 	}
@@ -139,6 +144,7 @@ func (r imageGenerationQuoteReader) ReadImageGenerationOptions(ctx context.Conte
 			route := &imageagent.ImageRouteSelection{BindingID: option.BindingID, RevisionID: option.RevisionID}
 			row := project(route, meta.ImageQuote())
 			row.ChannelName, row.Ability, row.Provider = option.ChannelName, option.Ability, meta.Provider
+			row.RecommendedForPlan = option.Ability == "editing" && preselect(route)
 			rows = append(rows, row)
 		}
 	}
@@ -147,6 +153,15 @@ func (r imageGenerationQuoteReader) ReadImageGenerationOptions(ctx context.Conte
 			return nil, platformStopped
 		}
 		return nil, e
+	}
+	// A stale choice must not trigger automatic use of a different payer.
+	// Keep the independent routes available for an explicit choice.
+	if preferenceErr != nil || preferred.ID != "" && !matched {
+		for i := range rows {
+			if rows[i].Ability != "generation" {
+				rows[i].EditingDefaultUnavailable = true
+			}
+		}
 	}
 	return rows, nil
 }

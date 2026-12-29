@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { providerInput, providerOperations, channelAPIKey, channelBaseUrl, channelName, channelRegistration, channelTemplate, credentialInput, credentialReceipt, managedConnection, presetRegistrationTemplates, platformTextSetupTemplates, isCredentialSetupTemplate, hasPresetCreateIdentity, validPresetCreateRequest } from "./channel-credentials";
 import {enterpriseBailianCatalogTemplate} from "./enterprise-bailian-catalog";
-import { generationPurposes, modelPurpose, imageModelPurpose, imagePurposeSelection, modelOption, purposeModelOption, modelReference, routeFact, presetTextProtocol, officialRates, publishedModelManufacturers } from "./model-route-pricing";
+import { chargesOriginalImage, generationPurposes, modelPurpose, imageModelPurpose, imagePurposeSelection, modelOption, purposeModelOption, modelReference, routeFact, presetTextProtocol, officialRates, publishedModelManufacturers } from "./model-route-pricing";
 
 const uc = z.string().regex(/^uc-[0-9a-f-]{36}$/);
 const platformOwner = "platform-model-channel-owner";
@@ -370,6 +370,7 @@ const purposeRow=z.strictObject({
  defaultFromAgent:z.literal(true).optional(),
  separateTitleSettings:separateTitles.optional(),combinedNeedsConfirmation:z.literal(true).optional(),artworkNeedsConfirmation:z.literal(true).optional(),
 }).refine(row=>(row.category==="image-generation")===(row.purpose==="product.image.manual"||generationPurposes.some(p=>p===row.purpose))&&
+ (row.purpose==="product.image.manual"||!chargesOriginalImage(row.current)&&!chargesOriginalImage(row.default))&&
  (!row.artworkNeedsConfirmation||row.purpose==="image.generation.default")&&
  (!row.combinedNeedsConfirmation||row.purpose==="product.content.default")&&
  (!row.defaultFromAgent||row.category==="text"&&!!row.default&&["product.title","product_agent_decision","product.content.title","product.content.description","product.content.selling_points","product.content.seo_keywords"].includes(row.purpose))&&
@@ -383,7 +384,8 @@ export const currentModelPurposes=z.strictObject({...context,view:z.strictObject
  revision:routeFact,rows:z.array(purposeRow).max(modelPurpose.options.length),options:z.array(purposeModelOption),
 })}).refine(({view})=>new Set(view.rows.map(row=>row.purpose)).size===view.rows.length&&
  view.rows.filter(row=>["product.title","product_agent_decision","product.content.title"].includes(row.purpose)).length<=1&&
- view.options.every(item=>view.rows.length===1&&view.rows[0].category===item.category&&(!item.configurationOnly||view.rows[0].purpose==="commerce.goal.decision")&&(item.ready?!!item.quote&&(view.rows[0].purpose!=="commerce.goal.decision"||!!item.billingMode):view.rows[0].purpose==="commerce.goal.decision"&&!!item.reason&&!item.quote&&!item.billingMode&&!item.price)));
+ view.options.every(item=>view.rows.length===1&&view.rows[0].category===item.category&&
+  (view.rows[0].purpose==="product.image.manual"||!chargesOriginalImage(item))&&(!item.configurationOnly||view.rows[0].purpose==="commerce.goal.decision")&&(item.ready?!!item.quote&&(view.rows[0].purpose!=="commerce.goal.decision"||!!item.billingMode):view.rows[0].purpose==="commerce.goal.decision"&&!!item.reason&&!item.quote&&!item.billingMode&&!item.price)));
 const selectModelPurpose=z.strictObject({purpose:selectablePurpose,expectedRevision:routeFact,reference:modelReference.nullable(),
  confirmCombined:z.literal(true).optional(),confirmArtwork:z.literal(true).optional(),
  quote:routeFact.optional(),clear:z.literal(true).optional(),expectedMemberId:routeFact})

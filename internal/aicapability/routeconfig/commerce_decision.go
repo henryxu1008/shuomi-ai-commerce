@@ -179,9 +179,10 @@ func (s *SharedModelService) RefreshCommerceDecisionDocuments(ctx context.Contex
 	return ""
 }
 
-// CommerceDecisionSelection distinguishes absence of an explicit current purpose
-// from a configured but unqualified selection. It never qualifies any model,
-// reads keys or uses the generic text default. Call after fresh authorization.
+// An explicit selection always blocks fallback, including when stale. A
+// default routes to unified Chat only with its own action evidence. Missing
+// documents may be refreshed anonymously; missing action evidence cannot
+// promote a plain reply to an operation. This read never resolves a key.
 func (s *SharedModelService) CommerceDecisionSelection(ctx context.Context, org string) (bool, error) {
 	if s == nil || s.Repository == nil || ctx == nil || ctx.Err() != nil || !ValidFact(org, 128) {
 		return false, ErrUnavailable
@@ -197,8 +198,15 @@ func (s *SharedModelService) CommerceDecisionSelection(ctx context.Context, org 
 	if r.Scope != scope || !validSharedRevision(r) || r.Payload.SharedModels.Validate() != nil {
 		return false, ErrInvalid
 	}
-	_, selected := r.Payload.SharedModels.ModelPurposes[string(ai.OperationCommerceGoalDecision)]
-	return selected, nil
+	choice := *r.Payload.SharedModels
+	if _, selected := choice.ModelPurposes[string(ai.OperationCommerceGoalDecision)]; selected {
+		return true, nil
+	}
+	q, _, err := s.defaultConversation(ctx, org, choice)
+	if err != nil {
+		return false, err
+	}
+	return q.Ready && q.CommerceConfiguration != nil || missingCommerceCapacity(q, ErrNeedsConfiguration), nil
 }
 
 // CommerceDecisionRoute re-reads the sole enterprise selection and its

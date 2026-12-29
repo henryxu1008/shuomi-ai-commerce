@@ -76,7 +76,7 @@ func (s *SharedModelService) TextChoices(ctx context.Context, org string) (TextC
 	}
 	result := TextChoiceView{Revision: version, Options: []ModelOption{}}
 	if choice.Text.ID != "" {
-		q, err := s.qualify(ctx, org, ModelCategoryText, choice.Text)
+		q, err := s.textDefault(ctx, org, choice.Text)
 		if err != nil {
 			return TextChoiceView{}, err
 		}
@@ -88,6 +88,15 @@ func (s *SharedModelService) TextChoices(ctx context.Context, org string) (TextC
 	}
 	purposes, _ := choice.choicePurposes(s.EnabledPurposes(org))
 	for _, p := range purposes {
+		if p == string(aicapability.OperationCommerceGoalDecision) {
+			separate, e := s.separateChat(ctx, org, choice)
+			if e != nil {
+				return TextChoiceView{}, e
+			}
+			if separate {
+				continue
+			}
+		}
 		if p == ProductTitlePurpose && choice.hasTitleOverrides() {
 			// A single pre-existing title pin only protects its own consumer.
 			for _, title := range []string{titleOptimization, aicapability.ContentTitle} {
@@ -113,7 +122,7 @@ func (s *SharedModelService) TextChoices(ctx context.Context, org string) (TextC
 		if option.Category != ModelCategoryText {
 			continue
 		}
-		q, err := s.qualify(ctx, org, ModelCategoryText, option.Reference)
+		q, err := s.textDefault(ctx, org, option.Reference)
 		if err != nil {
 			return TextChoiceView{}, err
 		}
@@ -159,7 +168,7 @@ func (s *SharedModelService) ChooseText(ctx context.Context, org, actor, key str
 			if err := lockModelChoice(ctx, tx, org, input.Reference); err != nil {
 				return Payload{}, err
 			}
-			qualified, err := s.qualify(ctx, org, ModelCategoryText, input.Reference)
+			qualified, err := s.textDefault(ctx, org, input.Reference)
 			if err != nil {
 				return Payload{}, err
 			}

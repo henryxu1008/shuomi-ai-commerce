@@ -99,7 +99,7 @@ test("add and test one model, open only to A at a scoped price, select then with
   await expect(page.getByRole("dialog",{name:"切换企业文本模型"})).toBeVisible();
  };
  await choose(b);
- await expect(b.getByText("暂无可选渠道，请联系平台管理员。")).toBeVisible();
+ await expect(b.getByText("暂无可选文本模型，请核对自有型号的文字能力或平台开放范围。")).toBeVisible();
  await expect(b.getByText(model,{exact:false})).toHaveCount(0);
  await snap(b,"enterprise-unavailable-b");
  await choose(a);

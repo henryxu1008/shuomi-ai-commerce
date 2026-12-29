@@ -11,7 +11,18 @@ func (c *SharedCatalog) GenerationImages(ctx context.Context, org string, refres
 	if c == nil || c.Platform == nil {
 		return nil, d.ErrUnavailable
 	}
-	rows, err := c.Platform.admittedMedia(ctx, org, "generation", refresh)
+	return c.defaultImages(ctx, org, "generation", refresh)
+}
+
+func (c *SharedCatalog) EditingImages(ctx context.Context, org string, refresh bool) ([]d.AbilityImageOption, error) {
+	if !c.ManualProductImagesEnabled(org) || c.Platform == nil {
+		return nil, nil
+	}
+	return c.defaultImages(ctx, org, "editing", refresh)
+}
+
+func (c *SharedCatalog) defaultImages(ctx context.Context, org, ability string, refresh bool) ([]d.AbilityImageOption, error) {
+	rows, err := c.Platform.admittedMedia(ctx, org, ability, refresh)
 	if err != nil {
 		return nil, err
 	}
@@ -28,13 +39,27 @@ func (c *SharedCatalog) GenerationImages(ctx context.Context, org string, refres
 // chosen owner under the same lock used by credential and grant mutations.
 // Neither a provider test nor a remote rate lookup may run in this path.
 func (c *SharedCatalog) LockGenerationImage(ctx context.Context, tx d.CredentialReader, org string, ref d.ModelBindingReference) (d.AbilityImageOption, error) {
+	return c.lockDefaultImage(ctx, tx, org, ref, "generation")
+}
+
+func (c *SharedCatalog) LockEditingImage(ctx context.Context, tx d.CredentialReader, org string, ref d.ModelBindingReference) (d.AbilityImageOption, error) {
+	if !c.ManualProductImagesEnabled(org) {
+		return d.AbilityImageOption{}, d.ErrNotFound
+	}
+	return c.lockDefaultImage(ctx, tx, org, ref, "editing")
+}
+
+func (c *SharedCatalog) lockDefaultImage(ctx context.Context, tx d.CredentialReader, org string, ref d.ModelBindingReference, ability string) (d.AbilityImageOption, error) {
 	var none d.AbilityImageOption
+	if d.ImageBindingAbility(ref.ID) != ability {
+		return none, d.ErrConflict
+	}
 	reader, ok := tx.(d.CurrentReader)
 	if !ok || c == nil || c.Platform == nil {
 		return none, d.ErrUnavailable
 	}
 	s := c.Platform
-	rows, err := s.admittedMedia(ctx, org, "generation", false)
+	rows, err := s.admittedMedia(ctx, org, ability, false)
 	if err != nil {
 		return none, err
 	}
@@ -72,7 +97,7 @@ func (c *SharedCatalog) LockGenerationImage(ctx context.Context, tx d.Credential
 		}
 		locked := *s
 		locked.Reader = reader
-		t, err := locked.abilityTarget(ctx, org, conn, r.Target.model, "generation", owned)
+		t, err := locked.abilityTarget(ctx, org, conn, r.Target.model, ability, owned)
 		if err != nil || t != r.Target {
 			return none, d.ErrConflict
 		}

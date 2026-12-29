@@ -420,7 +420,7 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 			continue
 		}
 		if key == ManualProductImagePurpose {
-			row, opts, e := s.manualImageChoices(ctx, org, choice)
+			row, opts, e := s.manualImageChoices(ctx, org, choice, p == key)
 			if e != nil {
 				return result, e
 			}
@@ -451,7 +451,24 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 				opt := textOption(q)
 				return &opt, nil
 			}
-			k := cacheKey{cat, ref, explicit || key == string(ai.OperationCommerceGoalDecision), s.usesTitleScope(org, key)}
+			if key == string(ai.OperationCommerceGoalDecision) && !explicit {
+				action, handled, e := s.defaultConversation(ctx, org, choice)
+				if e != nil {
+					return nil, e
+				}
+				if handled {
+					if action.Reference.ID == "" {
+						return nil, nil
+					}
+					if !action.Ready {
+						action.ChannelName, action.Model = name, model
+					}
+					opt := textOption(action)
+					opt.Quote = ""
+					return &opt, nil
+				}
+			}
+			k := cacheKey{cat, ref, explicit || key == string(ai.OperationCommerceGoalDecision) || cat == ModelCategoryText && registeredText(ref), s.usesTitleScope(org, key)}
 			base, ok := qualified[k]
 			if !ok {
 				var err error
@@ -465,8 +482,8 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 			if e != nil {
 				return nil, e
 			}
-			// A general text default is never consent to start using the
-			// counted Chat route. Keep it in the selectable options only.
+			// Older generic categories without a matching action registration
+			// do not opt in to the counted Chat route.
 			if !explicit && q.CommerceConfiguration != nil {
 				return nil, nil
 			}

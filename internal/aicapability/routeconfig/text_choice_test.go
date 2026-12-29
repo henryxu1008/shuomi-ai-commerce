@@ -55,3 +55,40 @@ func TestPurposeSelectionKeepsImageFirstSetupAvailableWithoutText(t *testing.T) 
 	require.NoError(t, err)
 	require.True(t, q.Ready)
 }
+
+// A catalog that admits a registered model only through a scoped reader.
+type scopedDefaultsCatalog struct {
+	purposeCatalogFixture
+	ref ModelBindingReference
+}
+
+func (c *scopedDefaultsCatalog) TextOptions(context.Context, string) ([]ModelOption, error) {
+	return []ModelOption{{Category: ModelCategoryText, Reference: c.ref}}, nil
+}
+func (c *scopedDefaultsCatalog) QualifyExplicitText(ctx context.Context, org string, ref ModelBindingReference) (ModelQualification, error) {
+	scoped := purposeCatalogFixture{}
+	return scoped.QualifyModel(ctx, org, ModelCategoryText, ref)
+}
+
+func TestRegisteredDefaultRequiresNamedPurpose(t *testing.T) {
+	ctx := t.Context()
+	ref := OwnedTextReference("org-a", "uc-82002760-53fd-83b6-bde6-3776beddc558", "model", "version", "proof")
+	c := &scopedDefaultsCatalog{ref: ref}
+	c.unready = ModelCategoryText
+	repo := new(sharedRepositoryFixture)
+	s := &SharedModelService{Catalog: c, Repository: repo}
+	v, err := s.TextChoices(ctx, "org-a")
+	require.NoError(t, err)
+	require.Len(t, v.Options, 1)
+	require.Equal(t, ref, v.Options[0].Reference)
+	choice := sharedChoiceFixture()
+	choice.Text = ref
+	repo.current = Revision{ID: "revision", Scope: Scope{OrganizationID: "org-a", Capability: SharedModelCapability}, SchemaVersion: 1, Payload: Payload{SharedModels: &choice}}
+	_, _, err = s.ReadCategory(ctx, "org-a", ModelCategoryText)
+	require.ErrorIs(t, err, ErrNeedsConfiguration)
+	q, _, err := s.ReadModelPurpose(ctx, "org-a", aicapability.OperationAIWorkbenchChatPlan, "")
+	require.NoError(t, err)
+	require.Equal(t, ref, q.Reference)
+	_, _, err = s.ReadModelPurpose(ctx, "org-a", aicapability.OperationProductResearchDecision, "")
+	require.ErrorIs(t, err, ErrNeedsConfiguration)
+}

@@ -35,7 +35,8 @@ function matchesOptionPrice(option:z.infer<typeof modelOptionFields>){
   return option.category==="image-generation"&&option.source==="platform"&&option.billingMode==="platform_points"&&
    (price.currency==="USD"||price.currency==="CNY")&&price.model===model&&!price.wireModel&&
    !rates.cachedInputImage&&!rates.cachedInputText&&(price.usageVersion==="preset-image-items-v1"?
-    !!rates.outputImagePerItem&&!rates.inputImage&&!rates.inputText&&!rates.outputImage&&!rates.outputText:
+    !!rates.outputImagePerItem&&!rates.inputText&&!rates.outputImage&&!rates.outputText&&
+      (!rates.inputImage||channel==="ark-beijing-chat-v1"&&price.currency==="CNY"):
     !!rates.inputText&&!!rates.outputImage&&!rates.outputImagePerItem);
  }
  if(price.usageVersion!==openAIImageTokensVersion)return (price.wireModel??price.model)===model;
@@ -48,7 +49,11 @@ export const purposeModelOption=modelOptionFields.refine(v=>matchesOptionPrice(v
  (v.billingMode!=="usage_only"||v.source==="enterprise"&&!v.price)&&(v.billingMode!=="platform_points"||v.source==="platform"&&!!v.price)&&
  (!v.plainChatReady||v.category==="text"&&v.ready&&!!v.billingMode)&&
  (!v.configurationOnly||v.category==="text"&&v.ready&&v.source==="enterprise"&&v.billingMode==="usage_only"&&!v.price&&!v.plainChatReady));
-export const modelOption=purposeModelOption.refine(v=>!v.configurationOnly);
+// Per-item original-image fees apply only to editing, never to generation.
+export function chargesOriginalImage(option?:z.infer<typeof purposeModelOption>){
+ return option?.price?.usageVersion==="preset-image-items-v1"&&!!option.price.rates.inputImage;
+}
+export const modelOption=purposeModelOption.refine(v=>!v.configurationOnly&&!chargesOriginalImage(v));
 const defaultOption=modelOption.safeExtend({sourceVersion:routeFact.optional()});
 const preview=z.strictObject({ready:z.boolean(),models:z.array(defaultOption).max(3)}).refine(v=>v.ready===(v.models.length===3&&v.models.every(m=>m.ready))&&new Set(v.models.map(m=>m.category)).size===v.models.length);
 const date=z.iso.datetime({offset:true}).refine(value=>!/\.\d{10}/.test(value));

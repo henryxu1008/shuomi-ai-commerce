@@ -4,7 +4,8 @@ import type {ProviderWorkspaceLocation} from "@/lib/contracts/provider-workspace
 import {act,cleanup,render,screen,waitFor,within} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
-import {EnterpriseRegisteredChat,EnterpriseModelPurposes,EnterpriseImagePurposeChoices,EnterpriseTextChoice,PlatformChannelConfiguration} from "./model-channel-configuration";
+import {currentModelPurposes} from "@/lib/contracts/platform-model-channels";
+import {EnterpriseConversation,EnterpriseRegisteredChat,EnterpriseModelPurposes,EnterpriseImagePurposeChoices,EnterpriseTextChoice,PlatformChannelConfiguration} from "./model-channel-configuration";
 import {PurposeShortcut} from "./model-workspace";
 import {BailianVerification} from "./bailian-verification";
 
@@ -484,6 +485,7 @@ it("switches only the chosen text option and reads the saved channel again",asyn
  await user.click(screen.getByRole("button",{name:"切换"}));
  await user.click(screen.getByRole("radio",{name:/渠道乙/}));
  expect(screen.getByText(/跟随默认的用途会随之切换，单独指定的用途不变/)).toBeVisible();
+ expect(screen.getByText(/只影响该业务/)).toBeVisible();
  await user.click(screen.getByText(/查看跟随默认的用途/));
  expect(screen.getByText(/Chat 任务规划、商品内容/)).toBeVisible();
  await user.click(screen.getByRole("button",{name:"确认切换"}));
@@ -1260,7 +1262,8 @@ it("distinguishes identical shared Chat labels by eligibility without exposing r
  await dialog.findByRole("radio",{name:/当前指定/});
  for(const filter of ["","luna"]){
   if(filter)await user.type(dialog.getByRole("searchbox",{name:"搜索型号或渠道"}),filter);
-  const [disabled,selected]=dialog.getAllByRole("radio",{name:/渠道甲.*gpt-6-luna/});
+  expect(dialog.getByRole("radio",{name:/跟随企业文本模型.*渠道甲.*gpt-6-luna/})).not.toBeChecked();
+  const [disabled,selected]=dialog.getAllByRole("radio",{name:/同名选项.*渠道甲.*gpt-6-luna/});
   expect(disabled).toBeDisabled();
   expect(disabled).toHaveAccessibleName(/同名选项 1 · 仅有文本资格/);
   expect(selected).toBeChecked();
@@ -2503,5 +2506,80 @@ it("recovers only pending verified platform prices on a writable page and refres
  expect(init?.method).toBe("POST");
  expect(new Headers(init?.headers).get("X-Expected-Member-ID")).toBe("member");
  expect(JSON.parse(String(init?.body))).toEqual({...target,credentialRevision:"1",expectedMemberId:"member"});
+ client.clear();
+});
+
+it.each(["enterprise","platform"])("shows inherited Chat from the active %s default and restores it without a new model test",async source=>{
+ const client=prepare(),user=userEvent.setup(),purpose="commerce.goal.decision";
+ const owned={...a,source:"enterprise",billingMode:"usage_only",model:"test-luna",configurationOnly:true};
+ const inherited=source==="enterprise"?owned:{...sharedMini,plainChatReady:undefined};
+ const pinned={...owned,reference:b.reference,model:"explicit-other",quote:b.quote};
+ const writes:unknown[]=[];
+ const read=vi.fn(async(url:string,init:RequestInit={})=>{
+  const organizationId=scope.organizationId;
+  if(init.method==="POST"){
+   const body=JSON.parse(String(init.body));
+   writes.push([url,body]);
+   return Response.json({organizationId,actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key"),revision:"r2",purpose,reference:null});
+  }
+  const specified=!writes.length;
+  const row={purpose,category:"text",specified,current:specified?pinned:inherited,default:inherited};
+  return Response.json({organizationId,view:{revision:specified?"r1":"r2",rows:[row],options:url.endsWith("/options/"+purpose)?[inherited,pinned]:[]}});
+ });
+ vi.stubGlobal("fetch",read);
+ render(<QueryClientProvider client={client}>
+  <table><tbody><EnterpriseConversation scope={scope} disabled={false}/></tbody></table>
+  <EnterpriseModelPurposes scope={scope} member="member" disabled={false} presentation="workspace" conversationRoute="SELECTED" onSaved={async()=>{}}/>
+ </QueryClientProvider>);
+ const overview=within(screen.getByRole("row"));
+ expect(await overview.findByText("explicit-other")).toBeVisible();
+ await user.click(await screen.findByRole("button",{name:/恢复跟随 · Chat/}));
+ const dialog=within(screen.getByRole("dialog"));
+ const restore=await dialog.findByRole("radio",{name:/跟随企业文本模型/});
+ expect(restore).toBeChecked();
+ expect(restore).toHaveAccessibleName(new RegExp(inherited.model));
+ expect(restore).toHaveAccessibleName(source==="enterprise"?/不扣硕米点数/:/硕米点数扣除/);
+ expect(dialog.queryByText(/经营任务暂停|不开启经营任务/)).toBeNull();
+ await user.click(dialog.getByRole("button",{name:"恢复跟随企业文本模型"}));
+ await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
+ expect(writes).toEqual([[expect.stringMatching(/\/model-purposes\/select$/),{expectedMemberId:"member",purpose,reference:null,clear:true,expectedRevision:"r1"}]]);
+ expect(await overview.findByText(inherited.model)).toBeVisible();
+ expect(overview.getByText(/跟随企业/)).toBeVisible();
+ expect(screen.queryByRole("button",{name:/恢复跟随 · Chat/})).toBeNull();
+ client.clear();
+});
+
+it("keeps per-original-image charges in image editing only and confirms the selected payer",async()=>{
+ const client=prepare(),user=userEvent.setup(),purpose="product.image.manual",channel="ark-beijing-chat-v1",model="synthetic-editor";
+ const owned={category:"image-generation",source:"enterprise",billingMode:"usage_only",model,channelName:"企业编辑账号",channel,ready:true,
+  reference:{id:"editing-owned",version:"v1"},quote:"owned-proof"};
+ const platform={...owned,source:"platform",billingMode:"platform_points",channelName:"平台编辑账号",reference:{id:"editing-platform",version:"v2"},quote:"platform-proof",
+  price:{...sharedMini.price,model,channel,currency:"CNY",cnyMicrosPerCurrencyUnit:1000000,usageVersion:"preset-image-items-v1",
+   rates:{...sharedMini.price.rates,inputText:0,outputText:0,inputImage:50000,outputImagePerItem:200000}}};
+ const row={purpose,category:owned.category,current:owned,specified:true};
+ const options={organizationId:scope.organizationId,view:{revision:"r1",rows:[row],options:[owned,platform]}};
+ expect(currentModelPurposes.safeParse(options).success).toBe(true);
+ expect(currentModelPurposes.safeParse({...options,view:{...options.view,rows:[{...row,purpose:"image.generation.default"}]}}).success).toBe(false);
+ expect(currentModelPurposes.safeParse({...options,view:{...options.view,options:[{...platform,channel:"other",price:{...platform.price,channel:"other"}}]}}).success).toBe(false);
+ const writes:unknown[]=[];
+ vi.stubGlobal("fetch",vi.fn(async(url:string,init:RequestInit={})=>{
+  if(init.method==="POST"){
+   writes.push(JSON.parse(String(init.body)));
+   return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key"),revision:"r2",purpose,reference:platform.reference});
+  }
+  if(url.endsWith("/options/"+purpose))return Response.json(options);
+  return Response.json({organizationId:scope.organizationId,view:{revision:writes.length?"r2":"r1",rows:[{...row,current:writes.length?platform:owned}],options:[]}});
+ }));
+ render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} imageDefaults presentation="images" onSaved={async()=>{}}/></QueryClientProvider>);
+ const button=await screen.findByRole("button",{name:"设置图片编辑"});
+ expect(button).toHaveTextContent(/企业.*不扣/);
+ await user.click(button);
+ const dialog=within(screen.getByRole("dialog"));
+ await user.click(await dialog.findByRole("radio",{name:/平台编辑账号.*最多扣 70 点.*¥0\.2.*原图 ¥0\.05/}));
+ expect(writes).toHaveLength(0);
+ await user.click(dialog.getByRole("button",{name:"保存图片编辑默认模型"}));
+ await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
+ expect(writes).toEqual([{purpose,reference:platform.reference,quote:platform.quote,expectedRevision:"r1",expectedMemberId:"member"}]);
+ expect(button).toHaveTextContent(/平台编辑账号.*最多扣 70 点/);
  client.clear();
 });
