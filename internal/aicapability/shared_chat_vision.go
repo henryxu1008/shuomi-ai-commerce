@@ -49,7 +49,7 @@ func (p ModelProfile) sharedVisionShape() bool {
 		!ValidRegisteredPlatformTextModel(p.ModelID) || !IsScopedCommandID("uc-", p.ConnectionID) || !validTextDigest(p.EndpointIdentityDigest) ||
 		p.MaximumPromptTokens <= SingleImagePromptTokenBound || p.MaximumCompletionTokens < 16 || p.MaximumCompletionTokens > 4096 ||
 		p.ImagePromptTokenEstimate != 0 || p.OwnedTextEvidence != "" || p.OwnedTextSnapshot != "" ||
-		owned && (!IsScopedCommandID("um-vision-", p.ClientName) || op != OperationAIWorkbenchChatImages) ||
+		owned && !IsScopedCommandID("um-vision-", p.ClientName) ||
 		!owned && (!IsScopedCommandID("vision-", p.ClientName) || p.BillingMode != ModelPlatformPoints) {
 		return false
 	}
@@ -57,7 +57,7 @@ func (p ModelProfile) sharedVisionShape() bool {
 		if p.MaximumOutputBytes > 16<<10 || !owned && p.Currency != "USD" {
 			return false
 		}
-	} else if p.Currency != "USD" && p.Currency != "CNY" || p.MaximumPromptTokens <= SingleImagePromptTokenBound+1024 {
+	} else if !owned && p.Currency != "USD" && p.Currency != "CNY" || p.MaximumPromptTokens <= SingleImagePromptTokenBound+1024 {
 		return false
 	}
 	switch p.ProviderID {
@@ -78,6 +78,14 @@ func (p ModelProfile) SharedChatVision() bool {
 
 func (p ModelProfile) SharedProductVision() bool {
 	return p.AdapterPolicyVersion == SharedProductVisionPolicy && p.validSharedVision()
+}
+
+func (p ModelProfile) OwnedProductVision() bool {
+	return p.BillingMode == ModelUsageOnly && p.SharedProductVision()
+}
+
+func (p ModelProfile) OwnedProductVisionWithin(currency string, costMicros int64) bool {
+	return p.OwnedProductVision() && p.DirectVisionCurrency == currency && p.DirectVisionMaxCostMicros <= costMicros
 }
 
 func (p ModelProfile) validSharedVision() bool {
@@ -153,4 +161,15 @@ func (p ModelProfile) visionDimensions(image SingleImageInput) bool {
 	default:
 		return int64(image.Width)*int64(image.Height) <= 1<<20
 	}
+}
+
+// MatchesDirectVisionReceipt binds the receipt to the frozen model and
+// payer. The business owner also verifies the operation, Run and output.
+func (p ModelProfile) MatchesDirectVisionReceipt(f InvocationRecord) bool {
+	return p.BillingMode == ModelUsageOnly && f.BillingMode == p.BillingMode &&
+		f.ProviderID == p.ProviderID && f.ModelID == p.ModelID &&
+		f.CredentialReference == p.CredentialVersion && f.RoutingKey == p.ClientName && f.ConfigurationVersion == p.RoutingPolicyVersion &&
+		f.PromptVersion == p.PromptVersion && f.PromptKey == p.OutputSchemaVersion && f.PolicyVersion == p.UsageMappingVersion &&
+		f.Currency == "" && !f.EstimatedCostKnown && f.EstimatedCostMicros == 0 && f.OfficialTariff == (OfficialModelTariff{}) &&
+		f.UsageKnown && f.BillableUsage != nil && f.BillableUsage.MappingVersion == p.UsageMappingVersion
 }

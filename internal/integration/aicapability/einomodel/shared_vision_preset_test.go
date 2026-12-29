@@ -50,6 +50,9 @@ func presetVisionInput(t *testing.T, channel string, own bool, op ai.Operation) 
 	p.OfficialTariff.Rates = ai.OfficialModelRates{InputText: p.InputMicrosPerMillion, OutputText: p.OutputMicrosPerMillion}
 	p.CostPricingVersion = p.OfficialTariff.PriceVersion
 	if own {
+		if op != ai.OperationAIWorkbenchChatImages {
+			p.DirectVisionCurrency, p.DirectVisionMaxCostMicros = "CNY", 100000
+		}
 		p.BillingMode = ai.ModelUsageOnly
 		p.ClientName = ai.ScopedCommandID("um-vision-", "chat", "org", "acct", "future")
 		p.Currency, p.CostPricingVersion = "", ""
@@ -85,12 +88,6 @@ func TestSharedVisionPresetActualWire(t *testing.T) {
 					in.Profile.CredentialVersion = live.policy.Profile.CredentialVersion
 					live.policy.Profile = in.Profile
 					p := in.Profile
-					if own && op != ai.OperationAIWorkbenchChatImages {
-						require.False(t, ValidRouteProfile(p, op))
-						_, err := ai.QuoteText(in)
-						require.Error(t, err)
-						return
-					}
 					require.True(t, ValidRouteProfile(p, op))
 					require.False(t, ValidRouteProfile(p, ai.OperationProductImagePlanning))
 					q, err := ai.QuoteText(in)
@@ -148,7 +145,12 @@ func TestSharedVisionPresetActualWire(t *testing.T) {
 					wrong.OrganizationID = "other-tenant"
 					_, err = e.Resolve(t.Context(), wrong)
 					require.ErrorIs(t, err, ErrNotDispatched)
-					if op != ai.OperationAIWorkbenchChatImages {
+					if own && op != ai.OperationAIWorkbenchChatImages {
+						live.policy.TextPurposeSpendLimits.MaximumMicropoints = 1
+						_, err = e.Resolve(t.Context(), in)
+						require.ErrorIs(t, err, ErrNotDispatched)
+						live.policy.TextPurposeSpendLimits.MaximumMicropoints = 0
+					} else if op != ai.OperationAIWorkbenchChatImages {
 						cap := live.policy.TextPurposeSpendLimits.MaximumMicropoints
 						live.policy.TextPurposeSpendLimits.MaximumMicropoints = 0
 						_, err = e.Resolve(t.Context(), in)
@@ -165,8 +167,50 @@ func TestSharedVisionPresetActualWire(t *testing.T) {
 					last := l.records[len(l.records)-1]
 					require.Equal(t, p.BillingMode, last.BillingMode)
 					require.Equal(t, p.OfficialTariff, last.OfficialTariff)
+					if own {
+						require.False(t, l.reserved)
+						require.True(t, last.UsageKnown)
+						require.False(t, last.EstimatedCostKnown)
+						require.Zero(t, last.OfficialTariff)
+					}
 				})
 			}
 		}
+	}
+}
+
+func TestOwnedProductVisionRechecksCurrentPolicyAtHandoff(t *testing.T) {
+	const channel = "google-gemini-content-v1"
+	for _, op := range []ai.Operation{ai.OperationProductImageAnalysis, ai.OperationOwnProductIntake} {
+		t.Run(string(op), func(t *testing.T) {
+			input := presetVisionInput(t, channel, true, op)
+			resolver, live, _ := ownedTextFixture(t, channel)
+			input.OrganizationID = "tenant"
+			input.Profile.ConnectionID = live.policy.Profile.ConnectionID
+			input.Profile.CredentialVersion = live.policy.Profile.CredentialVersion
+			live.policy.Profile = input.Profile
+			q, err := ai.QuoteText(input)
+			require.NoError(t, err)
+			ledger := &recordingLedger{}
+			e := singleImageExecutor(input, ledger, nil)
+			e.Resolve = resolver.Resolve
+			e.OwnedPresetTransport = imageFixtureTransport(func(*http.Request) (*http.Response, error) {
+				t.Fatal("superseded direct quote reached the network")
+				return nil, nil
+			})
+			rechecked := false
+			e.AuthorizeInvocation = func(context.Context, ai.InvocationRecord) error {
+				rechecked = true
+				live.policy.Profile.RoutingPolicyVersion = "new-price"
+				return nil
+			}
+			_, err = e.GenerateWithGate(t.Context(), input, q, func(string) error { return nil },
+				func(context.Context) (func(), error) { return nil, nil })
+			require.True(t, rechecked)
+			require.ErrorIs(t, err, ErrNotDispatched)
+			require.False(t, ledger.reserved)
+			require.Len(t, ledger.records, 2)
+			require.True(t, ledger.records[1].NotSent())
+		})
 	}
 }

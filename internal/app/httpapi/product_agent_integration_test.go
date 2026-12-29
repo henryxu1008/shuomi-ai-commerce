@@ -296,6 +296,11 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 	mode, standaloneSkillBudget := strings.CutSuffix(mode, " standalone skill budget")
 	mode, storeBudgetFixture := strings.CutSuffix(mode, " store route budget")
 	mode, chatImageBudgetFixture := strings.CutSuffix(mode, " image question budget")
+	ownedImageAnalysis := mode == "owned image analysis"
+	ownedImageIntake := mode == "own intake" && len(imageProvider) > 0 && imageProvider[0] == "owned intake"
+	if ownedImageAnalysis {
+		mode = "image analysis"
+	}
 	unpriceableCache := mode == "missing cache count" || mode == "cache without rate"
 	managedCompatible := mode == "content flow chat managed-compatible"
 	platformRuntime := mode == "full runtime content flow chat platform-mini"
@@ -1041,7 +1046,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 	}
 	if mode == "image analysis" || mode == "own intake" {
 		credential.BaseURL, credential.Model, credential.APIStyle = "https://api.openai.com/v1", aicapability.SingleImageMiniModel, "openai-compatible"
-		if len(imageProvider) > 0 {
+		if len(imageProvider) > 0 && !ownedImageIntake {
 			credential.Model = "synthetic-eino-" + imageProvider[0]
 			switch imageProvider[0] {
 			case "gemini":
@@ -1110,7 +1115,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 		if mode == "own intake" {
 			publishOwnIntakeFX = configureOwnIntakeFixture(t, &settings, &calls)
 		}
-		if len(imageProvider) > 0 {
+		if len(imageProvider) > 0 && !ownedImageIntake {
 			configureEinoImageAnalysisFixture(&settings, *row, &calls, imageProvider[0])
 		}
 	}
@@ -1400,12 +1405,20 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 		return
 	}
 	if mode == "image analysis" || mode == "own intake" {
+		if ownedImageIntake {
+			testOwnedIntakeThroughOwners(t, f, module.(productAgentModule).application, deps, auth, &calls)
+			return
+		}
 		if mode == "own intake" {
 			testOwnIntakeThroughOwners(t, f, module.(productAgentModule).application, deps, auth, &calls, publishOwnIntakeFX)
 			return
 		}
 		expected := "31"
-		if len(imageProvider) > 0 {
+		if ownedImageAnalysis {
+			configureOwnedProductVisionFixture(t, f, module.(productAgentModule).application, &calls, aicapability.OperationProductImageAnalysis,
+				`{"observations":[],"suggestions":[],"unknowns":["Synthetic only."]}`)
+			expected = "0"
+		} else if len(imageProvider) > 0 {
 			expected = "40"
 		}
 		testImageAnalysisHTTPThroughOwners(t, f, module.(productAgentModule).application, deps, auth, op.OperationID, &calls, expected)

@@ -12,7 +12,7 @@ import (
 // Before decryption recheck the entire registration against the frozen profile.
 // A catalog URL is never itself a destination for a generation request.
 func (r *OrganizationRouteResolver) ownedTextRoute(ctx context.Context, org string, p ai.ModelProfile, metadataOnly bool) (QualifiedRoute, RouteReadiness, error) {
-	vision := p.SharedChatVision() && p.BillingMode == ai.ModelUsageOnly
+	vision := p.BillingMode == ai.ModelUsageOnly && (p.SharedChatVision() || p.SharedProductVision())
 	if r.plainReplyMetadata == nil || r.current == nil || !p.OwnedEnterpriseText() && !vision {
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
@@ -51,7 +51,8 @@ func (r QualifiedRoute) hasBoundEndpoint() bool {
 		return endpointDigest(r.Endpoint) == r.Profile.OwnedCommerceAction.Capacity.InferenceDigest
 	}
 	digest := r.Profile.EndpointIdentityDigest
-	if r.Profile.AdapterPolicyVersion == ai.PlatformBailianTextPolicy && r.Profile.OwnedEnterpriseText() || r.Profile.SharedChatVision() && r.Profile.ProviderID == "bailian" && r.Profile.BillingMode == ai.ModelUsageOnly {
+	if r.Profile.AdapterPolicyVersion == ai.PlatformBailianTextPolicy && r.Profile.OwnedEnterpriseText() ||
+		r.Profile.ProviderID == "bailian" && r.Profile.BillingMode == ai.ModelUsageOnly && (r.Profile.SharedChatVision() || r.Profile.SharedProductVision()) {
 		digest = r.Profile.OwnedInferenceDigest
 	}
 	return endpointDigest(r.Endpoint) == digest

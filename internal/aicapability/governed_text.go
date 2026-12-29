@@ -35,19 +35,23 @@ func ValidOwnedTextUsageMapping(version string) bool {
 type ModelProfile struct {
 	// Separately attested support for the structured commerce action format.
 	// An ordinary plain-text verification is never promoted to such evidence.
-	OwnedCommerceAction          OwnedCommerceActionEvidence `json:",omitzero"`
-	CommerceExecutionVersion     string                      `json:",omitempty"`
-	CommerceDecisionEvidence     string                      `json:",omitempty"`
-	OwnedTextEvidence            string                      `json:",omitempty"`
-	OwnedTextSnapshot            string                      `json:",omitempty"`
-	OwnedInferenceDigest         string                      `json:",omitempty"`
-	VisionSnapshot               string                      `json:",omitempty"`
-	PlatformTextLimits           TextPurposeSpendLimits      `json:",omitzero"`
-	BillingMode                  ModelBillingMode            `json:",omitempty"`
-	RegisteredResponsesEvidence  string                      `json:",omitempty"`
-	RegisteredResponsesReasoning string                      `json:",omitempty"`
-	ThinkingMode                 string                      `json:",omitempty"`
-	ImagePromptTokenEstimate     int64                       `json:",omitempty"`
+	OwnedCommerceAction      OwnedCommerceActionEvidence `json:",omitzero"`
+	CommerceExecutionVersion string                      `json:",omitempty"`
+	CommerceDecisionEvidence string                      `json:",omitempty"`
+	OwnedTextEvidence        string                      `json:",omitempty"`
+	OwnedTextSnapshot        string                      `json:",omitempty"`
+	OwnedInferenceDigest     string                      `json:",omitempty"`
+	// An approved ceiling for the entire direct product image request.
+	// This is not a customer tariff and is never posted to the point ledger.
+	DirectVisionCurrency         string                 `json:",omitempty"`
+	DirectVisionMaxCostMicros    int64                  `json:",omitempty"`
+	VisionSnapshot               string                 `json:",omitempty"`
+	PlatformTextLimits           TextPurposeSpendLimits `json:",omitzero"`
+	BillingMode                  ModelBillingMode       `json:",omitempty"`
+	RegisteredResponsesEvidence  string                 `json:",omitempty"`
+	RegisteredResponsesReasoning string                 `json:",omitempty"`
+	ThinkingMode                 string                 `json:",omitempty"`
+	ImagePromptTokenEstimate     int64                  `json:",omitempty"`
 	ClientName                   string
 	ConnectionID                 string `json:",omitempty"`
 	ProviderID                   string
@@ -98,6 +102,13 @@ func (p ModelProfile) IsConfirmedChatVerification() bool {
 // deployment file as a second source of customer prices. It cannot authorize
 // execution: Validate still requires the use-time published official tariff.
 func (p ModelProfile) ValidateShape() error {
+	if p.AdapterPolicyVersion == SharedProductVisionPolicy && p.BillingMode == ModelUsageOnly {
+		if p.DirectVisionMaxCostMicros <= 0 || (p.DirectVisionCurrency != "USD" && p.DirectVisionCurrency != "CNY") {
+			return ErrTextProfile
+		}
+	} else if p.DirectVisionCurrency != "" || p.DirectVisionMaxCostMicros != 0 {
+		return ErrTextProfile
+	}
 	if (p.CommerceFXMicros != 0 || p.CommerceFXVersion != "") && !(p.BoundedCommerceAction() && p.BillingMode == ModelPlatformPoints && p.OfficialTariff.Currency == "CNY") {
 		return ErrTextProfile
 	}
@@ -164,7 +175,7 @@ func (p ModelProfile) ValidateShape() error {
 		return ErrTextProfile
 	}
 	if p.BillingMode == ModelUsageOnly {
-		if p.ImagePromptTokenEstimate != 0 || !p.PlatformTextPolicy() && p.AdapterPolicyVersion != SharedChatVisionPolicy && p.AdapterKind != "openai-compatible" || !ValidOwnedTextUsageMapping(p.UsageMappingVersion) ||
+		if p.ImagePromptTokenEstimate != 0 || !p.PlatformTextPolicy() && !SharedVisionPolicy(p.AdapterPolicyVersion) && p.AdapterKind != "openai-compatible" || !ValidOwnedTextUsageMapping(p.UsageMappingVersion) ||
 			p.Currency != "" || p.CostPricingVersion != "" || p.InputMicrosPerMillion != 0 || p.OutputMicrosPerMillion != 0 || p.OfficialTariff != (OfficialModelTariff{}) {
 			return ErrTextProfile
 		}
@@ -663,7 +674,7 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	if HasIntakeVersion(input.Profile.PromptVersion, input.Profile.OutputSchemaVersion) && !proposal {
 		return TextQuote{}, ErrTextEnvelope
 	}
-	if input.Profile.BillingMode == ModelUsageOnly && !proposal && !sharedVision && (input.Image != nil || VisionTextOperation(input.Operation)) {
+	if input.Profile.BillingMode == ModelUsageOnly && !proposal && !sharedVision && !input.Profile.OwnedProductVision() && (input.Image != nil || VisionTextOperation(input.Operation)) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	chatImages := input.Operation == OperationAIWorkbenchChatImages

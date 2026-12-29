@@ -231,12 +231,35 @@ it.each(["busy","unsupported","broken"])("fails closed before a fresh preparatio
 it.each([undefined,[]])("does not expose or read the analysis capability without a permission projection %s",permissions=>{
  context.permissions=permissions;render(<ProductImageAnalysisPanel kind="acquisition" contextId={id}/>);expect(screen.queryByLabelText("单图只读检查")).toBeNull();expect(fetch).not.toHaveBeenCalled();
 });
+it("keeps provider-paid analysis linked to the original request on preview and replay",async()=>{
+ current={...current,billingMode:"usage_only",maximumMicropoints:"0"};
+ await prepareImage();
+ expect(screen.getByLabelText("原检查结果")).toHaveTextContent(/企业直接向服务商付费.*不扣 AI 点数/);
+ expect(clicks("/confirm")).toHaveLength(0);
+ current={...current,sendAvailable:false,status:"completed",runId:id,actualMicropoints:"0",opinion:{observations:[],suggestions:[],unknowns:["已读取直付检查"]}};
+ fireEvent.click(verify());
+ expect(await screen.findByText("已读取直付检查")).toBeVisible();
+ expect(screen.getByLabelText("原检查结果")).toHaveTextContent("不扣 AI 点数");
+ expect(screen.queryByText(/实际 0 点/)).toBeNull();
+ expect(clicks("/confirm")).toHaveLength(0);
+});
+it.each(["unknown","failed","not_sent"])("never implies a platform hold or debit on a %s direct receipt",async status=>{
+ current={...current,billingMode:"usage_only",maximumMicropoints:"0",status,actualMicropoints:status==="unknown"?"":"0",sendAvailable:false};
+ localStorage.setItem(slot,JSON.stringify({key,uncertain:status==="unknown"}));
+ render(<ProductImageAnalysisPanel kind="acquisition" contextId={id}/>);
+ fireEvent.click(verify());
+ const result=await screen.findByLabelText("原检查结果");
+ expect(result).toHaveTextContent("不扣 AI 点数");
+ expect(result).not.toHaveTextContent(/原占用|实际 0 点|原账本结算/);
+ expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+});
 it("requires the exact preview before the send button and renders the readonly result",async()=>{
  render(<ProductImageAnalysisPanel kind="acquisition" contextId={id}/>);
  fireEvent.change(await screen.findByLabelText("待检查图片"),{target:{value:"source:img"}});
  fireEvent.click(screen.getByRole("button",{name:"核对所选图片"}));
  const preview=await screen.findByAltText("即将发送给模型的图片");
  expect(screen.getByText(/模型 enterprise-mini/)).toBeVisible();
+ expect(screen.getByLabelText("原检查结果")).toHaveTextContent("按实际用量扣点");
  expect(screen.queryByText(/1.000001 点/)).toBeNull();
  expect(screen.queryByRole("checkbox")).toBeNull();
  const confirm=screen.getByRole("button",{name:"发送所选图片并检查"});expect(confirm).toBeDisabled();

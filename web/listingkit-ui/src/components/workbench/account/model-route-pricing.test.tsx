@@ -102,6 +102,8 @@ it("preselects only the verified owned vision default and pins its quote through
  const {section,bodies,user}=await visionForm();
  expect(within(section).getByRole("combobox")).toHaveValue(selfVision.reference.id+"/"+selfVision.reference.version);
  expect(section).toHaveTextContent("企业向服务商付费");
+ expect(section).toHaveTextContent(/分析商品图片.*带图录入.*默认跟随/);
+ expect(section).not.toHaveTextContent("仅支持平台扣点");
  expect(bodies("validate")).toHaveLength(0);
  await user.click(screen.getByText("检查并预览"));
  const confirm=await screen.findByRole("button",{name:"确认保存图片模型"});

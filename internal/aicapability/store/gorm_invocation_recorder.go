@@ -641,10 +641,15 @@ func ownedIntakeProposal(record aicapability.InvocationRecord) bool {
 		record.ProviderID == "openai" && record.ModelID == aicapability.SingleImageMiniModel && record.PolicyVersion == "openai-text-v1" &&
 		aicapability.IsIntakeVersion(record.PromptVersion, record.PromptKey)
 }
+func ownedProductVisionFact(record aicapability.InvocationRecord) bool {
+	return record.BillingMode == aicapability.ModelUsageOnly && aicapability.IsScopedCommandID("um-vision-", record.RoutingKey) &&
+		(record.Operation == aicapability.OperationOwnProductIntake || record.Operation == aicapability.OperationProductImageAnalysis)
+}
+
 func validateOwnedUsage(record aicapability.InvocationRecord) error {
 	if record.OfficialTariff != (aicapability.OfficialModelTariff{}) || record.Currency != "" || record.EstimatedCostKnown || record.EstimatedCostMicros != 0 ||
 		record.ProviderRejectionProof != nil || record.ImageCount != 0 || !validPricedTextOperationIdentity(record) ||
-		aicapability.VisionTextOperation(record.Operation) && !ownedIntakeProposal(record) && record.Operation != aicapability.OperationAIWorkbenchChatImages || !aicapability.ValidOwnedTextUsageMapping(record.PolicyVersion) ||
+		aicapability.VisionTextOperation(record.Operation) && !ownedIntakeProposal(record) && !ownedProductVisionFact(record) && record.Operation != aicapability.OperationAIWorkbenchChatImages || !aicapability.ValidOwnedTextUsageMapping(record.PolicyVersion) ||
 		!strings.HasPrefix(record.RoutingKey, "um-") || record.CredentialReference == "" || record.ConfigurationVersion == "" ||
 		record.MaximumPromptTokens < 1 || record.MaximumCompletionTokens < 1 || record.StartedAt.IsZero() {
 		return fmt.Errorf("invalid owned model invocation")
@@ -685,11 +690,11 @@ func validPricedTextOperationIdentity(record aicapability.InvocationRecord) bool
 				return false
 			}
 		case aicapability.OperationProductImageAnalysis:
-			if ownedVision || record.AgentRunID == "" || record.Capability != aicapability.CapabilityProductImageAnalysis {
+			if record.AgentRunID == "" || record.Capability != aicapability.CapabilityProductImageAnalysis {
 				return false
 			}
 		case aicapability.OperationOwnProductIntake:
-			if ownedVision || record.AgentRunID == "" || record.Capability != aicapability.CapabilityProductEnrichText {
+			if record.AgentRunID == "" || record.Capability != aicapability.CapabilityProductEnrichText {
 				return false
 			}
 		default:

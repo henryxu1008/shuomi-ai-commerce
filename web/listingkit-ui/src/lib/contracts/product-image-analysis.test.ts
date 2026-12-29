@@ -5,10 +5,20 @@ const prepared={contextKind:"acquisition",contextId:id,requestKey:key,catalogVer
 it("keeps exact original micropoints and rejects executable or unbound result claims",()=>{
  expect(analysisResultSchema.parse(prepared)).toEqual(prepared);
  expect(analysisResultSchema.safeParse({...prepared,maximumMicropoints:9007199254740993}).success).toBe(false);
+ expect(analysisResultSchema.safeParse({...prepared,maximumMicropoints:"invalid",actualMicropoints:"1"}).success).toBe(false);
  expect(analysisResultSchema.safeParse({...prepared,status:"completed"}).success).toBe(false);
  expect(analysisResultSchema.safeParse({...prepared,apply:{}}).success).toBe(false);
  expect(analysisMatches(prepared,{contextKind:"acquisition",contextId:id,requestKey:key})).toBe(true);
  expect(analysisMatches(prepared,{contextKind:"collection",contextId:id,requestKey:key})).toBe(false);
+});
+it("accepts zero-point analysis only on an explicit direct account and rejects a mixed settlement",()=>{
+ const direct={...prepared,billingMode:"usage_only",maximumMicropoints:"0"};
+ expect(analysisResultSchema.parse(direct)).toEqual(direct);
+ const done={...direct,status:"completed",runId:key,sendAvailable:false,actualMicropoints:"0",opinion:{observations:[],suggestions:[],unknowns:["不清晰"]}};
+ expect(analysisResultSchema.parse(done)).toEqual(done);
+ for(const invalid of [{...prepared,maximumMicropoints:"0"},{...prepared,billingMode:"usage_only"},{...direct,billingMode:"platform_points"},{...direct,billingMode:"unverified"},{...done,actualMicropoints:"1"},{...done,actualMicropoints:""}]){
+  expect(analysisResultSchema.safeParse(invalid).success).toBe(false);
+ }
 });
 it("allows only existing single-image selection and exact explicit consent",()=>{
  const body={version:"selected-image-v2",kind:"source",imageId:"image-1",catalogVersion:"1",publicationId:"pub",expectedModeRevision:"0"};

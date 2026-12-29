@@ -141,6 +141,65 @@ func TestImageAnalysisModelReusesItsSmallerAuthorizedAllocationWithoutRepricing(
 	require.Equal(t, aicapability.ImageAnalysisAllocationV1, e.input.Budget.AllocationVersion)
 }
 
+func TestImageAnalysisOwnedBudgetAndDecision(t *testing.T) {
+	m, ctx, in, executor, source := analysisModelFixture(t, false)
+	s := m.snapshots.(testSnapshotReader).snapshot
+	p := s.ExecutionModelProfile
+	p.ClientName = aicapability.ScopedCommandID("um-vision-", "vision", "org", "account", p.ModelID)
+	p.ConnectionID = aicapability.ScopedCommandID("uc-", "account", "org", "account", "version")
+	p.AdapterPolicyVersion, p.VisionSnapshot = aicapability.SharedProductVisionPolicy, p.ModelID
+	p.BillingMode, p.Currency, p.CostPricingVersion = aicapability.ModelUsageOnly, "", ""
+	p.InputMicrosPerMillion, p.OutputMicrosPerMillion, p.OfficialTariff = 0, 0, aicapability.OfficialModelTariff{}
+	p.DirectVisionCurrency, p.DirectVisionMaxCostMicros = "CNY", s.Request.Limits.CostMicros
+	c := agentconfig.StartCommand{Scope: s.Scope, MemberID: s.MemberID, ExpectedModeRevision: s.ExpectedModeRevision, AgentID: s.AgentID, AgentVersion: s.AgentVersion, Request: s.Request, ExecutionModelProfile: p}
+	freeze := func(command agentconfig.StartCommand, points int64) (agentconfig.ImageAnalysisConfiguration, error) {
+		return agentconfig.FreezeAuthorizedImageAnalysis(command, "source", "catalog-image-1", "", "", s.ImageAnalysis.Image, points)
+	}
+	require.True(t, agentconfig.ImageAnalysisProfileAdmissible(p, c.Request.Limits))
+	for _, change := range []func(*agent.Limits){
+		func(l *agent.Limits) { l.Currency = "USD" },
+		func(l *agent.Limits) { l.CostMicros-- },
+		func(l *agent.Limits) { l.Tokens = p.MaximumPromptTokens + p.MaximumCompletionTokens - 1 },
+	} {
+		bad := c
+		change(&bad.Request.Limits)
+		require.False(t, agentconfig.ImageAnalysisProfileAdmissible(p, bad.Request.Limits))
+		_, err := freeze(bad, 0)
+		require.Error(t, err)
+	}
+	_, err := freeze(c, 1)
+	require.Error(t, err)
+	a, err := freeze(c, 0)
+	require.NoError(t, err)
+	require.Zero(t, a.MaximumMicropoints)
+	require.True(t, a.Valid(c))
+	s.ExecutionModelProfile, s.ImageAnalysis = p, &a
+	m.snapshots = testSnapshotReader{s}
+	m.selectProfile = func(context.Context, string) (aicapability.ModelProfile, error) { return p, nil }
+	m.readPoints = func(context.Context, agent.ExecutionIdentity) (int64, error) {
+		t.Fatal("owned execution must not require a wallet")
+		return 0, nil
+	}
+	q, err := m.Quote(ctx, in)
+	require.NoError(t, err)
+	require.True(t, q.UsageOnly)
+	require.Zero(t, q.BudgetMicropoints)
+	require.Zero(t, q.CostMicros)
+	require.Empty(t, q.Currency)
+	in.UpperBound, in.InvocationID = q, uuid.NewString()
+	r, err := m.Decide(ctx, in)
+	require.NoError(t, err)
+	require.Equal(t, agent.ObservedUsage{Known: true, UsageOnly: true, Tokens: 250}, r.Usage)
+	require.NotNil(t, r.Action.DomainProposal)
+	require.Equal(t, 1, source.checks)
+	require.Equal(t, 1, executor.calls)
+	p.CredentialVersion = "different"
+	r, err = m.Decide(ctx, in)
+	require.ErrorIs(t, err, agent.ErrModelNotDispatched)
+	require.Equal(t, agent.ObservedUsage{Known: true, UsageOnly: true}, r.Usage)
+	require.Equal(t, 1, executor.calls)
+}
+
 func TestImageAnalysisModelRequiresAuditedPrereadAndExactBytes(t *testing.T) {
 	for _, scenario := range []string{"missing", "unrecorded", "duplicate", "wrong bytes", "anonymous"} {
 		t.Run(scenario, func(t *testing.T) {

@@ -37,6 +37,14 @@ func NewAnalysisResultValidator(snapshots AnalysisSnapshotReader, runs AnalysisR
 	return &AnalysisResultValidator{snapshots: snapshots, runs: runs, invocations: invocations, sources: sources}, nil
 }
 
+// OwnedAnalysisUsageMatches ties both completion and history to the original
+// authorized account, without pricing the provider bill as a point charge.
+func OwnedAnalysisUsageMatches(p aicapability.ModelProfile, f aicapability.InvocationRecord, observed *agent.ObservedUsage) bool {
+	return f.Operation == aicapability.OperationProductImageAnalysis && p.MatchesDirectVisionReceipt(f) &&
+		observed != nil && observed.Known && observed.UsageOnly && observed.Tokens == int64(f.TotalTokens) &&
+		observed.CostMicros == 0 && observed.Currency == ""
+}
+
 func (v *AnalysisResultValidator) ValidateDomain(ctx context.Context, r agent.Request, p agent.DomainProposal, history []agent.Observation) (agent.Validation, error) {
 	invalid := agent.Validation{PolicyVersion: r.PolicyVersion, Unresolved: []string{"Image analysis result or original execution reference could not be verified."}}
 	if v == nil || ctx == nil || ctx.Err() != nil || r.PolicyVersion != agentconfig.ImageAnalysisPolicyVersion || r.PromptVersion != agentconfig.ImageAnalysisPromptVersion ||
@@ -99,9 +107,16 @@ func (v *AnalysisResultValidator) ValidateDomain(ctx context.Context, r agent.Re
 		fact.Operation != aicapability.OperationProductImageAnalysis || fact.ModelID != result.ModelID || fact.ProviderID != s.ExecutionModelProfile.ProviderID || fact.Currency != s.ExecutionModelProfile.Currency ||
 		fact.PromptVersion != s.ExecutionModelProfile.PromptVersion || fact.PromptKey != s.ExecutionModelProfile.OutputSchemaVersion ||
 		fact.OutputHash != result.ModelOutputSHA256 || fact.Outcome != aicapability.InvocationSucceeded ||
-		!fact.UsageKnown || !fact.EstimatedCostKnown || fact.TotalTokens != fact.PromptTokens+fact.CompletionTokens || fact.PromptTokens < 0 || fact.CompletionTokens < 0 ||
+		!fact.UsageKnown || fact.TotalTokens != fact.PromptTokens+fact.CompletionTokens || fact.PromptTokens < 0 || fact.CompletionTokens < 0 ||
 		last.ObservedUsage.Tokens != int64(fact.TotalTokens) || last.ObservedUsage.CostMicros != fact.EstimatedCostMicros || last.ObservedUsage.Currency != fact.Currency ||
 		fact.OfficialTariff != s.ExecutionModelProfile.OfficialTariff {
+		return invalid, nil
+	}
+	if s.ExecutionModelProfile.BillingMode == aicapability.ModelUsageOnly {
+		if !OwnedAnalysisUsageMatches(s.ExecutionModelProfile, fact, last.ObservedUsage) {
+			return invalid, nil
+		}
+	} else if !fact.EstimatedCostKnown || fact.BillingMode == aicapability.ModelUsageOnly || last.ObservedUsage.UsageOnly {
 		return invalid, nil
 	}
 	return agent.Validation{Valid: true, PolicyVersion: r.PolicyVersion, Unresolved: []string{}}, nil

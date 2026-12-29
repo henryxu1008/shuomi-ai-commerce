@@ -38,6 +38,24 @@ it("explains image-only vision intake, keeps the notes and requires a fresh chec
  expect(request.mock.calls.every(call=>call[1]==="prepare")).toBe(true);
 });
 
+it.each(["usage_only","platform_points"])("explains who pays for %s before confirming a selected image",async BillingMode=>{
+ vi.stubGlobal("crypto",webcrypto);
+ const user=userEvent.setup(),image="https://images.example/red.png";
+ const direct=BillingMode==="usage_only";
+ request.mockResolvedValueOnce({...prepared,quote:{...prepared.quote,BillingMode,...direct?{MaximumCostMicros:0,Currency:""}:{}}});
+ render(<OwnProductIntake scope={scope} member="member" images={[image]} uploaded={new Set([image])} disabled={false} onAdopt={vi.fn()}/>);
+ await user.click(screen.getByRole("button",{name:"开始整理资料"}));
+ await user.type(screen.getByLabelText("给 AI 的商品资料"),notes);
+ await user.selectOptions(screen.getByRole("combobox"),image);
+ await user.click(screen.getByRole("button",{name:"检查生成用量"}));
+ await screen.findByRole("button",{name:"确认生成候选"});
+ const quote=screen.getByText(/最多 2000 tokens/);
+ expect(quote).toHaveTextContent(direct?/企业直接向服务商付费.*不扣 AI 点数/:/按实际用量扣点.*CNY 0.001000/);
+ if(direct)expect(quote).not.toHaveTextContent("模型成本上限");
+ expect(request).toHaveBeenCalledTimes(1);
+ expect(request.mock.calls[0][1]).toBe("prepare");
+});
+
 it("shows a row and field reason without adopting or calling again",async()=>{
  vi.stubGlobal("crypto",webcrypto);
  const user=userEvent.setup();

@@ -14,6 +14,7 @@ import {isAcquisitionUUID} from "@/lib/contracts/product-acquisition";
 import {executionModeViewSchema} from "@/lib/contracts/execution-mode";
 import {useConfigurationRead} from "../agents/agent-configuration-hooks";
 import {ModelServicesLink} from "../account/model-services-link";
+import {visionBillingText} from "../agents/execution-model-summary";
 
 type Props={kind:AnalysisScope["kind"];contextId:string};
 const pendingSchema=z.strictObject({key:z.string().refine(isAcquisitionUUID),uncertain:z.boolean(),followUp:z.enum(["confirm","read"]).optional()});
@@ -31,7 +32,7 @@ function decode(raw:string|null){
 const areas={subject:"主体",framing:"构图",background:"背景",clarity:"清晰度"};
 const observationLabels={possible_issue:"可能有问题",no_obvious_issue:"未发现明显问题",unknown:"无法判断"};
 const suggestionLabels={check:"人工核实",change_image:"考虑更换图片",open_image_workflow:"到原图片流程处理"};
-const reasons:Record<string,string>={MODEL_NOT_READY:"企业多模态模型尚未准入，请由管理员在统一模型配置中处理。",AGENT_NOT_ENABLED:"商品图片智能体未启用。",RUN_PERMISSION_REQUIRED:"当前身份可查看，但没有运行权限。",CONFIGURATION_CHANGED:"图片、模型或配置已变化。原请求保留，请读取当前来源后重新准备。",REVISION_MISMATCH:"执行模式已变化，请重新读取并准备。",FORBIDDEN:"当前身份无权执行此操作。",NOT_FOUND:"暂未找到原请求，请保留编号继续核实。",OUTCOME_UNKNOWN:"结果尚未确认，请核实原请求，不要重新发起检查。"};
+const reasons:Record<string,string>={MODEL_NOT_READY:"请管理员检查企业图片理解模型的配置和使用权限。",AGENT_NOT_ENABLED:"商品图片智能体未启用。",RUN_PERMISSION_REQUIRED:"当前身份可查看，但没有运行权限。",CONFIGURATION_CHANGED:"图片、模型或配置已变化。原请求保留，请读取当前来源后重新准备。",REVISION_MISMATCH:"执行模式已变化，请重新读取并准备。",FORBIDDEN:"当前身份无权执行此操作。",NOT_FOUND:"暂未找到原请求，请保留编号继续核实。",OUTCOME_UNKNOWN:"结果尚未确认，请核实原请求，不要重新发起检查。"};
 function definitePreparationRejection(action:string,error:unknown){
  if(action!=="prepare"||!(error instanceof AnalysisError))return false;
  const statuses:Record<string,number>={INVALID_REQUEST:400,INVALID_AGENT_REQUEST:400,FORBIDDEN:403,CONFIGURATION_CHANGED:409,AGENT_NOT_ENABLED:409,AGENT_DEFINITION_UNAVAILABLE:409,REVISION_MISMATCH:412,PRECONDITION_REQUIRED:428};
@@ -101,6 +102,7 @@ function ScopedAnalysis({scope,storageKey,canRun}:{scope:AnalysisScope;storageKe
  const [historyRetry,retryHistory]=useState(0);
  const [older,setOlder]=useState<{cursor:string;items:AnalysisRecent["items"]}>();
  const result=receipt&&(receipt.history||receipt.value.requestKey===pending?.key)?receipt.value:undefined;
+ const direct=result?.billingMode==="usage_only";
  const [selected,setSelected]=useState(""),[busy,setBusy]=useState(false),[nonce,setNonce]=useState(0);
  const [preview,setPreview]=useState<{key:string;digest:string;url:string}>(),[loadedPreview,setLoadedPreview]=useState(""),[previewFailed,setPreviewFailed]=useState("");
  const active=useRef(true),flight=useRef(false),controller=useRef<AbortController|null>(null);
@@ -231,7 +233,7 @@ function ScopedAnalysis({scope,storageKey,canRun}:{scope:AnalysisScope;storageKe
   finally{flight.current=false;if(alive())setBusy(false)}
  }
  return <Card className="space-y-4 p-4" aria-label="单图只读检查">
-  <div><h3 className="font-semibold">单图只读检查</h3><p className="text-sm text-muted-foreground">检查一张已有图片的主体、构图、背景与清晰度疑点。使用企业统一多模态模型；建议不会改资料、生成或批准图片。</p></div>
+  <div><h3 className="font-semibold">单图只读检查</h3><p className="text-sm text-muted-foreground">默认使用企业图片理解模型检查图片的主体、构图、背景与清晰度。检查不会修改资料、生成或批准图片。</p></div>
   {typeof sourceRead==="string"?<div>
    <p role="alert">{sourceRead}</p>
    <Button variant="outline" disabled={busy} onClick={()=>{setSourceRead(undefined);retrySources(v=>v+1)}}>重新读取图片来源</Button>
@@ -249,15 +251,19 @@ function ScopedAnalysis({scope,storageKey,canRun}:{scope:AnalysisScope;storageKe
   {pending&&<div className="space-y-2 text-sm"><p className="break-all">原请求编号：{pending.key}</p><Button variant="outline" disabled={busy} onClick={()=>void run("read",pending.key)}>核实原请求</Button></div>}
   {result&&<section className="space-y-3" aria-label="原检查结果">
    <p className="break-all">{result.kind==="source"?"来源图":"批准素材"} {result.imageId} · 商品版本 {result.catalogVersion} · {result.width}×{result.height}</p>
-   <p>模型 {result.modelId}{result.status!=="completed"&&result.actualMicropoints!==""?` · 实际 ${formatMicropoints(result.actualMicropoints)} 点`:""}</p>
+   <p>模型 {result.modelId}{!direct&&result.status!=="completed"&&result.actualMicropoints!==""?` · 实际 ${formatMicropoints(result.actualMicropoints)} 点`:""}</p>
+   <p className="text-sm text-muted-foreground">{visionBillingText(result.billingMode)}</p>
    {result.status==="prepared"?result.sendAvailable?<>{previewURL?<Image src={previewURL} alt="即将发送给模型的图片" width={160} height={160} unoptimized className="max-h-40 object-contain" onLoad={()=>setLoadedPreview(previewURL)} onError={()=>setPreviewFailed(previewKey)}/>:null}
     {previewFailed===previewKey?<p role="status">无法核对这张图片，请重新核对后再发送。</p>:null}
-    <Button disabled={!canConfirm||busy} onClick={()=>void run("confirm")}>发送所选图片并检查</Button></>:<p>这次准备已失效，请重新核对图片。</p>:result.status==="unknown"?<p role="status">结果尚未确认；保留原请求和原占用，仅查询原结果。</p>:result.status==="not_sent"?<p>已确认未发送，实际用量为零；原请求不会自动重试。</p>:result.status==="failed"?<p>检查未完成可展示结果；已确认用量仍按原账本结算，不自动重试。</p>:<>
+    <Button disabled={!canConfirm||busy} onClick={()=>void run("confirm")}>发送所选图片并检查</Button></>:<p>这次准备已失效，请重新核对图片。</p>:result.status==="unknown"?
+    <p role="status">{direct?"结果尚未确认，请核实原请求。费用以服务商账单为准。":"结果尚未确认；保留原请求和原占用，仅查询原结果。"}</p>:result.status==="not_sent"?
+    <p>已确认未发送，实际用量为零。原请求不会自动重试。</p>:result.status==="failed"?
+    <p>{direct?"检查未完成，费用以服务商账单为准。原请求不会自动重试。":"检查未完成可展示结果；已确认用量仍按原账本结算，不自动重试。"}</p>:<>
     <h4 className="font-medium">只读建议</h4>
     {result.opinion?.observations.map((v,i)=><p key={`o${i}`}>{areas[v.area]} · {observationLabels[v.status]}：{v.reason}</p>)}
     {result.opinion?.suggestions.map((v,i)=><p key={`s${i}`}>{areas[v.area]} · {suggestionLabels[v.action]}：{v.reason}</p>)}
     {result.opinion?.unknowns.map((v,i)=><p key={`u${i}`}>{v}</p>)}
-    {result.actualMicropoints!==""?<details className="text-xs text-muted-foreground"><summary>查看原检查用量记录</summary><p>实际 {formatMicropoints(result.actualMicropoints)} 点</p></details>:null}
+    {!direct&&result.actualMicropoints!==""?<details className="text-xs text-muted-foreground"><summary>查看原检查用量记录</summary><p>实际 {formatMicropoints(result.actualMicropoints)} 点</p></details>:null}
    </>}
   </section>}
   <section className="space-y-2" aria-label="图片检查历史">

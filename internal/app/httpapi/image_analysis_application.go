@@ -184,16 +184,19 @@ func (a *imageAnalysisApplication) runtime(approved bool) (*einoruntime.Runtime,
 	if err != nil {
 		return nil, err
 	}
-	executor := &governed.Executor{Ledger: a.parent.config.Ledger, Logger: a.parent.config.TextLogger, Admission: a.parent.textAdmission, Resolve: routes.Resolve, BaseTransport: a.parent.config.TextTransport, PresetVisionTransport: a.parent.config.PlatformChannels.PresetVisionTransport(), Authorize: func(ctx context.Context, in aicapability.TextInputIdentity) error {
-		i, e := a.parent.freshIdentity(ctx)
-		if e != nil {
-			return e
-		}
-		if i.TenantID != in.OrganizationID || i.UserID != in.ActorID || i.EffectiveMemberID != in.MemberID {
-			return agent.ErrUnavailable
-		}
-		return nil
-	}}
+	executor := &governed.Executor{Ledger: a.parent.config.Ledger, Logger: a.parent.config.TextLogger, Admission: a.parent.textAdmission, Resolve: routes.Resolve, BaseTransport: a.parent.config.TextTransport,
+		PresetVisionTransport: a.parent.config.PlatformChannels.PresetVisionTransport(), OwnedPresetTransport: a.parent.config.PlatformChannels.OwnedPresetTransport(),
+		AuthorizeInvocation: a.parent.AuthorizeModelInvocation,
+		Authorize: func(ctx context.Context, in aicapability.TextInputIdentity) error {
+			i, e := a.parent.freshIdentity(ctx)
+			if e != nil {
+				return e
+			}
+			if in.Operation != aicapability.OperationProductImageAnalysis || i.TenantID != in.OrganizationID || i.UserID != in.ActorID || i.EffectiveMemberID != in.MemberID {
+				return agent.ErrUnavailable
+			}
+			return nil
+		}}
 	m, err := model.NewImageAnalysisModel(executor, a.parent.configuration, a.profile, d.AllowedTools, a.parent.freshIdentity, a.sources,
 		func(ctx context.Context, identity agent.ExecutionIdentity) (int64, error) {
 			points, err := a.parent.availableAgentModelPoints(ctx, identity)

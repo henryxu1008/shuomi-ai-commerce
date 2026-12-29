@@ -56,3 +56,51 @@ func TestSharedChatVisionIsExplicitSingleImageUsageOnly(t *testing.T) {
 		require.Error(t, err)
 	}
 }
+
+func TestOwnedProductVisionOnlyForQualifiedSingleImage(t *testing.T) {
+	for _, op := range []Operation{OperationProductImageAnalysis, OperationOwnProductIntake} {
+		in := singleImageQuoteInput(t, nil)
+		in.Operation = op
+		p := &in.Profile
+		p.AdapterPolicyVersion = SharedProductVisionPolicy
+		p.ClientName = ScopedCommandID("um-vision-", "chat", "org", "acct", "future")
+		p.ConnectionID = ScopedCommandID("uc-", "acct", "org", "acct", "version")
+		p.EndpointIdentityDigest = in.Image.SelectionDigest
+		p.ModelID, p.VisionSnapshot = "future", "future-version"
+		p.BillingMode, p.OfficialTariff = ModelUsageOnly, OfficialModelTariff{}
+		p.Currency, p.CostPricingVersion = "", ""
+		p.InputMicrosPerMillion, p.OutputMicrosPerMillion, p.ImagePromptTokenEstimate = 0, 0, 0
+		p.MaximumPromptTokens, p.MaximumCompletionTokens = 8192, 256
+		p.PromptVersion, p.OutputSchemaVersion = ImageAnalysisPrompt, ImageAnalysisResult
+		if op == OperationOwnProductIntake {
+			p.PromptVersion, p.OutputSchemaVersion = OwnIntakeImagePrompt, OwnIntakeImageResult
+		}
+		p.DirectVisionCurrency, p.DirectVisionMaxCostMicros = "CNY", 90000
+		q, err := QuoteText(in)
+		require.NoError(t, err)
+		require.Equal(t, ModelUsageOnly, q.BillingMode)
+		require.Positive(t, q.MaximumTokens)
+		require.Empty(t, q.Currency)
+		require.Zero(t, q.MaximumCostMicros)
+		require.Zero(t, q.EffectiveBudget.MaximumMicropoints)
+		require.True(t, p.OwnedProductVisionWithin("CNY", 90000))
+		require.False(t, p.OwnedProductVisionWithin("USD", 90000))
+		require.False(t, p.OwnedProductVisionWithin("CNY", 89999))
+		for _, mutate := range []func(*TextInputIdentity){
+			func(x *TextInputIdentity) { x.Image = nil },
+			func(x *TextInputIdentity) { x.AgentRunID = "" },
+			func(x *TextInputIdentity) { x.Operation = OperationAIWorkbenchChatImages },
+			func(x *TextInputIdentity) { x.Profile.DirectVisionMaxCostMicros = 0 },
+			func(x *TextInputIdentity) { x.Profile.Currency = "CNY" },
+			func(x *TextInputIdentity) { x.Budget.PointsRemaining = 1 },
+			func(x *TextInputIdentity) {
+				x.Profile.ClientName = ScopedCommandID("vision-", "chat", "org", "acct", "future")
+			},
+		} {
+			bad := in
+			mutate(&bad)
+			_, err := QuoteText(bad)
+			require.Error(t, err)
+		}
+	}
+}

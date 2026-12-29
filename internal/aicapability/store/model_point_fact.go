@@ -180,6 +180,7 @@ func (r *GormInvocationRecorder) ReadModelPurposeInvocations(ctx context.Context
 		aicapability.OperationAIWorkbenchChatPlan,
 		aicapability.OperationCommerceGoalDecision,
 		aicapability.OperationAIWorkbenchChatIntent,
+		aicapability.OperationProductImageAnalysis,
 		aicapability.OperationOwnProductIntake,
 		aicapability.OperationAIWorkbenchSkillAuthoring,
 		aicapability.OperationAIWorkbenchProjectPlan,

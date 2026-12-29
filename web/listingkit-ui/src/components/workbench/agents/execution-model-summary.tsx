@@ -6,6 +6,10 @@ export function executionBillingText(mode: ExecutionModel["billingMode"]) {
     : "平台模型 · 使用当前企业的 AI 点数";
 }
 
+export function visionBillingText(mode: ExecutionModel["billingMode"] | undefined) {
+  return mode === "usage_only" ? executionBillingText(mode) : "平台模型 · 按实际用量扣点";
+}
+
 export function ExecutionModelSummary({ model }: { model: ExecutionModel }) {
   return (
     <span className="block min-w-0 text-sm">

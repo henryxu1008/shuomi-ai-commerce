@@ -26,7 +26,7 @@ const text = z
   .max(512)
   .refine((v) => !/[\u0000-\u001f\u007f-\u009f]/.test(v));
 const chatPurpose = z.enum(["chat_reply", "chat_planning", "commerce_goal"]);
-const modelPurpose = z.enum([...chatPurpose.options, "chat_intent", "chat_images", "own_product_intake", "skill_authoring", "project_planning"]);
+const modelPurpose = z.enum([...chatPurpose.options, "chat_intent", "chat_images", "product_image_analysis", "own_product_intake", "skill_authoring", "project_planning"]);
 const event = z
   .object({
     event_id: id,

@@ -136,6 +136,7 @@ export const usagePurposes = {
   chat_planning: "聊天规划",
   commerce_goal: "经营任务",
   chat_images: "图片提问",
+  product_image_analysis: "商品图片分析",
   own_product_intake: "自有商品录入",
   skill_authoring: "创建技能",
   project_planning: "生成项目计划",

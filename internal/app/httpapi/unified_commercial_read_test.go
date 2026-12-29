@@ -261,6 +261,8 @@ func TestUsageInvocationPurposeUsesRecordedOperation(t *testing.T) {
 		purpose   string
 	}{
 		{operation: aicapability.OperationAIWorkbenchChatPlan}, // No frozen protocol to identify the type of Chat call.
+		{operation: aicapability.OperationProductImageAnalysis, purpose: "product_image_analysis"},
+		{operation: aicapability.OperationProductImageAnalysis, taskID: "bound-task"},
 		{operation: aicapability.OperationOwnProductIntake, purpose: "own_product_intake"},
 		{operation: aicapability.OperationOwnProductIntake, taskID: "bound-task"},
 		{operation: aicapability.OperationProductContentDecision},

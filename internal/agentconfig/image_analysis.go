@@ -41,11 +41,23 @@ func ImageAnalysisBinding(b agent.Binding) bool {
 // The deployment descriptor bounds the consumer, never selects a second
 // current model or supplies the customer tariff. Execution uses shared current.
 func ImageAnalysisProfileAdmissible(p aicapability.ModelProfile, ceiling agent.Limits) bool {
-	cost, err := p.MaximumCost()
 	return aicapability.SingleImageProfileShape(p) && p.PromptVersion == ImageAnalysisPromptVersion && p.OutputSchemaVersion == ImageAnalysisResultVersion &&
-		ceiling.Valid() && ceiling.ModelCalls >= 1 && ceiling.Steps >= 4 && ceiling.Currency == p.Currency && err == nil &&
+		ceiling.Valid() && ceiling.ModelCalls >= 1 && ceiling.Steps >= 4 &&
 		p.MaximumPromptTokens > aicapability.SingleImagePromptEstimate(p)+1024 &&
-		(p.OfficialSingleImageAnalysisShape() || cost <= ceiling.CostMicros && p.MaximumPromptTokens+p.MaximumCompletionTokens <= ceiling.Tokens)
+		imageAnalysisFits(p, ceiling, p.OfficialSingleImageAnalysisShape())
+}
+
+// An enterprise key pays the provider directly. The frozen whole-request
+// estimate must still fit the same task ceiling before any image can be sent.
+func imageAnalysisFits(p aicapability.ModelProfile, limits agent.Limits, dynamic bool) bool {
+	if !dynamic && p.MaximumPromptTokens+p.MaximumCompletionTokens > limits.Tokens {
+		return false
+	}
+	if p.BillingMode == aicapability.ModelUsageOnly {
+		return !dynamic && p.OwnedProductVisionWithin(limits.Currency, limits.CostMicros)
+	}
+	cost, err := p.MaximumCost()
+	return err == nil && limits.Currency == p.Currency && (dynamic || cost <= limits.CostMicros)
 }
 
 func imageAnalysisHash(v any) string {
@@ -67,8 +79,7 @@ func freezeImageAnalysis(c StartCommand, kind, imageID, inventoryDigest, applyRe
 		!c.Request.ContextSnapshotRef.Absent() || !c.Request.ConfigurationSnapshotRef.Absent() || !c.Request.ModeSnapshotRef.Absent() && !c.Request.ModeSnapshotRef.Valid() || !agent.ValidGoalSummary(c.Request.GoalSummary) || c.Request.ManualReviewOnly ||
 		!c.Request.ContentSelection.Absent() || !c.Request.SkillVersionRef.Absent() || !c.Request.ValidContentSelection() ||
 		!aicapability.SingleImageProfile(c.ExecutionModelProfile) || c.ExecutionModelProfile.PromptVersion != ImageAnalysisPromptVersion || c.ExecutionModelProfile.OutputSchemaVersion != ImageAnalysisResultVersion ||
-		!c.Request.Limits.Valid() || c.Request.Limits.ModelCalls != 1 || c.Request.Limits.Currency != c.ExecutionModelProfile.Currency ||
-		!dynamic && c.Request.Limits.Tokens < c.ExecutionModelProfile.MaximumPromptTokens+c.ExecutionModelProfile.MaximumCompletionTokens ||
+		!c.Request.Limits.Valid() || c.Request.Limits.ModelCalls != 1 || !imageAnalysisFits(c.ExecutionModelProfile, c.Request.Limits, dynamic) ||
 		!agent.ValidID(imageID) || applyReceiptID != "" && !agent.ValidID(applyReceiptID) {
 		return invalid()
 	}
@@ -89,8 +100,7 @@ func freezeImageAnalysis(c StartCommand, kind, imageID, inventoryDigest, applyRe
 	} else {
 		return invalid()
 	}
-	maximumCost, err := c.ExecutionModelProfile.MaximumCost()
-	if err != nil || !dynamic && maximumCost > c.Request.Limits.CostMicros || c.Request.Limits.Steps < steps ||
+	if c.Request.Limits.Steps < steps ||
 		c.ExecutionModelProfile.MaximumPromptTokens <= aicapability.SingleImagePromptEstimate(c.ExecutionModelProfile)+1024 {
 		return invalid()
 	}
@@ -104,12 +114,20 @@ func freezeImageAnalysis(c StartCommand, kind, imageID, inventoryDigest, applyRe
 	// Before a Run exists, freeze the already-admitted profile ceiling. The real
 	// Run owner generates its ID later; its exact invocation quote must fit this
 	// ceiling and the same frozen profile. No placeholder Run or provider fact.
-	maximum, err := c.ExecutionModelProfile.OfficialTariff.ReserveTextMicropoints(c.ExecutionModelProfile.MaximumPromptTokens, c.ExecutionModelProfile.MaximumCompletionTokens)
-	if err != nil {
-		return invalid()
-	}
-	if dynamic && maximumMicropoints > 0 {
-		maximum = min(maximum, maximumMicropoints)
+	var maximum int64
+	if c.ExecutionModelProfile.BillingMode == aicapability.ModelUsageOnly {
+		if schema != ImageAnalysisAuthorizedSchema || maximumMicropoints != 0 {
+			return invalid()
+		}
+	} else {
+		var err error
+		maximum, err = c.ExecutionModelProfile.OfficialTariff.ReserveTextMicropoints(c.ExecutionModelProfile.MaximumPromptTokens, c.ExecutionModelProfile.MaximumCompletionTokens)
+		if err != nil {
+			return invalid()
+		}
+		if dynamic && maximumMicropoints > 0 {
+			maximum = min(maximum, maximumMicropoints)
+		}
 	}
 	a := ImageAnalysisConfiguration{Schema: schema, ExecutionID: ImageAnalysisAgentID, ExecutionVersion: ImageAnalysisVersion, Kind: kind, ImageID: imageID, InventoryDigest: inventoryDigest, ApplyReceiptID: applyReceiptID, Image: image, MaximumMicropoints: maximum}
 	profileDigest, _ := c.ExecutionModelProfile.Digest()

@@ -52,6 +52,16 @@ func TestOwnIntakeHTTPAndIsolatedBrowser(t *testing.T) {
 	testProductAgentOwners(t, "own intake")
 }
 
+func TestOwnedIntakeHTTPDirectBillingAndReplay(t *testing.T) {
+	testProductAgentOwners(t, "own intake", "owned intake")
+}
+
+func testOwnedIntakeThroughOwners(t *testing.T, f *acquisitionHTTPFixture, parent *productAgentApplication, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, calls *atomic.Int32) {
+	t.Helper()
+	configureOwnedProductVisionFixture(t, f, parent, calls, aicapability.OperationOwnProductIntake, ownIntakeFixtureCandidate)
+	testOwnIntakeThroughOwners(t, f, parent, deps, permissions, calls, nil)
+}
+
 func configureOwnIntakeFixture(t *testing.T, settings *ProductAgentDependencies, calls *atomic.Int32) func(int64) error {
 	t.Helper()
 	ctx, now := context.Background(), time.Now().UTC()
@@ -232,7 +242,7 @@ func testOwnIntakeThroughOwners(t *testing.T, f *acquisitionHTTPFixture, parent 
 	}))
 	defer server.Close()
 
-	if os.Getenv("OWN_INTAKE_BROWSER") == "1" {
+	if publishFX != nil && os.Getenv("OWN_INTAKE_BROWSER") == "1" {
 		runOwnIntakeBrowser(t, server.URL)
 		wantCalls, wantProducts := 1, 1
 		if os.Getenv("OWN_INTAKE_BROWSER_PRESAVE") == "1" {
@@ -289,10 +299,16 @@ func testOwnIntakeThroughOwners(t *testing.T, f *acquisitionHTTPFixture, parent 
 	require.NoError(t, json.Unmarshal(call("POST", ownIntakeBase+"/prepare", key, body, 200), &recovered))
 	require.Equal(t, prepared, recovered, "missing Run recovery uses the same prepared snapshot and quote")
 	require.Zero(t, calls.Load())
-	require.Equal(t, "CNY", prepared.Quote.Currency)
-	require.LessOrEqual(t, prepared.Quote.MaximumTokens, int64(28_000))
-	require.Equal(t, int64(6*(prepared.Quote.MaximumTokens-4_000)+36*4_000), prepared.Quote.MaximumCostMicros)
-	require.LessOrEqual(t, prepared.Quote.MaximumCostMicros, int64(288_000))
+	if publishFX == nil {
+		require.Equal(t, aicapability.ModelUsageOnly, prepared.Quote.BillingMode)
+		require.Empty(t, prepared.Quote.Currency)
+		require.Zero(t, prepared.Quote.MaximumCostMicros)
+	} else {
+		require.Equal(t, "CNY", prepared.Quote.Currency)
+		require.LessOrEqual(t, prepared.Quote.MaximumTokens, int64(28_000))
+		require.Equal(t, int64(6*(prepared.Quote.MaximumTokens-4_000)+36*4_000), prepared.Quote.MaximumCostMicros)
+		require.LessOrEqual(t, prepared.Quote.MaximumCostMicros, int64(288_000))
+	}
 	confirmation := ownIntakeConfirm{ownIntakeBody: body, Ref: prepared.Ref, QuoteDigest: prepared.Quote.InputHash}
 	confirmation.Notes += "\n变更"
 	call("POST", ownIntakeBase+"/"+key+"/confirm", key, confirmation, 409)
@@ -315,6 +331,17 @@ func testOwnIntakeThroughOwners(t *testing.T, f *acquisitionHTTPFixture, parent 
 	var count int64
 	require.NoError(t, f.owner.Table("product_collection_items").Count(&count).Error)
 	require.Zero(t, count, "generation alone never saves a product")
+	if publishFX == nil {
+		var costs []struct {
+			BillingMode string
+			TotalTokens int64
+		}
+		require.NoError(t, f.owner.Table("ai_invocations").Select("billing_mode, total_tokens").Where("operation = ?", aicapability.OperationOwnProductIntake).Scan(&costs).Error)
+		require.Len(t, costs, 1)
+		require.Equal(t, string(aicapability.ModelUsageOnly), costs[0].BillingMode)
+		require.EqualValues(t, 35, costs[0].TotalTokens)
+		return
+	}
 	textBody := body
 	textBody.ImageNumber, textBody.ImageURL = 0, ""
 	textKey := uuid.NewString()
