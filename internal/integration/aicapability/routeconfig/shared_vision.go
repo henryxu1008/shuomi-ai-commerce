@@ -232,6 +232,18 @@ func (a admittedAbility) visionFor(org string, anchor Definition, op ai.Operatio
 			return q
 		}
 	}
+	minimum := int64(16)
+	if p.ProviderID == "bailian" {
+		minimum += ai.BailianPlainChatVerificationOutputTolerance
+	}
+	if op == ai.OperationAIWorkbenchChatImages {
+		// Reject an unusable context before offering either billing source.
+		cost, e := p.CostFor(ai.SharedChatVisionMinimumPrompt, minimum)
+		points, pe := price.ReserveTextMicropoints(ai.SharedChatVisionMinimumPrompt, minimum)
+		if e != nil || pe != nil || !limits.Covers(cost, points) {
+			return q
+		}
+	}
 	if op != ai.OperationAIWorkbenchChatImages {
 		p.BillingMode = ai.ModelPlatformPoints
 		cost, e := p.MaximumCost()
@@ -243,13 +255,9 @@ func (a admittedAbility) visionFor(org string, anchor Definition, op ai.Operatio
 	if a.Owner == org {
 		// A usage-only invocation cannot carry any point tariff. Reduce the
 		// token envelope until the entire possible call fits the Chat cap.
-		minimum := int64(16)
-		if p.ProviderID == "bailian" {
-			minimum += ai.BailianPlainChatVerificationOutputTolerance
-		}
 		// Preserve the original prompt envelope whenever the minimum answer
 		// fits. Otherwise shrink the accepted input too, never the spend cap.
-		for p.MaximumPromptTokens > 4096 {
+		for p.MaximumPromptTokens > ai.SharedChatVisionMinimumPrompt {
 			cost, e := p.CostFor(p.MaximumPromptTokens, minimum)
 			points, pe := price.ReserveTextMicropoints(p.MaximumPromptTokens, minimum)
 			if e != nil || pe != nil {
@@ -258,7 +266,7 @@ func (a admittedAbility) visionFor(org string, anchor Definition, op ai.Operatio
 			if limits.Covers(cost, points) {
 				break
 			}
-			p.MaximumPromptTokens = max(4096, p.MaximumPromptTokens/2)
+			p.MaximumPromptTokens = max(ai.SharedChatVisionMinimumPrompt, p.MaximumPromptTokens/2)
 		}
 		for {
 			cost, e := p.MaximumCost()

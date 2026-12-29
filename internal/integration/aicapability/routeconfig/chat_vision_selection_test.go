@@ -2,6 +2,7 @@ package routeconfiguration
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,6 +36,12 @@ func TestChatVisionQualificationBindsScopeAndPayer(t *testing.T) {
 	require.False(t, a.chatVision("other", anchor, fx, now).Ready)
 	require.False(t, a.chatVision("org", anchor, nil, now).Ready)
 	verifyVisionSelection(t, q, a.Target.meta)
+	tooSmall := a
+	tooSmall.Rate.EnterpriseMaxInput = 4096
+	require.False(t, tooSmall.chatVision("org", anchor, fx, now).Ready)
+	tooSmall = a
+	tooSmall.Rate.Input = 10000000
+	require.False(t, tooSmall.chatVision("org", anchor, fx, now).Ready)
 	for _, op := range []ai.Operation{ai.OperationProductImageAnalysis, ai.OperationOwnProductIntake} {
 		product := anchor
 		product.Scope.Capability = string(op)
@@ -75,9 +82,14 @@ func TestChatVisionQualificationBindsScopeAndPayer(t *testing.T) {
 	costly := a
 	costly.Rate.Input, costly.Rate.Output, costly.Rate.EnterpriseMaxInput = 10000000, 50000000, 16384
 	fitted := costly.chatVision("org", anchor, fx, now)
+	require.False(t, fitted.Ready, "insufficient budget for a complete, small image question")
+	usable := anchor
+	usable.MaximumCostMicros = 61440
+	fitted = costly.chatVision("org", usable, fx, now)
 	require.True(t, fitted.Ready)
-	require.Less(t, fitted.Text.MaximumPromptTokens, int64(16384))
-	require.LessOrEqual(t, fitted.Text.MaximumPromptTokens*10+fitted.Text.MaximumCompletionTokens*50, anchor.MaximumCostMicros)
+	verifyFitsRealQuestion(t, *fitted.Text)
+	require.Equal(t, ai.SharedChatVisionMinimumPrompt, fitted.Text.MaximumPromptTokens)
+	require.LessOrEqual(t, fitted.Text.MaximumPromptTokens*10+fitted.Text.MaximumCompletionTokens*50, usable.MaximumCostMicros)
 	tight := anchor
 	tight.MaximumCostMicros = 30000
 	require.False(t, costly.chatVision("org", tight, fx, now).Ready)
@@ -305,4 +317,19 @@ func TestSharedVisionUsesProbeTransportWithoutChangingTextGrant(t *testing.T) {
 	require.Nil(t, channels.OwnedPresetTransport())
 	p.cfg.UnifiedText = false
 	require.Nil(t, channels.PresetVisionTransport())
+}
+
+func verifyFitsRealQuestion(t *testing.T, p ai.ModelProfile) {
+	t.Helper()
+	id := strings.Repeat("x", 128)
+	q, e := ai.QuoteText(ai.TextInputIdentity{
+		OrganizationID: id, ActorID: id, MemberID: id, Profile: p,
+		Operation: ai.OperationAIWorkbenchChatImages, System: ai.ChatImageQuestionSystem, Prompt: "这张图片里有什么？",
+		Images:     []ai.SingleImageInput{{SelectionDigest: strings.Repeat("a", 64), ContentSHA256: strings.Repeat("b", 64), MediaType: "image/jpeg", Width: 256, Height: 256, ByteLength: 8192}},
+		Budget:     ai.TextBudgetRequest{AllocationVersion: ai.ChatImageAllocationV1, TokensRemaining: 12000, ModelCallsRemaining: 1},
+		TaskBudget: ai.TextTaskBudget{Tokens: 12000, ModelCalls: 1},
+	})
+	require.NoError(t, e)
+	require.Positive(t, q.EffectiveBudget.OutputTokens)
+	require.LessOrEqual(t, q.EffectiveBudget.ContextInputTokens, p.MaximumPromptTokens)
 }
