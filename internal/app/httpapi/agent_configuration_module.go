@@ -50,6 +50,7 @@ type productAgentCatalog struct {
 	contentOnly, ownProductAnalysis, ownedResearchSelection, ownedTitleOptimization bool
 	imageOrganization                                                               string
 	restrictedArtwork                                                               bool
+	managedIntake                                                                   bool
 }
 
 func productImageRegistration() commercetool.AgentDefinition {
@@ -86,7 +87,7 @@ func (catalog productAgentCatalog) ReadCatalog(ctx context.Context) ([]agentconf
 			case agentconfig.ResearchAgentID, agentconfig.SelectionAgentID:
 				return !catalog.ownedResearchSelection
 			case agentconfig.OwnIntakeAgentID:
-				return !catalog.ownProductAnalysis
+				return !catalog.ownProductAnalysis && !(images && catalog.managedIntake)
 			default:
 				return true
 			}
@@ -130,6 +131,7 @@ func buildAgentConfigurationModule(ctx context.Context, db *gorm.DB, resolver or
 	}
 	if contentImageOnly && imageRuntime != nil && slices.Contains(runtime.config.AllowedOrganizationIDs, imageRuntime.restrictedOrganization) {
 		catalog.imageOrganization = imageRuntime.restrictedOrganization
+		catalog.managedIntake = runtime.ownIntake != nil && runtime.config.managedProductVision(catalog.imageOrganization)
 		catalog.restrictedArtwork = imageRuntime.restrictedArtworkReady(runtime.config.AllowedOrganizationIDs)
 	}
 	h := &confighttp.Handler{Repository: repo, ModeRepository: repo, Catalog: catalog, Bind: (productReviewCapabilityBinder{now: time.Now}).Bind}
@@ -179,7 +181,10 @@ func buildAgentConfigurationModule(ctx context.Context, db *gorm.DB, resolver or
 	h.Capabilities = func(ctx context.Context, entry agentconfig.CatalogEntry) []agentconfig.Capability {
 		if entry.Definition.ID == agentconfig.OwnIntakeAgentID {
 			capability := agentconfig.Capability{ID: "text.generate", Support: "REQUIRED", Readiness: "NEEDS_CONFIGURATION", Reason: "需要配置自有商品整理模型", ObservedAt: time.Now().UTC()}
-			if runtime != nil && runtime.ownProductAnalysis != nil {
+			if catalog.managedIntake {
+				capability.Reason = "请在企业默认模型中设置可用的图片理解模型"
+			}
+			if runtime != nil && runtime.ownProductAnalysis != nil && !catalog.managedIntake {
 				if id, ok := authidentity.AuthenticatedIdentityFromContext(ctx); ok {
 					if !authz.AllowedOrganization(ctx, auth, id.UserID, id.EffectiveOrganizationID, id.Roles, authz.PermissionWorkbenchCollectionManage) {
 						capability.Readiness, capability.Reason = "REQUIRES_AUTHORIZATION", "当前成员需要自有商品写入权限"

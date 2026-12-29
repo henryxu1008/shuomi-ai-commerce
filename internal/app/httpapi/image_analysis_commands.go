@@ -6,6 +6,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	imageapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
@@ -207,28 +208,29 @@ func (a *imageAnalysisApplication) prepare(ctx context.Context, kind, id, key st
 }
 
 type imageAnalysisResultDTO struct {
-	ContextKind         string                    `json:"contextKind"`
-	ContextID           string                    `json:"contextId"`
-	RequestKey          string                    `json:"requestKey"`
-	CatalogVersion      string                    `json:"catalogVersion"`
-	PublicationID       string                    `json:"publicationId"`
-	UnitVersion         string                    `json:"unitVersion"`
-	Status              string                    `json:"status"`
-	StopReason          string                    `json:"stopReason"`
-	RunID               string                    `json:"runId"`
-	Kind                string                    `json:"kind"`
-	ImageID             string                    `json:"imageId"`
-	ModelID             string                    `json:"modelId"`
-	PreparationID       string                    `json:"preparationId"`
-	ConfigurationDigest string                    `json:"configurationDigest"`
-	SendAvailable       bool                      `json:"sendAvailable"`
-	SelectionDigest     string                    `json:"selectionDigest"`
-	ContentSHA256       string                    `json:"contentSha256"`
-	MaximumMicropoints  string                    `json:"maximumMicropoints"`
-	ActualMicropoints   string                    `json:"actualMicropoints"`
-	Width               int                       `json:"width"`
-	Height              int                       `json:"height"`
-	Opinion             *asset.ImageVisualOpinion `json:"opinion,omitempty"`
+	ContextKind         string                        `json:"contextKind"`
+	ContextID           string                        `json:"contextId"`
+	RequestKey          string                        `json:"requestKey"`
+	CatalogVersion      string                        `json:"catalogVersion"`
+	PublicationID       string                        `json:"publicationId"`
+	UnitVersion         string                        `json:"unitVersion"`
+	BillingMode         aicapability.ModelBillingMode `json:"billingMode,omitempty"`
+	Status              string                        `json:"status"`
+	StopReason          string                        `json:"stopReason"`
+	RunID               string                        `json:"runId"`
+	Kind                string                        `json:"kind"`
+	ImageID             string                        `json:"imageId"`
+	ModelID             string                        `json:"modelId"`
+	PreparationID       string                        `json:"preparationId"`
+	ConfigurationDigest string                        `json:"configurationDigest"`
+	SendAvailable       bool                          `json:"sendAvailable"`
+	SelectionDigest     string                        `json:"selectionDigest"`
+	ContentSHA256       string                        `json:"contentSha256"`
+	MaximumMicropoints  string                        `json:"maximumMicropoints"`
+	ActualMicropoints   string                        `json:"actualMicropoints"`
+	Width               int                           `json:"width"`
+	Height              int                           `json:"height"`
+	Opinion             *asset.ImageVisualOpinion     `json:"opinion,omitempty"`
 }
 
 // History is strictly original snapshot/Run/native fact readback. It never
@@ -240,6 +242,10 @@ func (a *imageAnalysisApplication) result(ctx context.Context, s agentconfig.Sna
 	}
 	b := s.Request.Binding
 	out := imageAnalysisResultDTO{ContextKind: b.ContextKind, ContextID: b.ContextID, RequestKey: s.Request.Key, CatalogVersion: b.CatalogVersion, PublicationID: b.PublicationID, UnitVersion: aicapability.AIPointMicrounitV1, Status: "prepared", Kind: v.Kind, ImageID: v.ImageID, ModelID: s.ExecutionModelProfile.ModelID, PreparationID: s.ID, ConfigurationDigest: s.Digest, SendAvailable: v.Schema == agentconfig.ImageAnalysisAuthorizedSchema, SelectionDigest: v.Image.SelectionDigest, ContentSHA256: v.Image.ContentSHA256, MaximumMicropoints: strconv.FormatInt(v.MaximumMicropoints, 10), Width: v.Image.Width, Height: v.Image.Height}
+	owned := s.ExecutionModelProfile.BillingMode == aicapability.ModelUsageOnly
+	if owned {
+		out.BillingMode = aicapability.ModelUsageOnly
+	}
 	r, found, err := a.parent.store.Lookup(ctx, s.Scope, b, s.Request.Key)
 	if err != nil || !found {
 		return out, err
@@ -260,6 +266,13 @@ func (a *imageAnalysisApplication) result(ctx context.Context, s agentconfig.Sna
 	var observed *agent.ObservedUsage
 	for _, h := range r.State.History {
 		if h.InvocationID != "" {
+			// An owned call rejected at the final gate may have no ledger row.
+			// Only an explicit, settled no-send from this Run proves that case.
+			if owned && h.NotDispatched && r.State.StopReason == agent.StopDependency && h.ObservedUsage != nil &&
+				*h.ObservedUsage == (agent.ObservedUsage{Known: true, UsageOnly: true}) {
+				out.Status, out.ActualMicropoints = "not_sent", "0"
+				return out, nil
+			}
 			invocation = h.InvocationID
 			observed = h.ObservedUsage
 		}
@@ -273,13 +286,19 @@ func (a *imageAnalysisApplication) result(ctx context.Context, s agentconfig.Sna
 	if err != nil {
 		return out, err
 	}
-	if fact.AgentRunID != r.State.RunID || fact.UserID != s.Scope.ActorID || fact.MemberID != s.MemberID || fact.Operation != aicapability.OperationProductImageAnalysis {
+	if fact.InvocationID != invocation || fact.TenantID != s.Scope.OrganizationID || fact.AgentRunID != r.State.RunID || fact.UserID != s.Scope.ActorID || fact.MemberID != s.MemberID || fact.Operation != aicapability.OperationProductImageAnalysis ||
+		owned != (fact.BillingMode == aicapability.ModelUsageOnly) {
 		return out, agent.ErrConflict
 	}
 	if fact.Outcome == aicapability.InvocationDispatched || !fact.UsageKnown {
 		return out, nil
 	}
-	if fact.BillableUsage != nil {
+	if owned {
+		if !imageapp.OwnedAnalysisUsageMatches(s.ExecutionModelProfile, fact, observed) {
+			return out, agent.ErrConflict
+		}
+		out.ActualMicropoints = "0"
+	} else if fact.BillableUsage != nil {
 		actual, e := fact.OfficialTariff.SettlementMicropoints(*fact.BillableUsage)
 		if e != nil {
 			return out, e

@@ -38,7 +38,7 @@ it("labels owned model timestamps as UTC and uses the same time format as deduct
   expect(owned.getByRole("columnheader",{name:"时间（UTC）"})).toBeVisible();
   expect(within(row).getByText("2026-11-18 08:06:35")).toHaveAttribute("datetime",timestamp);
 });
-it("shows the original Chat purpose per owned invocation without guessing from the selected model", async () => {
+it("shows Chat and product vision purposes per owned invocation without guessing from the selected model", async () => {
   const call = { started_at: "2026-11-18T08:06:35Z", purpose: "aiworkbench_chat_plan", model: "same-model" };
   readOwnedModelUsage.mockResolvedValueOnce({
     organization_id: "org-B", next_cursor: null,
@@ -49,6 +49,8 @@ it("shows the original Chat purpose per owned invocation without guessing from t
       { ...call, invocation_id: "4", status: "unknown" },
       { ...call, invocation_id: "5", purpose: "commerce.goal.decision", usage_purpose: "chat_reply", status: "observed", input_tokens: 14, output_tokens: 7 },
       { ...call, invocation_id: "6", purpose: "commerce.goal.decision", status: "unknown" },
+      { ...call, invocation_id: "7", purpose: "product.image.analysis", status: "observed", input_tokens: 250, output_tokens: 50 },
+      { ...call, invocation_id: "8", purpose: "product.own.intake.generate", status: "unknown" },
     ],
   });
   const user = userEvent.setup();
@@ -62,6 +64,8 @@ it("shows the original Chat purpose per owned invocation without guessing from t
   expect(within(rows[4]).getByRole("cell", { name: "聊天" })).toBeVisible();
   expect(rows[5]).toHaveTextContent("普通聊天same-model输入 14 · 输出 7 Token");
   expect(within(rows[6]).getByRole("cell", { name: "聊天" })).toBeVisible();
+  expect(rows[7]).toHaveTextContent("商品图片分析same-model输入 250 · 输出 50 Token");
+  expect(rows[8]).toHaveTextContent("自有商品录入same-model用量待核实");
 });
 it("applies usage categories and dates, tracks previous pages, and preserves filters on refresh", async () => {
   state.events.mockImplementation(async (_user, org, filters) => ({

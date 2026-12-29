@@ -60,6 +60,46 @@ func TestAnalysisValidatorBindsOriginalInvocationRunAndExactRawOpinion(t *testin
 	require.Equal(t, r.PolicyVersion, valid.PolicyVersion)
 	require.Zero(t, source.reads, "result validation never downloads an image or calls a model")
 }
+
+func TestAnalysisValidatorOwnedUsageRequiresMatchingAccountAndNoPointSettlement(t *testing.T) {
+	for _, scenario := range []string{"valid", "wallet", "charge", "credential", "configuration", "route", "missing usage", "mixed receipt"} {
+		t.Run(scenario, func(t *testing.T) {
+			v, _, facts, ctx, r, p, h := analysisValidationFixture(t)
+			profile := &facts.snapshot.ExecutionModelProfile
+			profile.BillingMode, profile.Currency = aicapability.ModelUsageOnly, ""
+			profile.ClientName = aicapability.ScopedCommandID("um-vision-", "vision", "org", "account", profile.ModelID)
+			profile.CredentialVersion, profile.RoutingPolicyVersion = "key-version", "route-version"
+			profile.UsageMappingVersion = "openai-text-v1"
+			f := &facts.fact
+			f.BillingMode, f.Currency, f.EstimatedCostKnown, f.EstimatedCostMicros = profile.BillingMode, "", false, 0
+			f.RoutingKey, f.CredentialReference, f.ConfigurationVersion = profile.ClientName, profile.CredentialVersion, profile.RoutingPolicyVersion
+			f.PolicyVersion = profile.UsageMappingVersion
+			f.BillableUsage = &aicapability.BillableModelUsage{MappingVersion: f.PolicyVersion, Complete: true, InputText: 2, OutputText: 3}
+			u := h[len(h)-1].ObservedUsage
+			u.UsageOnly, u.Currency, u.CostMicros = true, "", 0
+			switch scenario {
+			case "wallet":
+				f.BillingMode = aicapability.ModelPlatformPoints
+			case "charge":
+				f.EstimatedCostKnown = true
+			case "credential":
+				f.CredentialReference += "-changed"
+			case "configuration":
+				f.ConfigurationVersion += "-changed"
+			case "route":
+				f.RoutingKey += "-changed"
+			case "missing usage":
+				f.BillableUsage = nil
+			case "mixed receipt":
+				u.UsageOnly = false
+			}
+			valid, err := v.ValidateDomain(ctx, r, p, h)
+			require.NoError(t, err)
+			require.Equal(t, scenario == "valid", valid.Valid)
+		})
+	}
+}
+
 func TestAnalysisValidatorRejectsInventedMetadataOtherRunOrAlteredOpinion(t *testing.T) {
 	for _, scenario := range []string{"run", "member", "outcome", "output hash", "scope", "usage", "typed opinion", "raw opinion", "permission"} {
 		t.Run(scenario, func(t *testing.T) {

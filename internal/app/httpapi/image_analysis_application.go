@@ -41,7 +41,7 @@ type imageAnalysisApplication struct {
 }
 
 func buildImageAnalysisApplication(parent *productAgentApplication, supply *listingapp.Application, images *FullImageSetDependencies, media *collectionSourceMediaDependencies) (*imageAnalysisApplication, error) {
-	if parent == nil || parent.config.ContentOnly || parent.config.ContentTitleOnly || parent.config.AssetDB == nil {
+	if parent == nil || !parent.config.productVisionEnabled() || parent.config.AssetDB == nil {
 		return nil, nil
 	}
 	a := &imageAnalysisApplication{parent: parent, supply: supply, limits: parent.config.Limits}
@@ -71,7 +71,7 @@ func buildImageAnalysisApplication(parent *productAgentApplication, supply *list
 		return nil, err
 	}
 	a.route = func(ctx context.Context, org string) (governed.QualifiedRoute, error) {
-		if _, ok := parent.config.ImageAnalysisPolicies[org]; !ok {
+		if _, ok := parent.config.ImageAnalysisPolicies[org]; !ok && !parent.config.managedProductVision(org) {
 			return governed.QualifiedRoute{}, agent.ErrUnavailable
 		}
 		r, e := routes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: org, Operation: aicapability.OperationProductImageAnalysis})
@@ -184,16 +184,19 @@ func (a *imageAnalysisApplication) runtime(approved bool) (*einoruntime.Runtime,
 	if err != nil {
 		return nil, err
 	}
-	executor := &governed.Executor{Ledger: a.parent.config.Ledger, Logger: a.parent.config.TextLogger, Admission: a.parent.textAdmission, Resolve: routes.Resolve, BaseTransport: a.parent.config.TextTransport, PresetVisionTransport: a.parent.config.PlatformChannels.PresetVisionTransport(), Authorize: func(ctx context.Context, in aicapability.TextInputIdentity) error {
-		i, e := a.parent.freshIdentity(ctx)
-		if e != nil {
-			return e
-		}
-		if i.TenantID != in.OrganizationID || i.UserID != in.ActorID || i.EffectiveMemberID != in.MemberID {
-			return agent.ErrUnavailable
-		}
-		return nil
-	}}
+	executor := &governed.Executor{Ledger: a.parent.config.Ledger, Logger: a.parent.config.TextLogger, Admission: a.parent.textAdmission, Resolve: routes.Resolve, BaseTransport: a.parent.config.TextTransport,
+		PresetVisionTransport: a.parent.config.PlatformChannels.PresetVisionTransport(), OwnedPresetTransport: a.parent.config.PlatformChannels.OwnedPresetTransport(),
+		AuthorizeInvocation: a.parent.AuthorizeModelInvocation,
+		Authorize: func(ctx context.Context, in aicapability.TextInputIdentity) error {
+			i, e := a.parent.freshIdentity(ctx)
+			if e != nil {
+				return e
+			}
+			if in.Operation != aicapability.OperationProductImageAnalysis || i.TenantID != in.OrganizationID || i.UserID != in.ActorID || i.EffectiveMemberID != in.MemberID {
+				return agent.ErrUnavailable
+			}
+			return nil
+		}}
 	m, err := model.NewImageAnalysisModel(executor, a.parent.configuration, a.profile, d.AllowedTools, a.parent.freshIdentity, a.sources,
 		func(ctx context.Context, identity agent.ExecutionIdentity) (int64, error) {
 			points, err := a.parent.availableAgentModelPoints(ctx, identity)

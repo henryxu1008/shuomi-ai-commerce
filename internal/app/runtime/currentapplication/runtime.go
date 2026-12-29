@@ -1277,6 +1277,10 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 		}
 		if cfg.ProductAgent != nil && cfg.ProductAgent.Enabled {
 			sharedCatalog.ContentTitleOnly = cfg.ProductAgent.ContentTitleOnly
+			if org := cfg.ProductAgent.ProductVisionOrganization; org != "" {
+				sharedCatalog.ProductVisionOrganization = org
+				sharedCatalog.ProductVisionLimits = cfg.ProductAgent.Limits()
+			}
 			if cfg.ProductAgent.ContentImageConfigurationOnly && cfg.ImageAgent != nil && cfg.ImageAgent.Generation.Enabled {
 				sharedCatalog.ManualImageOrganization = cfg.ImageAgent.Generation.OwnedOpenAIOrganization
 			}
@@ -1290,6 +1294,8 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 				switch op {
 				case aicapability.OperationCommerceGoalDecision:
 					return cfg.retainedFullCommerceGoalShape() && slices.Contains(cfg.AIWorkbench.AllowedOrganizationIDs, org) || cfg.AIWorkbench != nil && cfg.AIWorkbench.CommerceDecision != nil && cfg.AIWorkbench.CommerceDecision.Task.OrganizationID == org
+				case aicapability.OperationProductImageAnalysis, aicapability.OperationOwnProductIntake:
+					return cfg.ProductAgent.productVisionEnabled(org, op)
 				case aicapability.OperationAIWorkbenchChatImages:
 					w := cfg.AIWorkbench
 					return w != nil && w.Enabled && w.ChatImageStorage != nil && slices.Contains(w.AllowedOrganizationIDs, org)

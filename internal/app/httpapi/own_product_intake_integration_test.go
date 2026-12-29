@@ -25,6 +25,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	confighttp "github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	channel "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
@@ -50,6 +51,16 @@ const ownIntakeFixtureCandidate = `{"title":"隔离验收 三规格上衣","desc
 
 func TestOwnIntakeHTTPAndIsolatedBrowser(t *testing.T) {
 	testProductAgentOwners(t, "own intake")
+}
+
+func TestOwnedIntakeHTTPDirectBillingAndReplay(t *testing.T) {
+	testProductAgentOwners(t, "own intake", "owned intake")
+}
+
+func testOwnedIntakeThroughOwners(t *testing.T, f *acquisitionHTTPFixture, parent *productAgentApplication, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, calls *atomic.Int32) {
+	t.Helper()
+	configureOwnedProductVisionFixture(t, f, parent, calls, aicapability.OperationOwnProductIntake, ownIntakeFixtureCandidate)
+	testOwnIntakeThroughOwners(t, f, parent, deps, permissions, calls, nil)
 }
 
 func configureOwnIntakeFixture(t *testing.T, settings *ProductAgentDependencies, calls *atomic.Int32) func(int64) error {
@@ -204,14 +215,20 @@ func testOwnIntakeThroughOwners(t *testing.T, f *acquisitionHTTPFixture, parent 
 	storage := &ownIntakeFixtureMedia{objects: map[string]s3.ImmutableObjectPut{}}
 	media := productsourcing.SourceMedia{Storage: storage, Authorization: authority}
 	service.WithSnapshots(snapshots).WithMedia(media)
-	app, err := buildOwnIntakeApplication(parent, media.ReadOwnIntake)
+	app, err := buildCurrentOwnIntake(parent, &collectionSourceMediaDependencies{Storage: storage}, deps.organizationResolver, permissions)
 	require.NoError(t, err)
 	require.NotNil(t, app)
 	parent.ownIntake = app
 	_, err = parent.configuration.Execute(ctx, agentconfig.Command{Scope: agent.Scope{OrganizationID: "B", ActorID: "admin"}, AgentID: agentconfig.OwnIntakeAgentID, Operation: "enable", Key: uuid.NewString(), Absent: true})
 	require.NoError(t, err)
 	routes := append(ownIntakeRoutes(app), collectionhttp.Routes(service, (productReviewCapabilityBinder{now: time.Now}).Bind)...)
-	configuration, err := buildAgentConfigurationModule(ctx, f.owner, deps.organizationResolver, permissions, nil, parent, nil, nil, nil, nil)
+	var images *fullImageApplication
+	if publishFX == nil {
+		images = &fullImageApplication{restrictedOrganization: "B"}
+		// A separate Chat trial must not determine the readiness of this entry.
+		parent.ownProductAnalysis = &ownedProposalRoute{}
+	}
+	configuration, err := buildAgentConfigurationModule(ctx, f.owner, deps.organizationResolver, permissions, nil, parent, nil, nil, nil, nil, images)
 	require.NoError(t, err)
 	registry := modulecontract.NewRegistry()
 	require.NoError(t, configuration.Register(registry))
@@ -232,7 +249,7 @@ func testOwnIntakeThroughOwners(t *testing.T, f *acquisitionHTTPFixture, parent 
 	}))
 	defer server.Close()
 
-	if os.Getenv("OWN_INTAKE_BROWSER") == "1" {
+	if publishFX != nil && os.Getenv("OWN_INTAKE_BROWSER") == "1" {
 		runOwnIntakeBrowser(t, server.URL)
 		wantCalls, wantProducts := 1, 1
 		if os.Getenv("OWN_INTAKE_BROWSER_PRESAVE") == "1" {
@@ -281,6 +298,20 @@ func testOwnIntakeThroughOwners(t *testing.T, f *acquisitionHTTPFixture, parent 
 	}
 	black, white := upload(color.RGBA{A: 255}), upload(color.RGBA{R: 255, G: 255, B: 255, A: 255})
 	body := ownIntakeBody{Notes: ownIntakeFixtureNotes, Gallery: []string{intakeDigest([]byte(black)), intakeDigest([]byte(white))}, ImageNumber: 2, ImageURL: white}
+	if publishFX == nil {
+		var details struct {
+			CanUse       bool
+			Capabilities []agentconfig.Capability
+		}
+		require.NoError(t, json.Unmarshal(call("GET", confighttp.Base+"/"+agentconfig.OwnIntakeAgentID, "", nil, 200), &details))
+		require.True(t, details.CanUse)
+		require.Len(t, details.Capabilities, 1)
+		require.Equal(t, "AVAILABLE", details.Capabilities[0].Readiness)
+		missing := body
+		missing.ImageNumber, missing.ImageURL = 0, ""
+		require.Contains(t, string(call("POST", ownIntakeBase+"/prepare", uuid.NewString(), missing, 409)), "OWN_INTAKE_IMAGE_REQUIRED")
+		require.Zero(t, calls.Load())
+	}
 	key := uuid.NewString()
 	var prepared ownIntakePrepared
 	require.NoError(t, json.Unmarshal(call("POST", ownIntakeBase+"/prepare", key, body, 200), &prepared))
@@ -289,10 +320,16 @@ func testOwnIntakeThroughOwners(t *testing.T, f *acquisitionHTTPFixture, parent 
 	require.NoError(t, json.Unmarshal(call("POST", ownIntakeBase+"/prepare", key, body, 200), &recovered))
 	require.Equal(t, prepared, recovered, "missing Run recovery uses the same prepared snapshot and quote")
 	require.Zero(t, calls.Load())
-	require.Equal(t, "CNY", prepared.Quote.Currency)
-	require.LessOrEqual(t, prepared.Quote.MaximumTokens, int64(28_000))
-	require.Equal(t, int64(6*(prepared.Quote.MaximumTokens-4_000)+36*4_000), prepared.Quote.MaximumCostMicros)
-	require.LessOrEqual(t, prepared.Quote.MaximumCostMicros, int64(288_000))
+	if publishFX == nil {
+		require.Equal(t, aicapability.ModelUsageOnly, prepared.Quote.BillingMode)
+		require.Empty(t, prepared.Quote.Currency)
+		require.Zero(t, prepared.Quote.MaximumCostMicros)
+	} else {
+		require.Equal(t, "CNY", prepared.Quote.Currency)
+		require.LessOrEqual(t, prepared.Quote.MaximumTokens, int64(28_000))
+		require.Equal(t, int64(6*(prepared.Quote.MaximumTokens-4_000)+36*4_000), prepared.Quote.MaximumCostMicros)
+		require.LessOrEqual(t, prepared.Quote.MaximumCostMicros, int64(288_000))
+	}
 	confirmation := ownIntakeConfirm{ownIntakeBody: body, Ref: prepared.Ref, QuoteDigest: prepared.Quote.InputHash}
 	confirmation.Notes += "\n变更"
 	call("POST", ownIntakeBase+"/"+key+"/confirm", key, confirmation, 409)
@@ -315,6 +352,17 @@ func testOwnIntakeThroughOwners(t *testing.T, f *acquisitionHTTPFixture, parent 
 	var count int64
 	require.NoError(t, f.owner.Table("product_collection_items").Count(&count).Error)
 	require.Zero(t, count, "generation alone never saves a product")
+	if publishFX == nil {
+		var costs []struct {
+			BillingMode string
+			TotalTokens int64
+		}
+		require.NoError(t, f.owner.Table("ai_invocations").Select("billing_mode, total_tokens").Where("operation = ?", aicapability.OperationOwnProductIntake).Scan(&costs).Error)
+		require.Len(t, costs, 1)
+		require.Equal(t, string(aicapability.ModelUsageOnly), costs[0].BillingMode)
+		require.EqualValues(t, 35, costs[0].TotalTokens)
+		return
+	}
 	textBody := body
 	textBody.ImageNumber, textBody.ImageURL = 0, ""
 	textKey := uuid.NewString()

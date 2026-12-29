@@ -144,13 +144,14 @@ func (m *ImageAnalysisModel) prepare(ctx context.Context, in agent.ModelInput) (
 		return p, err
 	}
 	maximum := p.quote.EffectiveBudget.MaximumMicropoints
-	if p.text.Budget.AllocationVersion == "" {
+	usageOnly := p.quote.BillingMode == aicapability.ModelUsageOnly
+	if !usageOnly && p.text.Budget.AllocationVersion == "" {
 		maximum, err = current.OfficialTariff.ReserveTextMicropoints(p.quote.MaximumTokens-current.MaximumCompletionTokens, current.MaximumCompletionTokens)
 	}
 	if err != nil || maximum > p.analysis.MaximumMicropoints || p.quote.MaximumTokens > s.Request.Limits.Tokens || p.quote.MaximumCostMicros > s.Request.Limits.CostMicros {
 		return p, agent.ErrContentQuoteLimit
 	}
-	p.upper = agent.Quote{Tokens: p.quote.MaximumTokens, CostMicros: p.quote.MaximumCostMicros, Currency: p.quote.Currency,
+	p.upper = agent.Quote{UsageOnly: usageOnly, Tokens: p.quote.MaximumTokens, CostMicros: p.quote.MaximumCostMicros, Currency: p.quote.Currency,
 		Known: true, Reference: p.quote.InputHash, BudgetMicropoints: p.quote.EffectiveBudget.MaximumMicropoints}
 	return p, nil
 }
@@ -193,8 +194,8 @@ func (m *ImageAnalysisModel) Decide(ctx context.Context, in agent.ModelInput) (a
 	}
 	if err != nil || p.upper != in.UpperBound {
 		// No executor/claim/reservation has been attempted by this call.
-		if in.UpperBound.Known && in.UpperBound.Currency != "" {
-			r.Usage = agent.ObservedUsage{Known: true, Currency: in.UpperBound.Currency}
+		if in.UpperBound.Known && (in.UpperBound.Currency != "" || in.UpperBound.UsageOnly) {
+			r.Usage = agent.ObservedUsage{Known: true, UsageOnly: in.UpperBound.UsageOnly, Currency: in.UpperBound.Currency}
 			return r, agent.ErrModelNotDispatched
 		}
 		return r, agent.ErrUnavailable
@@ -222,7 +223,7 @@ func (m *ImageAnalysisModel) Decide(ctx context.Context, in agent.ModelInput) (a
 	}
 	out, err := m.executor.GenerateWithGate(p.ctx, p.text, p.quote, validate, gate)
 	if errors.Is(err, governed.ErrNotDispatched) {
-		r.Usage = agent.ObservedUsage{Known: true, Currency: p.text.Profile.Currency}
+		r.Usage = agent.ObservedUsage{Known: true, UsageOnly: p.upper.UsageOnly, Currency: p.text.Profile.Currency}
 		return r, agent.ErrModelNotDispatched
 	}
 	invalidSettled := errors.Is(err, governed.ErrObservedInvalidSettled) && out.Usage.Known
@@ -232,11 +233,15 @@ func (m *ImageAnalysisModel) Decide(ctx context.Context, in agent.ModelInput) (a
 	if !out.Usage.Known {
 		return r, governed.ErrOutcomeUnknown
 	}
-	cost, e := p.text.Profile.CostFor(int64(out.Usage.PromptTokens), int64(out.Usage.CompletionTokens))
-	if e != nil {
-		return r, governed.ErrOutcomeUnknown
+	var cost int64
+	if !p.upper.UsageOnly {
+		var e error
+		cost, e = p.text.Profile.CostFor(int64(out.Usage.PromptTokens), int64(out.Usage.CompletionTokens))
+		if e != nil {
+			return r, governed.ErrOutcomeUnknown
+		}
 	}
-	r.Usage = agent.ObservedUsage{Known: true, Tokens: int64(out.Usage.TotalTokens), CostMicros: cost, Currency: p.text.Profile.Currency}
+	r.Usage = agent.ObservedUsage{Known: true, UsageOnly: p.upper.UsageOnly, Tokens: int64(out.Usage.TotalTokens), CostMicros: cost, Currency: p.text.Profile.Currency}
 	if invalidSettled {
 		return r, agent.ErrModelInvalidOutput
 	}

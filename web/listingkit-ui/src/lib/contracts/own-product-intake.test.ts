@@ -1,5 +1,17 @@
 import {expect,it} from "vitest";
-import {intakeResult,intakeValidationMessage} from "./own-product-intake";
+import {intakePrepared,intakeResult,intakeValidationMessage} from "./own-product-intake";
+
+it("accepts the single-image TextQuote on both accounts without treating direct usage as a zero-cost platform quote",()=>{
+ const configurationSnapshotRef={Kind:"agent-configuration-v1",ID:"11111111-1111-4111-8111-111111111111",Digest:"a".repeat(64)};
+ const quote={InputHash:"b".repeat(64),ProfileDigest:"c".repeat(64),MaximumTokens:6000,MaximumCostMicros:12500,Currency:"CNY"};
+ const direct={...quote,BillingMode:"usage_only",MaximumCostMicros:0,Currency:""};
+ for(const value of [quote,{...quote,BillingMode:"platform_points"},direct]){
+  expect(intakePrepared.parse({configurationSnapshotRef,quote:value}).quote).toEqual(value);
+ }
+ for(const invalid of [{...direct,BillingMode:"platform_points"},{...direct,BillingMode:undefined},{...direct,MaximumCostMicros:1},{...direct,Currency:"USD"},{...quote,BillingMode:"usage_only"},{...quote,BillingMode:"platform_verification"},{...direct,EffectiveBudget:{}}]){
+  expect(intakePrepared.safeParse({configurationSnapshotRef,quote:invalid}).success).toBe(false);
+ }
+});
 
 it("admits only safe candidate error identifiers",()=>{
  const result={requestKey:"11111111-1111-4111-8111-111111111111",phase:"stopped",stopReason:"invalid_model_output",validationError:{field:"rows[1].stock",code:"stock_evidence"}};

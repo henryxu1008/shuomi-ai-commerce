@@ -18,6 +18,9 @@ import (
 // ProductAgentConfig is an explicit local trial option. Credential values stay
 // in the existing Organization AI credential owner, never in this option.
 type ProductAgentConfig struct {
+	// Only the scoped deployment grant can set this. The manifest's
+	// content-only profile retains all its other restrictions.
+	ProductVisionOrganization  string                                        `json:"-"`
 	BailianAcquisitionTitle    *qualification.BailianAcquisitionTitleBinding `json:"bailianAcquisitionTitle,omitempty"`
 	ConfirmedSellingPointScope *contentagent.ConfirmedSellingPointScope      `json:"confirmedSellingPointScope,omitempty"`
 

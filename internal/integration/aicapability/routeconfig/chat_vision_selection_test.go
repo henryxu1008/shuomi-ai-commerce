@@ -77,6 +77,7 @@ func TestChatVisionQualificationBindsScopeAndPayer(t *testing.T) {
 	require.Zero(t, owned.Price)
 	require.Zero(t, owned.TextPurposeSpendLimits)
 	verifyVisionSelection(t, owned, a.Target.meta)
+	verifyOwnedProductVision(t, a, anchor, fx, now)
 	// Maximum context is not a mandatory minimum spend. An expensive
 	// account can serve a small photo when the whole envelope fits.
 	costly := a
@@ -107,6 +108,9 @@ func TestChatVisionQualificationBindsScopeAndPayer(t *testing.T) {
 		ba := a.chatVision("org", anchor, fx, now)
 		require.True(t, ba.Ready, ba.Reason)
 		verifyVisionSelection(t, ba, *m)
+		if owner == "org" {
+			verifyOwnedProductVision(t, a, anchor, fx, now)
+		}
 	}
 	a.Target.ability = "editing"
 	require.False(t, a.chatVision("org", anchor, fx, now).Ready)
@@ -272,6 +276,7 @@ func TestVisionDefaultProviderMatrix(t *testing.T) {
 					require.Equal(t, "source-version", q.DefaultOption().SourceVersion)
 					require.Zero(t, q.Price)
 					require.Equal(t, ai.ModelUsageOnly, q.Text.BillingMode)
+					verifyOwnedProductVision(t, a, anchor, fx, now)
 				} else {
 					require.Equal(t, desc.Currency, q.Price.Currency)
 					require.Equal(t, ai.ModelPlatformPoints, q.Text.BillingMode)
@@ -281,6 +286,107 @@ func TestVisionDefaultProviderMatrix(t *testing.T) {
 			}
 		})
 	}
+}
+
+func verifyOwnedProductVision(t *testing.T, a admittedAbility, chat Definition, fx []d.PublishedFXRate, now time.Time) {
+	t.Helper()
+	org := "org"
+	var products []Definition
+	for _, op := range []ai.Operation{ai.OperationProductImageAnalysis, ai.OperationOwnProductIntake} {
+		p := chat.Text.Profile
+		p.Currency, p.MaximumInputBytes, p.MaximumOutputBytes = "CNY", 1<<20, 1<<16
+		p.PromptVersion, p.OutputSchemaVersion = ai.ImageAnalysisPrompt, ai.ImageAnalysisResult
+		if op == ai.OperationOwnProductIntake {
+			p.PromptVersion, p.OutputSchemaVersion = ai.OwnIntakeImagePrompt, ai.OwnIntakeImageResult
+		}
+		product := Definition{Scope: d.Scope{OrganizationID: org, Capability: string(op)}, Text: &governed.RoutePolicy{Profile: p}, MaximumCostMicros: 300000, MaximumMicropoints: 30000000}
+		products = append(products, product)
+		q := a.productVision(org, product, fx, now)
+		require.True(t, q.Ready, q.Reason)
+		require.Equal(t, ai.ModelUsageOnly, q.Text.BillingMode)
+		require.Zero(t, q.Price)
+		require.Zero(t, q.TextPurposeSpendLimits)
+		require.Zero(t, q.CredentialOwner)
+		require.True(t, q.Text.OwnedProductVisionWithin(p.Currency, product.MaximumCostMicros))
+		require.Positive(t, q.Text.DirectVisionMaxCostMicros)
+		if a.Target.meta.Provider == "openai" {
+			require.False(t, a.productVision(org, product, nil, now).Ready)
+			// The FX owner may publish a new version with the same value.
+			// Confirmation and final dispatch must still see the new quote.
+			newFX := append([]d.PublishedFXRate(nil), fx...)
+			newFX[0].Version = "v2"
+			refreshed := a.productVision(org, product, newFX, now)
+			require.True(t, refreshed.Ready)
+			require.Equal(t, q.Reference, refreshed.Reference)
+			require.Equal(t, q.Text.DirectVisionMaxCostMicros, refreshed.Text.DirectVisionMaxCostMicros)
+			require.NotEqual(t, q.ProfileVersion, refreshed.ProfileVersion)
+			require.NotEqual(t, q.DefaultOption().Quote, refreshed.DefaultOption().Quote)
+		}
+		require.True(t, governed.ValidRouteProfile(*q.Text, op))
+		require.False(t, governed.ValidRouteProfile(*q.Text, ai.OperationAIWorkbenchChatImages))
+		require.False(t, a.productVision("wrong", product, fx, now).Ready)
+		expired := a
+		expired.Rate.Until = now
+		require.False(t, expired.productVision(org, product, fx, now).Ready)
+		tight := product
+		tight.MaximumCostMicros = 1
+		require.False(t, a.productVision(org, tight, fx, now).Ready)
+		tight = product
+		tight.MaximumMicropoints = 1
+		require.False(t, a.productVision(org, tight, fx, now).Ready)
+		if op == ai.OperationOwnProductIntake {
+			tight.MaximumMicropoints = 30000001
+			require.False(t, a.productVision(org, tight, fx, now).Ready)
+		}
+	}
+	combined := a.visionChoice(org, append([]Definition{chat}, products...), fx, now)
+	require.Len(t, combined.TextProfiles, 3)
+	require.Zero(t, combined.TextPurposeSpendLimits)
+	verifyVisionPurposeProjection(t, combined, ai.OperationProductImageAnalysis)
+	verifyVisionPurposeProjection(t, combined, ai.OperationOwnProductIntake)
+
+	// A tenant with only product consumers must be able to publish the
+	// very same proof, without opening Chat or using any platform tariff.
+	q := a.visionChoice(org, products, fx, now)
+	require.Len(t, q.TextProfiles, 2)
+	require.Equal(t, combined.Reference, q.Reference)
+	m := a.Target.meta
+	template := m.Channel
+	if m.Provider == "openai" {
+		template = cred.OfficialMiniTemplate
+	}
+	acct := &scopedDirectoryAccount{meta: m, reg: cred.Registration{OrganizationID: org, ConnectionID: m.ConnectionID, Name: "account", Template: template, Revision: 1}, key: "synthetic-only"}
+	st := &titleCatalogStore{bailianVerificationFixture: &bailianVerificationFixture{heads: map[d.Scope]d.Revision{}}, accounts: scopedDirectoryStore{org: acct}}
+	catalog := &visionSelectionFixture{SharedCatalog: &SharedCatalog{}, current: []d.ModelQualification{q}}
+	svc := &d.SharedModelService{Catalog: catalog, Repository: st, PurposeSelectionOnly: true}
+	opts, err := svc.Options(t.Context(), org)
+	require.NoError(t, err)
+	require.Len(t, opts, 1)
+	cmd := d.SharedModelInput{ExpectedRevision: d.NoRevision, Selection: d.SharedModelSelection{SchemaVersion: 2, UnitVersion: ai.AIPointMicrounitV1, Multimodal: q.Reference}, VisionQuote: opts[0].Quote}
+	_, err = svc.Publish(t.Context(), org, "actor", "save", cmd)
+	require.NoError(t, err)
+	resolver, err := governed.NewManagedOrganizationRouteResolver(visionSecrets{st.accounts}, SharedTextReader{Service: svc})
+	require.NoError(t, err)
+	resolver = resolver.WithPlainReplyMetadata(st.accounts)
+	in := ai.TextInputIdentity{OrganizationID: org, Operation: ai.OperationAIWorkbenchChatImages}
+	_, err = resolver.Resolve(t.Context(), in)
+	require.Error(t, err)
+	for _, op := range []ai.Operation{ai.OperationProductImageAnalysis, ai.OperationOwnProductIntake} {
+		in.Operation = op
+		route, err := resolver.Resolve(t.Context(), in)
+		require.NoError(t, err)
+		require.Equal(t, op, ai.VisionPurpose(route.Profile.PromptVersion, route.Profile.OutputSchemaVersion))
+		require.Equal(t, ai.ModelUsageOnly, route.Profile.BillingMode)
+		require.Zero(t, route.TextPurposeSpendLimits)
+		require.Zero(t, route.CredentialOwner)
+		if m.Provider == "bailian" {
+			require.Equal(t, cred.EnterpriseBailianInferenceBase(m.BaseURL), route.Endpoint)
+		}
+	}
+	catalog.current = nil
+	_, err = resolver.Resolve(t.Context(), in)
+	require.Error(t, err)
+	require.Equal(t, int32(2), acct.reads.Load())
 }
 
 // The same saved reference must resolve to the business-specific protocol

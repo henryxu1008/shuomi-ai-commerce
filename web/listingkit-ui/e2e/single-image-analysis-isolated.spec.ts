@@ -5,7 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 const secret = "synthetic-image-analysis-test-only";
 test.skip(process.env.SINGLE_IMAGE_ANALYSIS_FIXTURE !== "1" || process.env.AUTH_SECRET !== secret, "isolated synthetic UI only");
 
-test("single-image analysis keeps the pending confirmation across two tabs and allows a later new check", async ({page,context,baseURL})=>{
+for(const direct of [false,true])test(`single-image analysis keeps the pending ${direct?"direct":"platform"} confirmation across two tabs and allows a later new check`, async ({page,context,baseURL})=>{
   test.setTimeout(120000);
   const origin=baseURL!;
   expect(origin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
@@ -22,7 +22,7 @@ test("single-image analysis keeps the pending confirmation across two tabs and a
   const binding={contextKind:"own_product",contextId:item}, image={...binding,catalogVersion:"1",publicationId};
   const prepared=(key:string)=>({...image,requestKey:key,unitVersion:"ai-micropoint-v1",status:"prepared",stopReason:"",runId:"",kind:"source",imageId:"img",
     modelId:"fixture-mini",preparationId:key,configurationDigest:bytes,sendAvailable:true,selectionDigest:bytes,contentSha256:bytes,
-    maximumMicropoints:"1000001",actualMicropoints:"",width:1,height:1});
+    ...(direct?{billingMode:"usage_only",maximumMicropoints:"0"}:{maximumMicropoints:"1000001"}),actualMicropoints:"",width:1,height:1});
   const requests:string[]=[], confirms:string[]=[], reads:string[]=[];
   const sent=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
   let settled=false,available=true;
@@ -59,7 +59,7 @@ test("single-image analysis keeps the pending confirmation across two tabs and a
         return json({code:"OUTCOME_UNKNOWN"},503);
       }
       reads.push(key);
-      return json(settled&&key===confirms[0]?{...prepared(key),sendAvailable:false,status:"completed",runId:item,actualMicropoints:"31",
+      return json(settled&&key===confirms[0]?{...prepared(key),sendAvailable:false,status:"completed",runId:item,actualMicropoints:direct?"0":"31",
         opinion:{observations:[],suggestions:[],unknowns:["已读取原检查"]}}:prepared(key));
     }
     return json({code:"NOT_FOUND"},404);
@@ -75,6 +75,7 @@ test("single-image analysis keeps the pending confirmation across two tabs and a
     await p.getByLabel("待检查图片").selectOption("source:img");
     await button(p,"核对所选图片").click();
     await expect(button(p,"发送所选图片并检查")).toBeEnabled();
+    await expect(p.getByLabel("原检查结果")).toContainText(direct?"不扣 AI 点数":"按实际用量扣点");
   };
   const other=await context.newPage();
   await other.setViewportSize({width:390,height:844});
@@ -97,8 +98,13 @@ test("single-image analysis keeps the pending confirmation across two tabs and a
   settled=true;
   await button(other,"核实原请求").click();
   await expect(other.getByText("已读取原检查")).toBeVisible();
-  await other.getByText("查看原检查用量记录").click();
-  await expect(other.getByText(/实际 0.000031 点/)).toBeVisible();
+  if(direct){
+    await expect(other.getByLabel("原检查结果")).toContainText("不扣 AI 点数");
+    await expect(other.getByText(/实际 0 点/)).toHaveCount(0);
+  }else{
+    await other.getByText("查看原检查用量记录").click();
+    await expect(other.getByText(/实际 0.000031 点/)).toBeVisible();
+  }
   await expect(button(page,"发送所选图片并检查")).not.toBeVisible();
   await expect(page.getByText(/结果尚未确认，请核实/)).not.toBeVisible();
   expect(reads).toEqual([requests[1]]);

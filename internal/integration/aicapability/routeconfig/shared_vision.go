@@ -46,6 +46,12 @@ func (c *SharedCatalog) visionAnchors(org string) []Definition {
 		scope := d.Scope{OrganizationID: org, Capability: string(op)}
 		// Never choose a more permissive limit from ambiguous deployment policies.
 		ids := c.Catalog.Candidates(scope)
+		if len(ids) == 0 {
+			if budget, ok := c.productVisionBudget(scope); ok {
+				anchors = append(anchors, budget)
+			}
+			continue
+		}
 		if len(ids) != 1 {
 			continue
 		}
@@ -107,7 +113,9 @@ func (a admittedAbility) visionChoice(org string, anchors []Definition, fx []d.P
 		}
 		for op, profile := range q.TextProfiles {
 			result.TextProfiles[op] = profile
-			result.TextPurposeSpendLimits[op] = q.TextPurposeSpendLimits[op]
+			if limits, paid := q.TextPurposeSpendLimits[op]; paid {
+				result.TextPurposeSpendLimits[op] = limits
+			}
 		}
 	}
 	return result
@@ -115,7 +123,7 @@ func (a admittedAbility) visionChoice(org string, anchors []Definition, fx []d.P
 
 func (a admittedAbility) productVision(org string, anchor Definition, fx []d.PublishedFXRate, now time.Time) d.ModelQualification {
 	op := ai.Operation(anchor.Scope.Capability)
-	if (op != ai.OperationProductImageAnalysis && op != ai.OperationOwnProductIntake) || a.Owner != cred.PlatformOwner || anchor.Text == nil ||
+	if (op != ai.OperationProductImageAnalysis && op != ai.OperationOwnProductIntake) || anchor.Text == nil ||
 		anchor.MaximumMicropoints <= 0 || ai.VisionPurpose(anchor.Text.Profile.PromptVersion, anchor.Text.Profile.OutputSchemaVersion) != op {
 		return d.ModelQualification{}
 	}
@@ -245,14 +253,30 @@ func (a admittedAbility) visionFor(org string, anchor Definition, op ai.Operatio
 		}
 	}
 	if op != ai.OperationAIWorkbenchChatImages {
-		p.BillingMode = ai.ModelPlatformPoints
-		cost, e := p.MaximumCost()
-		points, pe := price.ReserveTextMicropoints(p.MaximumPromptTokens, p.MaximumCompletionTokens)
-		if e != nil || pe != nil || !limits.Covers(cost, points) || !validVisionConsumer(string(op), p) {
+		// Only the explicit trial has an adjustable envelope. Existing
+		// product bindings keep their original fixed bounds. The actual
+		// request must always fit in full, without truncating business data.
+		if anchor.productVisionTrial && !fitProductVisionBudget(&p, limits) {
 			return q
 		}
+		cost, e := p.MaximumCost()
+		points, pe := price.ReserveTextMicropoints(p.MaximumPromptTokens, p.MaximumCompletionTokens)
+		if e != nil || pe != nil || !limits.Covers(cost, points) {
+			return q
+		}
+		if a.Owner == org {
+			// Retain the identity of both the native tariff and the task
+			// currency conversion, even when a new FX revision rounds to
+			// the same ceiling. Never put a point tariff on a direct call.
+			digest, err := price.Digest()
+			if err != nil {
+				return q
+			}
+			p.RoutingPolicyVersion = ai.ScopedCommandID("cost-", "owned-product-vision-v1", org, p.CostPricingVersion, digest)
+			p.DirectVisionCurrency, p.DirectVisionMaxCostMicros = p.Currency, cost
+		}
 	}
-	if a.Owner == org {
+	if a.Owner == org && op == ai.OperationAIWorkbenchChatImages {
 		// A usage-only invocation cannot carry any point tariff. Reduce the
 		// token envelope until the entire possible call fits the Chat cap.
 		// Preserve the original prompt envelope whenever the minimum answer
@@ -282,6 +306,8 @@ func (a admittedAbility) visionFor(org string, anchor Definition, op ai.Operatio
 			}
 			p.MaximumCompletionTokens = max(minimum, p.MaximumCompletionTokens/2)
 		}
+	}
+	if a.Owner == org {
 		q.Source = "enterprise"
 		p.BillingMode, p.Currency, p.CostPricingVersion = ai.ModelUsageOnly, "", ""
 		p.OfficialTariff, p.InputMicrosPerMillion, p.OutputMicrosPerMillion = ai.OfficialModelTariff{}, 0, 0
@@ -290,7 +316,7 @@ func (a admittedAbility) visionFor(org string, anchor Definition, op ai.Operatio
 		q.Source, q.CredentialOwner, q.Price = "platform", cred.PlatformOwner, price
 		q.TextPurposeSpendLimits = map[string]ai.TextPurposeSpendLimits{string(op): limits}
 	}
-	if !governed.ValidRouteProfile(p, op) {
+	if !governed.ValidRouteProfile(p, op) || op != ai.OperationAIWorkbenchChatImages && !validVisionConsumer(string(op), p) {
 		return q
 	}
 	q.ProfileVersion, _ = p.Digest()

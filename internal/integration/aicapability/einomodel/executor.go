@@ -282,7 +282,12 @@ func (e *Executor) admittedRoute(ctx context.Context, input aicapability.TextInp
 	if input.Operation == aicapability.OperationAIWorkbenchChatImages && input.Budget.AllocationVersion != aicapability.ChatImageAllocationV1 {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
-	if input.Profile.SharedProductVision() {
+	if input.Profile.OwnedProductVision() {
+		if route.CredentialOwner != "" || route.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{}) ||
+			quote.BillingMode != aicapability.ModelUsageOnly || quote.Currency != "" || quote.MaximumCostMicros != 0 || quote.EffectiveBudget != (aicapability.EffectiveTextBudget{}) {
+			return QualifiedRoute{}, ErrNotDispatched
+		}
+	} else if input.Profile.SharedProductVision() {
 		cost, e := input.Profile.MaximumCost()
 		points, pe := input.Profile.OfficialTariff.ReserveTextMicropoints(input.Profile.MaximumPromptTokens, input.Profile.MaximumCompletionTokens)
 		if e != nil || pe != nil || route.CredentialOwner != credential.PlatformOwner || route.TextPurposeSpendLimits.MaximumMicropoints <= 0 || !route.TextPurposeSpendLimits.Covers(cost, points) {

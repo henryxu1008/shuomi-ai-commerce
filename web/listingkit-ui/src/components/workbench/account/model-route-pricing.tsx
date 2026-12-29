@@ -622,8 +622,7 @@ export function EnterpriseModelEditor({scope,visionOrigin,draftState,focusTarget
       {conflict&&<Button variant="outline" disabled={editingBlocked} onClick={reload}>重新读取图片理解配置</Button>}
       {launch==="missing"&&<p role="status">该账号的型号或核验状态已变化。请重新选择，或返回提供方核对测试结果和参考价。</p>}
       {quoteStale&&!draftStale&&<p role="alert">图片理解的报价或可用状态已变化，请取消更改后重新选择。</p>}
-      <p>Chat 图片提问、分析商品图片和自有商品录入默认跟随此模型，已单独指定的业务不变。各业务仍受权限和费用上限限制。</p>
-      {active?.source==="enterprise"&&<p>仅支持平台扣点的商品业务无法使用企业自有账号，请为这些业务选择平台模型。</p>}
+      <p>Chat 图片提问、分析商品图片和带图录入自有商品默认跟随此模型，已单独指定的业务不变。各业务仍受权限和费用上限限制。</p>
      </>}
      {!compactImage&&<PurposeShortcut scope={scope} category={category} text={published.data?.modelPurposesEnabled} imageDefaults={imageDefaults} image={published.data?.imagePurposeChoiceEnabled}/>}
      {editing&&(category!=="multimodal"||showChoices)&&<div className={panel.subpanel}>{control}

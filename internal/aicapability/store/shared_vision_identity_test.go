@@ -25,7 +25,12 @@ func TestSharedVisionIdentityRequiresMatchingProviderAndOperation(t *testing.T) 
 	require.True(t, validPricedTextOperationIdentity(r))
 	r.RoutingKey = ai.ScopedCommandID("um-vision-", "chat", "org", "acct", "future")
 	r.BillingMode, r.PolicyVersion, r.OfficialTariff = ai.ModelUsageOnly, ai.ReferenceTextTotalsV1, ai.OfficialModelTariff{}
+	require.True(t, validPricedTextOperationIdentity(r))
+	r.Operation, r.Capability, r.PromptVersion, r.PromptKey = ai.OperationProductImageAnalysis, ai.CapabilityProductImageAnalysis, ai.ImageAnalysisPrompt, ai.ImageAnalysisResult
+	require.True(t, validPricedTextOperationIdentity(r))
+	r.AgentRunID = ""
 	require.False(t, validPricedTextOperationIdentity(r))
+	r.AgentRunID = "run"
 	r.Operation, r.Capability, r.PromptVersion, r.PromptKey = ai.OperationAIWorkbenchChatImages, ai.CapabilityAIWorkbenchChatPlanning, ai.ChatImagePromptVersion, ai.ChatImageAnswerVersion
 	require.False(t, validPricedTextOperationIdentity(r))
 	r.AgentRunID = ""

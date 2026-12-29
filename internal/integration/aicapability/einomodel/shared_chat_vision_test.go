@@ -19,7 +19,11 @@ func TestSharedVisionActualGuardedWireAndPayer(t *testing.T) {
 		for _, tc := range []struct {
 			op    ai.Operation
 			owner string
-		}{{ai.OperationAIWorkbenchChatImages, cred.PlatformOwner}, {ai.OperationAIWorkbenchChatImages, ""}, {ai.OperationOwnProductIntake, cred.PlatformOwner}, {ai.OperationProductImageAnalysis, cred.PlatformOwner}} {
+		}{
+			{ai.OperationAIWorkbenchChatImages, cred.PlatformOwner}, {ai.OperationAIWorkbenchChatImages, ""},
+			{ai.OperationOwnProductIntake, cred.PlatformOwner}, {ai.OperationOwnProductIntake, ""},
+			{ai.OperationProductImageAnalysis, cred.PlatformOwner}, {ai.OperationProductImageAnalysis, ""},
+		} {
 			owner := tc.owner
 			t.Run(provider+"-"+owner+"-"+string(tc.op), func(t *testing.T) {
 				in := chatImageExecutionInput(t)
@@ -62,7 +66,12 @@ func TestSharedVisionActualGuardedWireAndPayer(t *testing.T) {
 					in.Images, in.ImageContents = nil, nil
 					in.TaskBudget, in.Budget = ai.TextTaskBudget{}, ai.TextBudgetRequest{}
 					p.AdapterPolicyVersion = ai.SharedProductVisionPolicy
-					p.Currency, p.MaximumInputBytes = "CNY", 1<<20
+					p.MaximumInputBytes = 1 << 20
+					if owner == "" {
+						p.DirectVisionCurrency, p.DirectVisionMaxCostMicros = "CNY", 100000
+					} else {
+						p.Currency = "CNY"
+					}
 					p.PromptVersion, p.OutputSchemaVersion = ai.ImageAnalysisPrompt, ai.ImageAnalysisResult
 					if tc.op == ai.OperationOwnProductIntake {
 						p.PromptVersion, p.OutputSchemaVersion = ai.OwnIntakeImagePrompt, ai.OwnIntakeImageResult
@@ -102,7 +111,7 @@ func TestSharedVisionActualGuardedWireAndPayer(t *testing.T) {
 					return resp, nil
 				}))
 				route := QualifiedRoute{Profile: *p, CredentialOwner: owner, Endpoint: endpoint, APIKey: "synthetic-only", TextPurposeSpendLimits: ai.TextPurposeSpendLimits{MaximumCostMicros: q.MaximumCostMicros, MaximumMicropoints: q.EffectiveBudget.MaximumMicropoints}}
-				if product {
+				if product && owner == cred.PlatformOwner {
 					route.TextPurposeSpendLimits.MaximumCostMicros, err = p.MaximumCost()
 					require.NoError(t, err)
 					route.TextPurposeSpendLimits.MaximumMicropoints, err = p.OfficialTariff.ReserveTextMicropoints(p.MaximumPromptTokens, p.MaximumCompletionTokens)
@@ -123,6 +132,13 @@ func TestSharedVisionActualGuardedWireAndPayer(t *testing.T) {
 				last := l.records[len(l.records)-1]
 				require.Equal(t, p.BillingMode, last.BillingMode)
 				require.Equal(t, p.OfficialTariff, last.OfficialTariff)
+				if owner == "" {
+					require.False(t, l.reserved)
+					require.True(t, last.UsageKnown)
+					require.False(t, last.EstimatedCostKnown)
+					require.Zero(t, last.EstimatedCostMicros)
+					require.Zero(t, last.OfficialTariff)
+				}
 			})
 		}
 	}

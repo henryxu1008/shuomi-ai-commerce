@@ -746,6 +746,8 @@ const ownedUsagePurposes: Record<string, string> = {
   aiworkbench_chat_plan: "聊天",
   "commerce.goal.decision": "聊天",
   aiworkbench_chat_image_question: "图片提问",
+  "product.image.analysis": usagePurposes.product_image_analysis,
+  "product.own.intake.generate": usagePurposes.own_product_intake,
   aiworkbench_chat_intent: "需求识别",
   aiworkbench_skill_authoring: "创建技能",
   aiworkbench_project_plan: "生成项目计划",

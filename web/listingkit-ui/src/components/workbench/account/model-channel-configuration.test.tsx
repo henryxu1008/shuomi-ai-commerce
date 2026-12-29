@@ -1566,8 +1566,12 @@ it("identifies the vision default for inherited business rows and leaves an expl
  client.clear();
 });
 
-it("labels the vision rates and account billing when selecting a single-image Chat model",async()=>{
- const client=prepare(),user=userEvent.setup(),purpose="aiworkbench_chat_image_question";
+it.each([
+ ["aiworkbench_chat_image_question","Chat 图片提问"],
+ ["product.image.analysis","分析商品图片"],
+ ["product.own.intake.generate","自有商品录入"],
+])("labels both vision payment sources when selecting a model for %s",async(purpose,label)=>{
+ const client=prepare(),user=userEvent.setup();
  const row={purpose,category:"multimodal",specified:false};
  const platform={...a,category:"multimodal",billingMode:"platform_points",price:sharedMini.price};
  const owned={...b,model:"next-model",category:"multimodal",source:"enterprise",billingMode:"usage_only"};
@@ -1578,14 +1582,14 @@ it("labels the vision rates and account billing when selecting a single-image Ch
  });
  vi.stubGlobal("fetch",fetch);
  render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} presentation="workspace" onSaved={async()=>{}}/></QueryClientProvider>);
- await user.click(await screen.findByRole("button",{name:"设置Chat 图片提问"}));
- const dialog=within(screen.getByRole("dialog",{name:"Chat 图片提问 · 选择模型"}));
+ await user.click(await screen.findByRole("button",{name:"设置"+label}));
+ const dialog=within(screen.getByRole("dialog",{name:label+" · 选择模型"}));
  const direct=await dialog.findByRole("radio",{name:/next-model.*企业向服务商付费/});
  await user.click(direct);
  expect(direct).toBeChecked();
  await user.click(dialog.getByRole("radio",{name:/渠道甲.*从企业的硕米点数扣除.*看图参考价/}));
  expect(dialog.getByRole("button",{name:"确认指定"})).toBeEnabled();
- expect(screen.getByText(/1 张.*百炼.*100 万像素/)).toBeVisible();
+ if(purpose==="aiworkbench_chat_image_question")expect(screen.getByText(/1 张.*百炼.*100 万像素/)).toBeVisible();
  client.clear();
 });
 

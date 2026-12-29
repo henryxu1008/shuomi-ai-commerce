@@ -264,6 +264,7 @@ it("shows only actual deductions in the list and keeps exact movements and balan
       { ...pointEvent, event_id: "event-adjusted", reason: "adjustment", consumed_delta: "-0.000001" },
       { ...pointEvent, event_id: "event-reply", purpose: "chat_reply" },
       { ...pointEvent, event_id: "event-goal", purpose: "commerce_goal" },
+      { ...pointEvent, event_id: "event-analysis", purpose: "product_image_analysis" },
     ],
     next_cursor: null,
   });
@@ -290,6 +291,7 @@ it("shows only actual deductions in the list and keeps exact movements and balan
   expect(within(rows[4]).getByText("模型调用预留 · 自有商品录入")).toBeVisible();
   expect(within(rows[7]).getByText("使用 · 普通聊天")).toBeVisible();
   expect(within(rows[8]).getByText("使用 · 经营任务")).toBeVisible();
+  expect(within(rows[9]).getByText("使用 · 商品图片分析")).toBeVisible();
   expect(within(rows[2]).queryByText(/聊天规划|自有商品录入/)).not.toBeInTheDocument();
   for (const row of [rows[2], rows[4], rows[5], rows[6]]) {
     expect(within(row).getByRole("cell", { name: "—" })).toBeVisible();
@@ -385,6 +387,8 @@ it.each([
     purpose: "commerce_goal", displayedPurpose: "经营任务" },
   { resource: "ai_point", source: "model_invocation_v1", label: "用途", object: null,
     purpose: "own_product_intake", displayedPurpose: "自有商品录入" },
+  { resource: "ai_point", source: "model_invocation_v1", label: "用途", object: null,
+    purpose: "product_image_analysis", displayedPurpose: "商品图片分析" },
   { resource: "ai_point", source: "model_invocation_v1", label: "用途", object: null,
     purpose: "future_purpose" },
   { resource: "ai_point", source: "model_invocation_v1", label: "关联任务",

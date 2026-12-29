@@ -99,6 +99,21 @@ func verifyGrantedVisionDefault(t *testing.T, s *PlatformChannels, repo *mediaVe
 	actual, _, e := svc.ReadModelPurpose(ctx, org, ai.OperationAIWorkbenchChatImages, "")
 	require.NoError(t, e)
 	require.Equal(t, rows[0].Reference, actual.Reference)
+	// The trial must reuse the saved default and its existing proof without
+	// authorizing a separate selector or manufacturing product model rows.
+	c.ProductVisionOrganization, c.ProductVisionLimits = org, productTrialLimits()
+	previouslyEnabled := c.PurposeEnabled
+	c.PurposeEnabled = func(owner string, op ai.Operation) bool {
+		return previouslyEnabled(owner, op) || owner == org && (op == ai.OperationProductImageAnalysis || op == ai.OperationOwnProductIntake)
+	}
+	for _, productOp := range []ai.Operation{ai.OperationProductImageAnalysis, ai.OperationOwnProductIntake} {
+		q, _, err := svc.ReadModelPurpose(ctx, org, productOp, "")
+		require.NoError(t, err)
+		require.Equal(t, rows[0].Reference, q.Reference)
+		require.Equal(t, rows[0].BillingMode, q.Text.BillingMode)
+		require.Equal(t, productOp, ai.VisionPurpose(q.Text.PromptVersion, q.Text.OutputSchemaVersion))
+		require.NotContains(t, svc.EnabledPurposes(org), string(productOp))
+	}
 	other, e := svc.Options(ctx, "other")
 	require.NoError(t, e)
 	require.Empty(t, other)
@@ -109,6 +124,8 @@ func verifyGrantedVisionDefault(t *testing.T, s *PlatformChannels, repo *mediaVe
 		change.ExpectedProof = ""
 		require.NoError(t, s.PublishAbility(ctx, op, conn, uuid.NewString(), change, allow))
 		_, _, e = svc.ReadModelPurpose(ctx, org, ai.OperationAIWorkbenchChatImages, "")
+		require.Error(t, e)
+		_, _, e = svc.ReadModelPurpose(ctx, org, ai.OperationProductImageAnalysis, "")
 		require.Error(t, e)
 		delete(repo.heads, d.ModelAbilityScope(conn))
 	} else {

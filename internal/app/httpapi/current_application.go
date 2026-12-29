@@ -624,6 +624,10 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		}
 		if p.ContentImageConfigurationOnly {
 			i := cfg.ImageAgent
+			if org := p.ProductVisionOrganization; org != "" && (org != i.RestrictedOrganization ||
+				supplied.productCollections != 1 || supplied.collectionSourceMedia == nil || supplied.collectionSourceMedia.Storage == nil) {
+				return nil, errors.New("product vision requires the admitted image organization and collection media reader")
+			}
 			if supplied.imageAgents != 1 || supplied.fullImages == nil || !i.Admission.Enabled || len(i.Admission.AllowedTenantIDs) != 1 ||
 				i.Admission.AllowedTenantIDs[0] != i.RestrictedOrganization || !slices.Contains(p.AllowedOrganizationIDs, i.RestrictedOrganization) ||
 				i.DeliveryStorage != nil || i.DeliveryTaskStartEnabled || i.DeliveryBatchEnabled {
@@ -1434,6 +1438,9 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			imageAnalysisRuntime = analysis
 			modules = append(modules, imageAnalysisModule{app: analysis})
 		}
+	}
+	if productRuntime != nil && productRuntime.config.ProductVisionOrganization != "" && (imageAnalysisRuntime == nil || intakeRuntime == nil) {
+		return nil, errors.New("product vision requires image analysis and own intake")
 	}
 	var workbenchSkillService *skill.Service
 	var workbenchSkillRepo *skillstore.Store

@@ -5,7 +5,11 @@ const note=z.string().trim().min(1).refine(value=>new TextEncoder().encode(value
 const positive=z.number().int().positive().max(40);
 const intakeBody=z.object({notes:note,gallery:z.array(mediaHashSchema).max(40),imageNumber:positive.optional(),imageUrl:z.url({protocol:/^https$/}).max(2048).optional()}).strict();
 const ref=z.object({Kind:z.literal("agent-configuration-v1"),ID:collectionID,Digest:mediaHashSchema}).strict();
-const quote=z.object({InputHash:mediaHashSchema,ProfileDigest:mediaHashSchema,MaximumTokens:z.number().int().positive(),MaximumCostMicros:z.number().int().nonnegative(),Currency:z.string().regex(/^[A-Z]{3}$/)}).strict();
+const quoteIdentity={InputHash:mediaHashSchema,ProfileDigest:mediaHashSchema,MaximumTokens:z.number().int().positive()};
+const quote=z.union([
+ z.strictObject({...quoteIdentity,BillingMode:z.literal("platform_points").optional(),MaximumCostMicros:z.number().int().nonnegative(),Currency:z.string().regex(/^[A-Z]{3}$/)}),
+ z.strictObject({...quoteIdentity,BillingMode:z.literal("usage_only"),MaximumCostMicros:z.literal(0),Currency:z.literal("")}),
+]);
 export const intakePrepared=z.object({configurationSnapshotRef:ref,quote}).strict();
 const intakeConfirm=intakeBody.extend({configurationSnapshotRef:ref,quoteDigest:mediaHashSchema});
 const fact=z.object({value:z.string().min(1).max(512),evidence:z.string().min(1).max(512)}).strict();

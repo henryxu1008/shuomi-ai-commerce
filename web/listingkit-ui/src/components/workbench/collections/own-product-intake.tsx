@@ -11,6 +11,7 @@ import {MarketAPIError} from "@/lib/api/supply-market";
 import {intakePrepared,intakeResult,intakeValidationMessage,type IntakeBody,type IntakeCandidate,type IntakePrepared} from "@/lib/contracts/own-product-intake";
 import {collectionID} from "@/lib/contracts/product-collection";
 import type {CollectionScope} from "@/lib/api/product-collection";
+import {visionBillingText} from "../agents/execution-model-summary";
 
 const namespace="own-product-intake";
 type Prepared={key:string;body:IntakeBody;signature:string;prepared:IntakePrepared};
@@ -160,7 +161,12 @@ export function OwnProductIntake({scope,member,images,uploaded,disabled,onAdopt}
     {original?<Button type="button" variant="outline" disabled={busy||disabled} onClick={readOriginal}>核实原生成结果</Button>:null}
     {original&&recovering?<Button type="button" variant="outline" disabled={busy||disabled||!canPrepare} onClick={()=>prepare(original)}>按原请求重新检查用量</Button>:null}
    </div>
-   {prepared&&!changed&&(!original||recovering&&prepared.key===original.key)?<div className="flex flex-wrap items-center gap-3"><p className="text-sm">最多 {prepared.prepared.quote.MaximumTokens} tokens · 模型成本上限 {prepared.prepared.quote.Currency} {(prepared.prepared.quote.MaximumCostMicros/1_000_000).toFixed(6)}</p><Button type="button" disabled={busy||disabled} onClick={confirm}>确认生成候选</Button></div>:null}
+   {prepared&&!changed&&(!original||recovering&&prepared.key===original.key)?<div className="flex flex-wrap items-center gap-3">
+    <p className="text-sm">最多 {prepared.prepared.quote.MaximumTokens} tokens · {visionBillingText(prepared.prepared.quote.BillingMode)}
+     {prepared.prepared.quote.BillingMode!=="usage_only"&&<> · 模型成本上限 {prepared.prepared.quote.Currency} {(prepared.prepared.quote.MaximumCostMicros/1_000_000).toFixed(6)}</>}
+    </p>
+    <Button type="button" disabled={busy||disabled} onClick={confirm}>确认生成候选</Button>
+   </div>:null}
    {busy?<p role="status" className="text-sm">正在处理整理请求…</p>:null}
    {message?<p role="status" className="text-sm">{message}</p>:null}
    {error?<p role="alert" className="text-sm text-destructive">{error}</p>:null}

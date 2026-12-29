@@ -9,12 +9,15 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	channelstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/channelcredential"
 	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 	"image"
 	"image/png"
 	"io"
@@ -24,6 +27,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type analysisFixtureTransport func(*http.Request) (*http.Response, error)
@@ -75,6 +79,58 @@ func configureImageAnalysisFixture(s *ProductAgentDependencies, row httpModelFix
 
 func TestImageAnalysisHTTPConfirmationAndOriginalReadonlyHistory(t *testing.T) {
 	testProductAgentOwners(t, "image analysis")
+}
+
+func TestImageAnalysisOwnedHTTPConfirmationAndReadonlyHistory(t *testing.T) {
+	testProductAgentOwners(t, "owned image analysis")
+}
+
+// Only the published selection and provider response are synthetic. Exercise
+// the registered credential, authorization, Run, usage ledger and readback.
+func configureOwnedProductVisionFixture(t *testing.T, f *acquisitionHTTPFixture, app *productAgentApplication, calls *atomic.Int32, op aicapability.Operation, output string) {
+	t.Helper()
+	require.NoError(t, f.owner.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SET LOCAL ROLE product_agent_owner").Error; err != nil {
+			return err
+		}
+		return channelstore.InstallRegistrations(t.Context(), tx)
+	}))
+	store := newHTTPChannelFixture(f.owner).owner
+	cmd, err := credential.NewRegistrationCommand("B", "admin", uuid.NewString(), credential.RegistrationInput{Template: credential.OfficialMiniTemplate, Name: "Analysis", APIKey: "isolated-analysis-only"})
+	require.NoError(t, err)
+	result, err := store.CreateRegistration(t.Context(), cmd)
+	require.NoError(t, err)
+	meta, err := store.Metadata(t.Context(), "B", result.Registration.ConnectionID)
+	require.NoError(t, err)
+	p := aicapability.ModelProfile{
+		ProviderID: "openai", ModelID: aicapability.SingleImageMiniModel, AdapterKind: "openai-compatible",
+		UsageMappingVersion: "openai-text-v1", RoutingPolicyVersion: "fixture-owned-v1",
+		MaximumPromptTokens: 8_000, MaximumCompletionTokens: 512, MaximumInputBytes: 1 << 20, MaximumOutputBytes: 16 << 10, DeadlineBound: 3 * time.Second,
+		PromptVersion: agentconfig.ImageAnalysisPromptVersion, OutputSchemaVersion: agentconfig.ImageAnalysisResultVersion,
+	}
+	if op == aicapability.OperationOwnProductIntake {
+		p.PromptVersion, p.OutputSchemaVersion = agentconfig.OwnIntakePromptVersion, agentconfig.OwnIntakeActionVersion
+	}
+	p.ClientName = aicapability.ScopedCommandID("um-vision-", aicapability.SharedChatVisionPolicy, "B", meta.ConnectionID, p.ModelID)
+	p.ConnectionID, p.CredentialVersion, p.EndpointIdentityDigest = meta.ConnectionID, meta.Reference, meta.EndpointDigest
+	p.AdapterPolicyVersion, p.VisionSnapshot = aicapability.SharedProductVisionPolicy, p.ModelID
+	p.BillingMode = aicapability.ModelUsageOnly
+	p.DirectVisionCurrency, p.DirectVisionMaxCostMicros = "USD", 2_000
+	app.config.ContentOnly, app.config.ContentImageConfigurationOnly, app.config.OwnedTitleOptimization = true, true, true
+	app.config.ProductVisionOrganization = "B"
+	app.config.ImageAnalysisPolicies = nil
+	app.config.Limits.Currency, app.config.Limits.CostMicros, app.config.Limits.Tokens = "USD", 61_440, 40_960
+	app.config.ChannelCredentials = store
+	app.config.CurrentTextPolicies = protectedTextLegacyPolicy{governed.RoutePolicy{Profile: p, AdmittedCredentialVersion: meta.Reference, AdmittedEndpointIdentityDigest: meta.EndpointDigest, PlatformTextOrganization: "B"}}
+	app.config.TextTransport = analysisFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		body, err := io.ReadAll(r.Body)
+		if err != nil || r.URL.Path != "/v1/responses" || bytes.Count(body, []byte("data:image/png;base64,")) != 1 || !bytes.Contains(body, []byte(`"max_output_tokens":512`)) {
+			return nil, fmt.Errorf("missing analysis wire")
+		}
+		raw := fmt.Sprintf(`{"id":"resp_fixture","object":"response","model":%q,"service_tier":"default","status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":30,"input_tokens_details":{"cached_tokens":2},"output_tokens":5,"total_tokens":35}}`, p.ModelID, output)
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(raw))}, nil
+	})
 }
 
 func testImageAnalysisHTTPThroughOwners(t *testing.T, f *acquisitionHTTPFixture, parent *productAgentApplication, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer, operation string, calls *atomic.Int32, expectedPoints string) {
@@ -135,6 +191,7 @@ func testImageAnalysisHTTPThroughOwners(t *testing.T, f *acquisitionHTTPFixture,
 	call("POST", base+"/by-key/"+key+"/confirm", "", consent, 400)
 	require.Zero(t, calls.Load())
 	require.True(t, prepared.SendAvailable)
+	originalLedger := snapshotOwnedChannelPointLedger(t, f.owner)
 	require.Equal(t, pngBytes.Bytes(), call("GET", base+"/by-key/"+key+"/preview", "", nil, 200))
 	require.Zero(t, calls.Load())
 	consent.Version = imageAnalysisSendVersion
@@ -158,10 +215,20 @@ func testImageAnalysisHTTPThroughOwners(t *testing.T, f *acquisitionHTTPFixture,
 		}
 	}
 	require.Len(t, invocations, 1)
-	settlement, err := parent.points.InspectModelInvocationReservation(t.Context(), "B", invocations[0])
-	require.NoError(t, err)
-	require.Equal(t, "committed", settlement.State)
-	require.NotEmpty(t, settlement.SettlementOperationID)
+	if expectedPoints == "0" {
+		require.Equal(t, aicapability.ModelUsageOnly, prepared.BillingMode)
+		require.Equal(t, "0", prepared.MaximumMicropoints)
+		fact, err := parent.config.Ledger.ReadModelInvocation(t.Context(), "B", invocations[0])
+		require.NoError(t, err)
+		require.Equal(t, aicapability.ModelUsageOnly, fact.BillingMode)
+		require.Equal(t, 35, fact.TotalTokens)
+		require.False(t, fact.EstimatedCostKnown)
+	} else {
+		settlement, err := parent.points.InspectModelInvocationReservation(t.Context(), "B", invocations[0])
+		require.NoError(t, err)
+		require.Equal(t, "committed", settlement.State)
+		require.NotEmpty(t, settlement.SettlementOperationID)
+	}
 	ledger := snapshotOwnedChannelPointLedger(t, f.owner)
 	var previous imageAnalysisResultDTO
 	require.NoError(t, json.Unmarshal(call("GET", base+"/by-key/"+olderKey, "", nil, 200), &previous))
@@ -232,6 +299,10 @@ func testImageAnalysisHTTPThroughOwners(t *testing.T, f *acquisitionHTTPFixture,
 	}
 	require.Equal(t, "completed", approved.Status)
 	require.Equal(t, expectedPoints, approved.ActualMicropoints)
+	if expectedPoints == "0" {
+		require.Equal(t, aicapability.ModelUsageOnly, approved.BillingMode)
+		require.Equal(t, originalLedger, snapshotOwnedChannelPointLedger(t, f.owner))
+	}
 	require.EqualValues(t, 2, calls.Load())
 
 	expectedHistory := 2

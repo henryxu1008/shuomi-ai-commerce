@@ -35,7 +35,8 @@ type ownIntakeApplication struct {
 }
 
 func buildOwnIntakeApplication(parent *productAgentApplication, readMedia ownIntakeMediaReader) (*ownIntakeApplication, error) {
-	if parent == nil || parent.config.ContentOnly || parent.config.ContentTitleOnly || parent.configuration == nil || parent.store == nil || parent.config.CurrentTextPolicies == nil {
+	if parent == nil || !parent.config.productVisionEnabled() || parent.configuration == nil || parent.store == nil || parent.config.CurrentTextPolicies == nil ||
+		parent.config.ProductVisionOrganization != "" && readMedia == nil {
 		return nil, nil
 	}
 	routes, err := newProductTextRouteResolver(parent.config, nil)
@@ -51,6 +52,7 @@ func newIntakeRuntime(parent *productAgentApplication, readMedia ownIntakeMediaR
 	}
 	a := &ownIntakeApplication{parent: parent, readMedia: readMedia, resolve: resolve, receipts: receipts, proposals: chat}
 	a.executor = &governed.Executor{Ledger: parent.config.Ledger, Logger: parent.config.TextLogger, Admission: parent.textAdmission, Resolve: a.resolve, BaseTransport: parent.config.TextTransport, PresetVisionTransport: parent.config.PlatformChannels.PresetVisionTransport(),
+		OwnedPresetTransport: parent.config.PlatformChannels.OwnedPresetTransport(), AuthorizeInvocation: parent.AuthorizeModelInvocation,
 		Authorize: func(ctx context.Context, in aicapability.TextInputIdentity) error {
 			id, err := a.identity(ctx)
 			if err != nil || in.Operation != aicapability.OperationOwnProductIntake || id.OrganizationID != in.OrganizationID || id.ActorID != in.ActorID || id.MemberID != in.MemberID {
@@ -62,7 +64,6 @@ func newIntakeRuntime(parent *productAgentApplication, readMedia ownIntakeMediaR
 	kind := intake.Schema
 	if chat != nil {
 		kind = intake.ProposalSchema
-		a.executor.AuthorizeInvocation = parent.AuthorizeModelInvocation
 	}
 	guard, err := configstore.NewGuard(parent.config.RunDB, parent.configuration, parent.store, func(id, version string) (agent.Limits, error) {
 		if id != agentconfig.OwnIntakeAgentID || version != agentconfig.OwnIntakeAgentVersion {
@@ -216,6 +217,9 @@ func (a *ownIntakeApplication) prepare(ctx context.Context, key string, body own
 	}
 	limits := a.parent.config.Limits
 	limits.ModelCalls = 1
+	if route.Profile.BillingMode == aicapability.ModelUsageOnly && !route.Profile.OwnedProductVisionWithin(limits.Currency, limits.CostMicros) {
+		return out, agent.ErrUnavailable
+	}
 	request := agent.Request{Key: key, Binding: input.binding, PolicyVersion: agentconfig.OwnIntakePolicyVersion, PromptVersion: agentconfig.OwnIntakePromptVersion, Limits: limits}
 	s, err := a.parent.configuration.Prepare(ctx, agentconfig.StartCommand{Scope: intakeScope(id), MemberID: id.MemberID, ExpectedModeRevision: mode.Revision, AgentID: agentconfig.OwnIntakeAgentID, AgentVersion: agentconfig.OwnIntakeAgentVersion, Request: request, ExecutionModelProfile: route.Profile})
 	if err != nil {
@@ -343,7 +347,17 @@ func ownIntakeQuote(s agentconfig.Snapshot, in ownIntakeTransient, runID string)
 		return proposalQuote(s, in, text)
 	}
 	q, err := aicapability.QuoteText(text)
-	if err != nil || q.MaximumTokens > s.Request.Limits.Tokens || q.MaximumCostMicros > s.Request.Limits.CostMicros || q.Currency != s.Request.Limits.Currency {
+	limits := s.Request.Limits
+	if err != nil || q.MaximumTokens > limits.Tokens {
+		return text, q, agent.ErrUnavailable
+	}
+	if q.BillingMode == aicapability.ModelUsageOnly {
+		// The approved upper bound is part of the frozen model digest. Usage-only
+		// quotes never carry a customer tariff, point reservation or charge.
+		if !text.Profile.OwnedProductVisionWithin(limits.Currency, limits.CostMicros) || q.Currency != "" || q.MaximumCostMicros != 0 {
+			return text, q, agent.ErrUnavailable
+		}
+	} else if q.MaximumCostMicros > limits.CostMicros || q.Currency != limits.Currency {
 		return text, q, agent.ErrUnavailable
 	}
 	return text, q, nil
@@ -470,7 +484,25 @@ func (a *ownIntakeApplication) validatedReceipt(ctx context.Context, s agentconf
 	if err != nil {
 		return out, err
 	}
-	if a.proposals != nil && (f.BillingMode != aicapability.ModelUsageOnly || !f.UsageKnown || f.ConfigurationVersion != s.ExecutionModelProfile.RoutingPolicyVersion || f.CredentialReference != s.ExecutionModelProfile.CredentialVersion || f.PromptVersion != s.Request.PromptVersion || f.PromptKey != s.ExecutionModelProfile.OutputSchemaVersion || f.RoutingKey != s.ExecutionModelProfile.ClientName || f.ModelID != s.ExecutionModelProfile.ModelID) {
+	profile := s.ExecutionModelProfile
+	direct := profile.BillingMode == aicapability.ModelUsageOnly
+	observed := history[0].ObservedUsage
+	// Historical platform snapshots may omit the mode. Never cross from
+	// a point-funded snapshot to a direct receipt (or the reverse).
+	if direct != (f.BillingMode == aicapability.ModelUsageOnly) || direct != observed.UsageOnly {
+		return out, agent.ErrConflict
+	}
+	if direct && a.proposals == nil {
+		if !profile.OwnedProductVision() || !profile.MatchesDirectVisionReceipt(f) ||
+			observed.Currency != "" || observed.CostMicros != 0 || observed.Tokens != int64(f.TotalTokens) ||
+			f.TenantID != s.Scope.OrganizationID || f.MemberID != s.MemberID || f.InvocationID != out.InvocationID || f.InputHash != out.InputHash ||
+			f.Capability != aicapability.CapabilityProductEnrichText || f.PromptVersion != s.Request.PromptVersion {
+			return out, agent.ErrConflict
+		}
+	}
+	if a.proposals != nil && (f.BillingMode != aicapability.ModelUsageOnly || !f.UsageKnown || f.ConfigurationVersion != profile.RoutingPolicyVersion ||
+		f.CredentialReference != profile.CredentialVersion || f.PromptVersion != s.Request.PromptVersion || f.PromptKey != profile.OutputSchemaVersion ||
+		f.RoutingKey != profile.ClientName || f.ModelID != profile.ModelID) {
 		return out, agent.ErrConflict
 	}
 	if !ok || f.UserID != s.Scope.ActorID || f.Operation != aicapability.OperationOwnProductIntake || f.AgentRunID != out.RunID ||

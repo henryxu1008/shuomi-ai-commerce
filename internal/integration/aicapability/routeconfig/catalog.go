@@ -29,6 +29,7 @@ type ImageAdmission struct {
 	Billing            aicapability.OfficialModelBilling `json:"billing"`
 }
 type Definition struct {
+	productVisionTrial               bool
 	CredentialOwner                  string             `json:"-"`
 	OptionalTitle                    bool               `json:"-"`
 	OptionalProjectPlan              bool               `json:"-"`

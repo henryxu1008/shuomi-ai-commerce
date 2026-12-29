@@ -25,7 +25,7 @@ type sharedVisionComponent struct {
 func (c GuardConfig) visionRequest() *chatImageRequest {
 	if c.AdapterPolicyVersion == ai.SharedProductVisionPolicy {
 		r := c.SingleImage
-		if c.chatImages != nil || c.UsageOnly || r == nil || c.operation != ai.OperationProductImageAnalysis && c.operation != ai.OperationOwnProductIntake {
+		if c.chatImages != nil || r == nil || c.operation != ai.OperationProductImageAnalysis && c.operation != ai.OperationOwnProductIntake {
 			return nil
 		}
 		return &chatImageRequest{Operation: c.operation, Images: []ai.SingleImageInput{r.Image}, System: r.System, Prompt: r.Prompt}
