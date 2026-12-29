@@ -28,10 +28,10 @@ func SingleImagePurpose(policy string) bool {
 }
 
 // SingleImagePromptEstimate is a frozen reference input estimate, not a
-// manufacturer's hard bound. The Mini policy retains its admitted estimate;
-// other purposes require an explicit bounded estimate in the trusted profile.
+// manufacturer's hard bound. Shared vision adds protocol-specific estimates
+// for the actual image dimensions before quoting.
 func SingleImagePromptEstimate(p ModelProfile) int64 {
-	if p.AdapterPolicyVersion == SingleImageMiniAdapterPolicy {
+	if p.AdapterPolicyVersion == SingleImageMiniAdapterPolicy || SharedVisionPolicy(p.AdapterPolicyVersion) {
 		return SingleImagePromptTokenBound
 	}
 	return p.ImagePromptTokenEstimate

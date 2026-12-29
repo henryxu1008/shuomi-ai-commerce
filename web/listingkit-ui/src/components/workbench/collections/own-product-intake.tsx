@@ -66,6 +66,11 @@ export function OwnProductIntake({scope,member,images,uploaded,disabled,onAdopt}
   try{await task(controller.signal)}
   catch(e){
    if(!controller.signal.aborted){
+    if(e instanceof MarketAPIError&&e.status===409&&e.code==="OWN_INTAKE_IMAGE_REQUIRED"){
+     setPrepared(null);
+     setError("当前模型只核验了图片理解，请选择一张商品图片再检查用量，或请管理员指定支持无图录入的模型。");
+     return;
+    }
     const code=e instanceof MarketAPIError?e.code:"";
     setError(code==="AGENT_NOT_ENABLED"?"当前企业尚未启用自有商品资料整理智能体。":code==="OUTCOME_UNKNOWN"?"请求结果待核实。已确认生成的请求可以查看原结果。":code==="NOT_FOUND"?"暂未查到原生成结果，请稍后再核实。":code==="FORBIDDEN"?"当前成员没有使用权限。":"整理服务暂不可用，或资料和图片未通过校验。");
    }

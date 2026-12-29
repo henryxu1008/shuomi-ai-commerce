@@ -160,7 +160,15 @@ func (s *PlatformChannels) mediaEvidence(ctx context.Context, t textTestTarget, 
 	// same wire does not silently withdraw the enterprise's existing grant.
 	identity, _ := json.Marshal([]any{m.Reference, m.EndpointDigest, m.Revision, t.registration, t.source, t.model, f.ConfigurationVersion, t.ability, op.Project, p.cfg.Version, f.InputHash, f.PromptVersion, snapshot})
 	var frozen []byte
-	if t.presetImage() {
+	if t.ability == "vision" && t.preset {
+		if rate != nil && !rate.VisionInput {
+			return mediaEvidence{}, nil
+		}
+		wire, ok := governed.NewAbilityProbe(m.Provider, m.BaseURL, t.model, "", "vision")
+		if !ok || f.InputHash != wire.Digest() {
+			return mediaEvidence{}, nil
+		}
+	} else if t.presetImage() {
 		plan := f.PlatformVerification.TextTest.PresetImage
 		if !plan.Matches(m.Provider, t.model, t.ability) || rate != nil && rate.Preset != plan {
 			return mediaEvidence{}, nil
@@ -274,9 +282,12 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 		hint, why = p.rates.PublicHint(ctx, m.Provider, model, canReadPrices)
 		v.PriceUnavailable = why == "price-unavailable"
 	}
-	imageOnly := hint != (DirectoryHint{}) && !hint.Text && !hint.Vision || m.OwnedGRSaiImageAccount()
-	if m.Provider == "bailian" || m.Provider == "openai" || ai.PresetImageProvider(m.Provider) {
+	// A separate generation/editing tariff is not evidence against image input.
+	if p.rates.SupportsAbility(m.Provider, "vision") || ai.PresetImageProvider(m.Provider) {
 		for _, kind := range []string{"generation", "editing", "vision"} {
+			if !p.rates.SupportsAbility(m.Provider, kind) {
+				continue
+			}
 			candidate := s.withAbility(t, kind)
 			a := AccountAbility{Ability: kind, Organizations: []string{}}
 			var openedProof string
@@ -286,9 +297,6 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 					a.Organizations = append(a.Organizations, g.Organization)
 				}
 			}
-			if kind == "vision" && imageOnly && !hint.Vision && len(a.Organizations) == 0 && s.abilityRateEvidence(ctx, candidate) == "" {
-				continue
-			}
 			rate, why := p.rates.ResolveAbility(ctx, m.Provider, model, kind, canReadPrices)
 			// A settled test can survive a missing document. Only the normal
 			// current-price path below can populate Verified and Proof.
@@ -296,7 +304,6 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 				a.PricePending = s.abilityRateEvidence(ctx, candidate) != ""
 			}
 			if rate.ImageCandidate {
-				imageOnly = true
 				if !a.PricePending && rate.ImageTokens != (testrates.ImageTokenRate{}) {
 					a.ImageTokens = &rate.ImageTokens
 					a.Currency = "USD"
@@ -308,7 +315,7 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 				}
 				// A failed attempt at finding an image or vision price
 				// is not evidence that the model supports that modality.
-				if !a.PricePending && len(a.Organizations) == 0 && !rate.ImageCandidate {
+				if !a.PricePending && len(a.Organizations) == 0 && !rate.ImageCandidate && !(kind == "vision" && hint.Vision) {
 					continue
 				}
 				a.Reason = "price-missing"
@@ -316,15 +323,11 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 					a.Reason = why
 				}
 			} else {
-				if rate.ImageMicros > 0 {
-					imageOnly = true
-				}
 				q, reason := p.quoteFor(candidate, "preview", rate, op, owned)
 				a.Input, a.Output, a.Image, a.Currency = rate.Input, rate.Output, rate.ImageMicros, q.currency
 				if rate.Preset.Valid() {
 					pr := imagePrice(rate.Preset)
 					a.PresetPrice = &pr
-					imageOnly = true
 				}
 				if candidate.controlledImage() && s.openAIImageStopped(ctx, m) {
 					reason = "image-spend-stopped"

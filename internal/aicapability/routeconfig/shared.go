@@ -124,6 +124,7 @@ func (s SharedModelSelection) CategoryDigest(category ModelCategory) (string, er
 // applicable price/FX and conservative bounds. The service never infers these
 // from a model name, a saved choice or caller-provided readiness.
 type ModelQualification struct {
+	SourceVersion     string `json:"-"`
 	CommerceFXMicros  int64  `json:"-"`
 	CommerceFXVersion string `json:"-"`
 	// Display-only default suggestion: no actual registered model has this identity.
@@ -161,6 +162,7 @@ type SharedCategoryReader interface {
 }
 
 type ModelOption struct {
+	SourceVersion     string                            `json:"sourceVersion,omitempty"`
 	ConfigurationOnly bool                              `json:"configurationOnly,omitempty"`
 	PlainChatReady    bool                              `json:"plainChatReady,omitempty"`
 	BillingMode       aicapability.ModelBillingMode     `json:"billingMode,omitempty"`
@@ -191,6 +193,7 @@ type SharedModelPreview struct {
 }
 
 type SharedModelInput struct {
+	VisionQuote      string               `json:"visionQuote,omitempty"`
 	ExpectedRevision string               `json:"expectedRevision"`
 	Selection        SharedModelSelection `json:"selection"`
 }
@@ -209,6 +212,9 @@ type SharedModelService struct {
 func (s *SharedModelService) qualify(ctx context.Context, org string, category ModelCategory, ref ModelBindingReference) (ModelQualification, error) {
 	if s == nil || s.Catalog == nil || ctx == nil || ctx.Err() != nil || !ValidFact(org, 128) {
 		return ModelQualification{}, ErrUnavailable
+	}
+	if category == ModelCategoryMultimodal && chatVisionConnection(ref) != "" {
+		return s.visionQualification(ctx, org, ref, false)
 	}
 	q, err := s.Catalog.QualifyModel(ctx, org, category, ref)
 	return validateModelQualification(org, category, ref, q, err)
@@ -230,7 +236,7 @@ func validateModelQualification(org string, category ModelCategory, ref ModelBin
 	if q.Ready && (!ValidFact(q.ProfileVersion, 128) || !usageOnly && (q.Price.Validate() != nil || !q.Price.MatchesWireModel(q.Model) || q.Price.Channel != q.Channel || !q.Price.IsReferenceEstimate() && !q.Price.IsReferenceImageEstimate() && !ValidFact(q.BoundEvidenceVersion, 128))) {
 		q.Ready, q.Reason = false, "DEPENDENCY_MISSING"
 	}
-	referenceVision := chatVision || category == ModelCategoryMultimodal && q.Text != nil && aicapability.SingleImageProfile(*q.Text)
+	referenceVision := chatVision || category == ModelCategoryMultimodal && q.Text != nil && (q.Text.SharedProductVision() || aicapability.SingleImageProfile(*q.Text))
 	if q.Ready && (q.Price.IsReferenceEstimate() && category != ModelCategoryText && !referenceVision || q.Price.IsReferenceImageEstimate() && category != ModelCategoryImage) {
 		q.Ready, q.Reason = false, "METERING_MAPPING_NOT_ADMITTED"
 	}
@@ -255,6 +261,9 @@ func validateModelQualification(org string, category ModelCategory, ref ModelBin
 }
 
 func (s *SharedModelService) Preview(ctx context.Context, org string, selection SharedModelSelection) (SharedModelPreview, error) {
+	return s.preview(ctx, org, selection, false)
+}
+func (s *SharedModelService) preview(ctx context.Context, org string, selection SharedModelSelection, refresh bool) (SharedModelPreview, error) {
 	if selection.Validate() != nil {
 		return SharedModelPreview{}, ErrInvalid
 	}
@@ -273,7 +282,13 @@ func (s *SharedModelService) Preview(ctx context.Context, org string, selection 
 			out.Ready = false
 			continue
 		}
-		q, err := s.qualify(ctx, org, category, ref)
+		var q ModelQualification
+		var err error
+		if refresh && category == ModelCategoryMultimodal && chatVisionConnection(ref) != "" {
+			q, err = s.visionQualification(ctx, org, ref, true)
+		} else {
+			q, err = s.qualify(ctx, org, category, ref)
+		}
 		if err != nil {
 			return SharedModelPreview{}, err
 		}
@@ -346,6 +361,14 @@ func (s *SharedModelService) Publish(ctx context.Context, org, actor, key string
 				return Payload{}, err
 			}
 		}
+		if input.changedVision(prior) {
+			if err := lockModelChoice(ctx, transaction, org, input.Selection.Multimodal); err != nil {
+				if errors.Is(err, ErrNeedsConfiguration) && input.VisionQuote != "" {
+					return Payload{}, ErrConflict
+				}
+				return Payload{}, err
+			}
+		}
 		options, err := s.Catalog.Options(ctx, org)
 		if err != nil {
 			return Payload{}, err
@@ -363,6 +386,10 @@ func (s *SharedModelService) Publish(ctx context.Context, org, actor, key string
 				if ref == (ModelBindingReference{}) || category == ModelCategoryText {
 					return Payload{}, ErrInvalid
 				}
+			}
+			if category == ModelCategoryMultimodal && chatVisionConnection(ref) != "" {
+				// Validated by the fresh, locked projection below, never by enumeration alone.
+				continue
 			}
 			found := false
 			for _, option := range options {
@@ -394,7 +421,10 @@ func (s *SharedModelService) Publish(ctx context.Context, org, actor, key string
 				return Payload{}, ErrNeedsConfiguration
 			}
 		}
-		_, err = s.Preview(ctx, org, input.Selection)
+		preview, err := s.Preview(ctx, org, input.Selection)
+		if err == nil {
+			err = input.CheckVision(prior, preview)
+		}
 		if err != nil {
 			return Payload{}, err
 		}
@@ -484,7 +514,7 @@ func (s *SharedModelService) readCategory(ctx context.Context, org string, categ
 		return ModelQualification{}, "", ErrNotFound
 	}
 	_, explicit := p.SharedModels.modelChoice(purpose)
-	q, err := s.purposeBase(ctx, org, category, ref, purpose != "" && (explicit || purpose == string(aicapability.OperationCommerceGoalDecision)), s.usesTitleScope(org, purpose))
+	q, err := s.readPurposeBase(ctx, org, category, ref, purpose != "" && (explicit || purpose == string(aicapability.OperationCommerceGoalDecision)), s.usesTitleScope(org, purpose))
 	if err == nil && purpose != "" {
 		q, err = s.forPurpose(ctx, org, aicapability.PurposeOperation(purpose), q)
 	}
@@ -553,7 +583,7 @@ func (s *SharedModelService) Current(ctx context.Context, org string) (Revision,
 	if r.Scope != scope || r.SchemaVersion != 1 || p.SharedModels == nil || p.PlatformPrices != nil || p.Image != nil || p.Text != nil || p.Optional || p.BindingID != "" || p.CredentialVersion != "" || p.Rates != (Rates{}) {
 		return Revision{}, SharedModelPreview{}, ErrInvalid
 	}
-	preview, err := s.Preview(ctx, org, *p.SharedModels)
+	preview, err := s.preview(ctx, org, *p.SharedModels, true)
 	return r, preview, err
 }
 

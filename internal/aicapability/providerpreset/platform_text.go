@@ -29,6 +29,13 @@ func (p Profile) SupportsBoundedCommerce() bool {
 	return p.BillingService != "" && (!p.Broker || p.BillingService == "openrouter")
 }
 
+// SupportsVision describes only the supported request and usage protocol.
+// Require an exact image-input tariff and a current test before admission.
+// A broker needs an enforceable, attributable upstream on every request.
+func (p Profile) SupportsVision() bool {
+	return p.SupportsBoundedCommerce() && (p.Protocol == "openai-compatible" || p.Protocol == "claude-native" || p.Protocol == "google-generate-content")
+}
+
 func PlatformTextService(provider string) (Profile, bool) {
 	if provider == "grsai" {
 		return PlatformTextProfile(PlatformGRSaiTextSetup)

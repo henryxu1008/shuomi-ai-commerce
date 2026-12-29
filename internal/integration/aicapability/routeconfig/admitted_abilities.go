@@ -57,7 +57,7 @@ func (s *PlatformChannels) imageCandidates(ctx context.Context, org, kind, bindi
 			}
 			conn := reg.ConnectionID
 			profile, imagePreset := providerpreset.PlatformTextProfile(reg.Template)
-			extra := kind != "vision" && (imagePreset && ai.PresetImageProvider(profile.BillingService) || owned && reg.Template == cred.GRSaiImageTemplate)
+			extra := kind == "vision" && imagePreset && profile.SupportsVision() || kind != "vision" && (imagePreset && ai.PresetImageProvider(profile.BillingService) || owned && reg.Template == cred.GRSaiImageTemplate)
 			if !(extra || reg.Template == cred.OfficialMiniTemplate || owned && reg.Template == cred.EnterpriseBailianCatalog || !owned && reg.Template == providerpreset.PlatformBailianTextSetup) {
 				continue
 			}
@@ -81,7 +81,19 @@ func (s *PlatformChannels) imageCandidates(ctx context.Context, org, kind, bindi
 				grants = list.Grants
 			}
 			for _, g := range grants {
-				if g.Organization != org || g.Ability != kind || binding != "" && d.AbilityImageBinding(kind, owner, conn, g.Model) != binding {
+				if g.Organization != org || g.Ability != kind {
+					continue
+				}
+				if binding != "" {
+					id := d.AbilityImageBinding(kind, owner, conn, g.Model)
+					if kind == "vision" {
+						id = visionBinding(org, owner, conn, g.Model)
+					}
+					if binding != id {
+						continue
+					}
+				}
+				if !owned && g.Proof == "" {
 					continue
 				}
 				t, e := s.abilityTarget(ctx, org, conn, g.Model, kind, owned)
@@ -104,7 +116,9 @@ func (s *PlatformChannels) imageCandidates(ctx context.Context, org, kind, bindi
 				// Overview reads and publication under the channel lock must remain local.
 				rate, cached := p.rates.CurrentAbility(t.meta.Provider, g.Model, kind, time.Now())
 				var why string
-				if refresh {
+				if refresh && kind == "vision" {
+					rate, why = p.rates.ResolveVerifiedVision(ctx, t.meta.Provider, g.Model, valid)
+				} else if refresh {
 					rate, why = p.rates.ResolveAbility(ctx, t.meta.Provider, g.Model, kind, valid)
 				} else if !cached {
 					continue

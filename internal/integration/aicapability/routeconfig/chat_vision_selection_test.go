@@ -2,6 +2,7 @@ package routeconfiguration
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,6 +22,11 @@ func TestChatVisionQualificationBindsScopeAndPayer(t *testing.T) {
 	a := admittedAbility{Owner: cred.PlatformOwner, Proof: "test-proof", Version: "rev", Rate: testrates.Observation{Price: testrates.Price{Provider: "openai", Model: "future", Snapshot: "future-date", Input: 750000, Output: 4500000, Cached: 75000}, EnterpriseMaxInput: 8000}, Target: textTestTarget{ability: "vision", model: "future", meta: cred.Metadata{Provider: "openai", Channel: cred.OfficialOpenAIChannel, Region: "global", BaseURL: cred.OfficialOpenAIBaseURL, OrganizationID: cred.PlatformOwner, ConnectionID: ai.ScopedCommandID("uc-", "managed", "org", "a", "c"), Reference: "channel-credential-v1:test", EndpointDigest: governed.EndpointIdentityDigest(cred.OfficialOpenAIBaseURL)}}}
 	a.Target.meta.Enabled, a.Target.meta.KeyPresent, a.Target.meta.Revision, a.Target.meta.Account = true, true, 1, "default"
 	a.Target.meta = a.Target.meta.WithIdentity()
+	noSeparateLimit := anchor
+	noSeparateLimit.MaximumMicropoints = 0
+	require.True(t, a.chatVision("org", noSeparateLimit, fx, now).Ready)
+	noSeparateLimit.MaximumCostMicros = 0
+	require.False(t, a.chatVision("org", noSeparateLimit, fx, now).Ready)
 	q := a.chatVision("org", anchor, fx, now)
 	require.True(t, q.Ready, q.Reason)
 	require.Equal(t, int64(8000), q.Text.MaximumPromptTokens)
@@ -30,6 +36,38 @@ func TestChatVisionQualificationBindsScopeAndPayer(t *testing.T) {
 	require.False(t, a.chatVision("other", anchor, fx, now).Ready)
 	require.False(t, a.chatVision("org", anchor, nil, now).Ready)
 	verifyVisionSelection(t, q, a.Target.meta)
+	tooSmall := a
+	tooSmall.Rate.EnterpriseMaxInput = 4096
+	require.False(t, tooSmall.chatVision("org", anchor, fx, now).Ready)
+	tooSmall = a
+	tooSmall.Rate.Input = 10000000
+	require.False(t, tooSmall.chatVision("org", anchor, fx, now).Ready)
+	for _, op := range []ai.Operation{ai.OperationProductImageAnalysis, ai.OperationOwnProductIntake} {
+		product := anchor
+		product.Scope.Capability = string(op)
+		product.Text = &governed.RoutePolicy{Profile: anchor.Text.Profile}
+		shape := &product.Text.Profile
+		shape.Currency = "CNY"
+		shape.MaximumInputBytes = 1 << 20
+		shape.MaximumOutputBytes = 1 << 16
+		shape.PromptVersion, shape.OutputSchemaVersion = ai.ImageAnalysisPrompt, ai.ImageAnalysisResult
+		if op == ai.OperationOwnProductIntake {
+			shape.PromptVersion, shape.OutputSchemaVersion = ai.OwnIntakeImagePrompt, ai.OwnIntakeImageResult
+		}
+		product.MaximumCostMicros = 300000
+		selection := a.productVision("org", product, fx, now)
+		require.True(t, selection.Ready, selection.Reason)
+		require.Equal(t, q.Reference, selection.Reference)
+		require.True(t, governed.ValidRouteProfile(*selection.Text, op))
+		require.False(t, governed.ValidRouteProfile(*selection.Text, ai.OperationAIWorkbenchChatImages))
+		combined := a.visionChoice("org", []Definition{anchor, product}, fx, now)
+		require.Len(t, combined.TextProfiles, 2)
+		verifyVisionPurposeProjection(t, combined, op)
+		product.MaximumMicropoints = 0
+		require.False(t, a.productVision("org", product, fx, now).Ready)
+		product.MaximumMicropoints = 1
+		require.False(t, a.productVision("org", product, fx, now).Ready)
+	}
 	a.Owner, a.Target.meta.OrganizationID = "org", "org"
 	a.Target.meta = a.Target.meta.WithIdentity()
 	owned := a.chatVision("org", anchor, fx, now)
@@ -39,6 +77,24 @@ func TestChatVisionQualificationBindsScopeAndPayer(t *testing.T) {
 	require.Zero(t, owned.Price)
 	require.Zero(t, owned.TextPurposeSpendLimits)
 	verifyVisionSelection(t, owned, a.Target.meta)
+	// Maximum context is not a mandatory minimum spend. An expensive
+	// account can serve a small photo when the whole envelope fits.
+	costly := a
+	costly.Rate.Input, costly.Rate.Output, costly.Rate.EnterpriseMaxInput = 10000000, 50000000, 16384
+	fitted := costly.chatVision("org", anchor, fx, now)
+	require.False(t, fitted.Ready, "insufficient budget for a complete, small image question")
+	usable := anchor
+	usable.MaximumCostMicros = 61440
+	require.False(t, costly.chatVision("org", usable, fx, now).Ready, "independent points limit still applies")
+	usable.MaximumMicropoints = 0 // amount-only Chat policy, as on deployments without a separate purpose cap
+	fitted = costly.chatVision("org", usable, fx, now)
+	require.True(t, fitted.Ready)
+	verifyFitsRealQuestion(t, *fitted.Text)
+	require.Equal(t, ai.SharedChatVisionMinimumPrompt, fitted.Text.MaximumPromptTokens)
+	require.LessOrEqual(t, fitted.Text.MaximumPromptTokens*10+fitted.Text.MaximumCompletionTokens*50, usable.MaximumCostMicros)
+	tight := anchor
+	tight.MaximumCostMicros = 30000
+	require.False(t, costly.chatVision("org", tight, fx, now).Ready)
 	for _, owner := range []string{cred.PlatformOwner, "org"} {
 		a.Owner = owner
 		a.Rate.Price = testrates.Price{Provider: "bailian", Model: "future", Input: 750000, Output: 4500000}
@@ -70,7 +126,7 @@ func (f *visionSelectionFixture) ModelOperations(org string) []ai.Operation {
 func (f *visionSelectionFixture) Options(context.Context, string) ([]d.ModelOption, error) {
 	return nil, nil
 }
-func (f *visionSelectionFixture) ChatVisionChoices(_ context.Context, org string) ([]d.ModelQualification, error) {
+func (f *visionSelectionFixture) VisionChoices(_ context.Context, org, _ string, _ bool) ([]d.ModelQualification, error) {
 	if org != "org" {
 		return nil, nil
 	}
@@ -133,4 +189,149 @@ func verifyVisionSelection(t *testing.T, q d.ModelQualification, m cred.Metadata
 	_, e = resolver.Resolve(ctx, input)
 	require.Error(t, e)
 	require.Equal(t, int32(1), acct.reads.Load())
+	verifyVisionDefault(t, s, c, q)
+
+}
+
+func verifyVisionDefault(t *testing.T, s *titleCatalogStore, c *visionSelectionFixture, q d.ModelQualification) {
+	ctx := t.Context()
+	s.heads = map[d.Scope]d.Revision{}
+	svc := &d.SharedModelService{Catalog: c, Repository: s, PurposeSelectionOnly: true}
+	cmd := d.SharedModelInput{ExpectedRevision: d.NoRevision, Selection: d.SharedModelSelection{SchemaVersion: 2, UnitVersion: ai.AIPointMicrounitV1, Multimodal: q.Reference}}
+	c.current = []d.ModelQualification{q}
+	options, e := svc.Options(ctx, "org")
+	require.NoError(t, e)
+	require.Len(t, options, 1)
+	require.NotEmpty(t, options[0].Quote)
+	require.Equal(t, q.Source, options[0].Source)
+	cmd.VisionQuote = options[0].Quote
+	staleQuote := cmd
+	staleQuote.VisionQuote = "wrong"
+	_, e = svc.Publish(ctx, "org", "actor", "wrong", staleQuote)
+	require.ErrorIs(t, e, d.ErrConflict)
+	require.Empty(t, s.heads)
+	preview, e := svc.Preview(ctx, "org", cmd.Selection)
+	require.NoError(t, e)
+	require.Len(t, preview.Models, 1)
+	require.True(t, preview.Models[0].Ready)
+	stale := q
+	stale.Ready = false
+	stale.Reason = "COST_BOUND_MISSING"
+	c.current = []d.ModelQualification{stale}
+	_, e = svc.Publish(ctx, "org", "actor", "stale", cmd)
+	require.ErrorIs(t, e, d.ErrConflict)
+	require.Empty(t, s.heads)
+	c.current = []d.ModelQualification{q}
+	_, e = svc.Publish(ctx, "org", "actor", "save", cmd)
+	require.NoError(t, e)
+	actual, _, e := svc.ReadModelPurpose(ctx, "org", ai.OperationAIWorkbenchChatImages, "")
+	require.NoError(t, e)
+	require.Equal(t, q.Reference, actual.Reference)
+	_, _, e = svc.ReadModelPurpose(ctx, "org", ai.OperationOwnProductIntake, "")
+	require.Error(t, e)
+	c.current = nil
+	_, _, e = svc.ReadModelPurpose(ctx, "org", ai.OperationAIWorkbenchChatImages, "")
+	require.Error(t, e)
+}
+
+func TestVisionDefaultUsesOriginalChatCeilings(t *testing.T) {
+	c, _ := setupTitleCatalog(t)
+	c.Platform.TextTests.cfg.UnifiedText = true
+	const org = "org"
+	anchor, ok := c.chatVisionAnchor(org)
+	require.True(t, ok)
+	require.Zero(t, anchor.MaximumMicropoints)
+	require.Positive(t, anchor.MaximumCostMicros)
+	require.Contains(t, c.ModelOperations(org), ai.OperationAIWorkbenchChatImages)
+	c.PurposeEnabled = func(_ string, op ai.Operation) bool { return op != ai.OperationAIWorkbenchChatImages }
+	require.NotContains(t, c.ModelOperations(org), ai.OperationAIWorkbenchChatImages)
+	require.NotContains(t, c.ModelOperations("different"), ai.OperationAIWorkbenchChatImages)
+}
+
+func TestVisionDefaultProviderMatrix(t *testing.T) {
+	now := time.Now()
+	fx := []d.PublishedFXRate{{Currency: "USD", CNYMicrosPerCurrencyUnit: 7000000, Version: "v1", EffectiveFrom: now.Add(-time.Hour), EffectiveUntil: now.Add(time.Hour)}}
+	anchor := Definition{Scope: d.Scope{OrganizationID: "org", Capability: string(ai.OperationAIWorkbenchChatPlan)}, Text: &governed.RoutePolicy{Profile: ai.ModelProfile{MaximumPromptTokens: 8000, MaximumCompletionTokens: 4096, DeadlineBound: time.Minute, Currency: "USD"}}, MaximumCostMicros: 50000}
+	for _, channel := range []string{"google-gemini-content-v1", "anthropic-official-messages-v1", "ark-beijing-chat-v1", "moonshot-cn-chat-v1", "zhipu-cn-chat-v1", "minimax-cn-chat-v1", "openrouter-chat-v1", "deepseek-official-chat-v1"} {
+		t.Run(channel, func(t *testing.T) {
+			desc, ok := providerpreset.PlatformTextProfile(channel)
+			require.True(t, ok)
+			for _, owner := range []string{cred.PlatformOwner, "org"} {
+				model := "future-model"
+				if desc.BillingService == "openrouter" {
+					model = "anthropic/claude-fixture"
+				}
+				m := cred.Metadata{Provider: desc.BillingService, Channel: channel, Region: desc.Region, BaseURL: desc.BaseURL(), OrganizationID: owner, ConnectionID: ai.ScopedCommandID("uc-", "managed", owner, channel, "account"), Enabled: true, KeyPresent: true, Revision: 1, Account: "default"}
+				m = m.WithIdentity()
+				a := admittedAbility{Owner: owner, Proof: "test-proof", Version: "rev", Rate: testrates.Observation{Price: testrates.Price{Provider: m.Provider, Model: model, Input: 750000, Output: 4500000}, EnterpriseMaxInput: 8000, VisionInput: true}, Target: textTestTarget{ability: "vision", model: model, meta: m, preset: true, source: channel, version: "source-version"}}
+				q := a.chatVision("org", anchor, fx, now)
+				require.True(t, q.Ready, q.Reason)
+				require.True(t, q.Text.SharedChatVision())
+				require.False(t, governed.ValidRouteProfile(*q.Text, ai.OperationOwnProductIntake))
+				if owner == "org" {
+					require.Equal(t, "source-version", q.DefaultOption().SourceVersion)
+					require.Zero(t, q.Price)
+					require.Equal(t, ai.ModelUsageOnly, q.Text.BillingMode)
+				} else {
+					require.Equal(t, desc.Currency, q.Price.Currency)
+					require.Equal(t, ai.ModelPlatformPoints, q.Text.BillingMode)
+				}
+				a.Target.meta.BaseURL = "https://example.invalid"
+				require.False(t, a.chatVision("org", anchor, fx, now).Ready)
+			}
+		})
+	}
+}
+
+// The same saved reference must resolve to the business-specific protocol
+// and limits, never the Chat schema from the first eligible anchor.
+func verifyVisionPurposeProjection(t *testing.T, q d.ModelQualification, op ai.Operation) {
+	t.Helper()
+	ctx := t.Context()
+	scope := d.Scope{OrganizationID: "org", Capability: d.SharedModelCapability}
+	st := &titleCatalogStore{bailianVerificationFixture: &bailianVerificationFixture{heads: map[d.Scope]d.Revision{}}}
+	st.put(scope, d.Payload{SharedModels: &d.SharedModelSelection{SchemaVersion: 2, UnitVersion: ai.AIPointMicrounitV1, Multimodal: q.Reference}})
+	c := &visionSelectionFixture{SharedCatalog: &SharedCatalog{}, current: []d.ModelQualification{q}}
+	svc := &d.SharedModelService{Repository: st, Catalog: c, PurposeSelectionOnly: true}
+	reader := SharedTextReader{Service: svc}
+	var last string
+	for _, purpose := range []ai.Operation{ai.OperationAIWorkbenchChatImages, op} {
+		policy, err := reader.ReadPolicy(ctx, governed.RouteKey{OrganizationID: "org", Operation: purpose})
+		require.NoError(t, err)
+		require.Equal(t, purpose, ai.VisionPurpose(policy.Profile.PromptVersion, policy.Profile.OutputSchemaVersion))
+		require.Equal(t, q.TextPurposeSpendLimits[string(purpose)], policy.TextPurposeSpendLimits)
+		require.NotEqual(t, last, policy.Profile.RoutingPolicyVersion)
+		last = policy.Profile.RoutingPolicyVersion
+	}
+}
+
+func TestSharedVisionUsesProbeTransportWithoutChangingTextGrant(t *testing.T) {
+	var channels *PlatformChannels
+	require.Nil(t, channels.PresetVisionTransport())
+	channels = &PlatformChannels{}
+	require.Nil(t, channels.PresetVisionTransport())
+	tr := governed.NewRegisteredChannelTransport()
+	p, e := newTextTests(TextTestConfig{UnifiedText: true}, nil, nil, tr, nil)
+	require.NoError(t, e)
+	channels.TextTests = p
+	require.Nil(t, channels.PresetTextTransport())
+	require.Same(t, tr, channels.PresetVisionTransport())
+	require.Nil(t, channels.OwnedPresetTransport())
+	p.cfg.UnifiedText = false
+	require.Nil(t, channels.PresetVisionTransport())
+}
+
+func verifyFitsRealQuestion(t *testing.T, p ai.ModelProfile) {
+	t.Helper()
+	id := strings.Repeat("x", 128)
+	q, e := ai.QuoteText(ai.TextInputIdentity{
+		OrganizationID: id, ActorID: id, MemberID: id, Profile: p,
+		Operation: ai.OperationAIWorkbenchChatImages, System: ai.ChatImageQuestionSystem, Prompt: "这张图片里有什么？",
+		Images:     []ai.SingleImageInput{{SelectionDigest: strings.Repeat("a", 64), ContentSHA256: strings.Repeat("b", 64), MediaType: "image/jpeg", Width: 256, Height: 256, ByteLength: 8192}},
+		Budget:     ai.TextBudgetRequest{AllocationVersion: ai.ChatImageAllocationV1, TokensRemaining: 12000, ModelCallsRemaining: 1},
+		TaskBudget: ai.TextTaskBudget{Tokens: 12000, ModelCalls: 1},
+	})
+	require.NoError(t, e)
+	require.Positive(t, q.EffectiveBudget.OutputTokens)
+	require.LessOrEqual(t, q.EffectiveBudget.ContextInputTokens, p.MaximumPromptTokens)
 }

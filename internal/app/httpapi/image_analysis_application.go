@@ -184,7 +184,7 @@ func (a *imageAnalysisApplication) runtime(approved bool) (*einoruntime.Runtime,
 	if err != nil {
 		return nil, err
 	}
-	executor := &governed.Executor{Ledger: a.parent.config.Ledger, Logger: a.parent.config.TextLogger, Admission: a.parent.textAdmission, Resolve: routes.Resolve, BaseTransport: a.parent.config.TextTransport, Authorize: func(ctx context.Context, in aicapability.TextInputIdentity) error {
+	executor := &governed.Executor{Ledger: a.parent.config.Ledger, Logger: a.parent.config.TextLogger, Admission: a.parent.textAdmission, Resolve: routes.Resolve, BaseTransport: a.parent.config.TextTransport, PresetVisionTransport: a.parent.config.PlatformChannels.PresetVisionTransport(), Authorize: func(ctx context.Context, in aicapability.TextInputIdentity) error {
 		i, e := a.parent.freshIdentity(ctx)
 		if e != nil {
 			return e

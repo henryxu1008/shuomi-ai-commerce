@@ -89,7 +89,7 @@ func NewComponent(ctx context.Context, cfg ComponentConfig, guard *GuardedClient
 		return nil, ErrInvalid
 	}
 	maxTokens := cfg.MaximumOutputTokens
-	if cfg.AdapterPolicyVersion == aicapability.SharedChatVisionPolicy {
+	if aicapability.SharedVisionPolicy(cfg.AdapterPolicyVersion) {
 		return &sharedVisionComponent{cfg: cfg, guard: guard}, nil
 	}
 	switch cfg.Adapter {
@@ -397,7 +397,7 @@ func NewGuardedClient(cfg GuardConfig, base http.RoundTripper, finalGate func(co
 	if standardResponsesAdapter(cfg.Adapter) && cfg.MaximumOutputTokens < 16 {
 		return nil, ErrInvalid
 	}
-	if cfg.Adapter == AdapterGoogleGenerateContent && !platformPreset {
+	if cfg.Adapter == AdapterGoogleGenerateContent && !platformPreset && !cfg.presetVision() {
 		if !aicapability.ValidGeminiThinkingMode(cfg.ThinkingMode) {
 			return nil, ErrInvalid
 		}
@@ -422,13 +422,18 @@ func NewGuardedClient(cfg GuardConfig, base http.RoundTripper, finalGate func(co
 		frozen := *cfg.chatImages
 		frozen.Images = append([]aicapability.SingleImageInput(nil), frozen.Images...)
 		cfg.chatImages = &frozen
-	} else if cfg.AdapterPolicyVersion == aicapability.SharedChatVisionPolicy {
+	} else if aicapability.SharedVisionPolicy(cfg.AdapterPolicyVersion) {
 		if !validSharedVisionConfig(cfg) {
 			return nil, ErrInvalid
 		}
-		frozen := *cfg.chatImages
-		frozen.Images = append([]aicapability.SingleImageInput(nil), frozen.Images...)
-		cfg.chatImages = &frozen
+		if cfg.SingleImage != nil {
+			frozen := *cfg.SingleImage
+			cfg.SingleImage = &frozen
+		} else {
+			frozen := *cfg.chatImages
+			frozen.Images = append([]aicapability.SingleImageInput(nil), frozen.Images...)
+			cfg.chatImages = &frozen
+		}
 	} else if cfg.AdapterPolicyVersion == aicapability.ChatImageAdapterPolicy {
 		if cfg.chatImages == nil || cfg.SingleImage != nil || cfg.visionText != nil || cfg.Endpoint != TitlePilotOpenAIEndpoint ||
 			cfg.BillingUsageVersion != "openai-text-v1" || cfg.chatImages.System == "" || cfg.chatImages.Prompt == "" ||
@@ -521,11 +526,11 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 		isResponsesTextAdapter(g.cfg.Adapter) && (req.URL.EscapedPath() != g.endpoint.EscapedPath()+"/responses" || req.URL.ForceQuery || req.URL.User != nil) ||
 		standardResponsesAdapter(g.cfg.Adapter) && req.Host != "" && !strings.EqualFold(req.Host, g.endpoint.Host) ||
 		(g.cfg.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy || officialMiniPolicy(g.cfg.AdapterPolicyVersion)) && req.URL.EscapedPath() != "/v1/chat/completions" ||
-		(officialPlainResponsesPolicy(g.cfg.AdapterPolicyVersion) || g.cfg.AdapterPolicyVersion == aicapability.PlatformOpenAITextPolicy || g.cfg.AdapterPolicyVersion == aicapability.SharedChatVisionPolicy && g.cfg.ProviderID == "openai") && !officialPlainResponsesPath(req) ||
-		g.cfg.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy && !validPresetPath(req, g.cfg) ||
+		(officialPlainResponsesPolicy(g.cfg.AdapterPolicyVersion) || g.cfg.AdapterPolicyVersion == aicapability.PlatformOpenAITextPolicy || aicapability.SharedVisionPolicy(g.cfg.AdapterPolicyVersion) && g.cfg.ProviderID == "openai") && !officialPlainResponsesPath(req) ||
+		(g.cfg.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy || g.cfg.presetVision()) && !validPresetPath(req, g.cfg) ||
 		g.cfg.AdapterPolicyVersion == aicapability.RegisteredPlainChatPolicy && !validRegisteredPlainPath(req, g.endpoint.Host) ||
 		(g.cfg.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy || g.cfg.AdapterPolicyVersion == aicapability.ChatImageAdapterPolicy) && req.URL.EscapedPath() != "/v1/chat/completions" ||
-		(g.cfg.AdapterPolicyVersion == aicapability.BailianProductVisionPolicy || g.cfg.AdapterPolicyVersion == aicapability.PlatformBailianTextPolicy || g.cfg.AdapterPolicyVersion == aicapability.SharedChatVisionPolicy && g.cfg.ProviderID == "bailian") &&
+		(g.cfg.AdapterPolicyVersion == aicapability.BailianProductVisionPolicy || g.cfg.AdapterPolicyVersion == aicapability.PlatformBailianTextPolicy || aicapability.SharedVisionPolicy(g.cfg.AdapterPolicyVersion) && g.cfg.ProviderID == "bailian") &&
 			(req.URL.EscapedPath() != g.endpoint.EscapedPath()+"/chat/completions" || req.URL.ForceQuery || req.URL.User != nil ||
 				req.Host != "" && !strings.EqualFold(req.Host, g.endpoint.Host) ||
 				len(req.Header.Values("Authorization")) != 1 || !strings.HasPrefix(req.Header.Get("Authorization"), "Bearer ") ||
@@ -536,7 +541,7 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 			len(req.Header.Values("Authorization")) != 1 || !strings.HasPrefix(req.Header.Get("Authorization"), "Bearer ") ||
 			len(req.Header.Get("Authorization")) <= len("Bearer ") || len(req.Header.Values("X-Goog-Api-Key")) != 0) ||
 		g.cfg.Adapter == AdapterGoogleGenerateContent && req.URL.EscapedPath() != "/v1beta/models/"+g.cfg.ModelID+":generateContent" ||
-		g.cfg.SingleImage != nil && g.cfg.Adapter != AdapterGoogleGenerateContent &&
+		g.cfg.SingleImage != nil && !aicapability.SharedVisionPolicy(g.cfg.AdapterPolicyVersion) && g.cfg.Adapter != AdapterGoogleGenerateContent &&
 			req.URL.EscapedPath() != strings.TrimSuffix(g.endpoint.EscapedPath(), "/")+"/chat/completions" {
 		return nil, ErrNotDispatched
 	}
@@ -618,7 +623,7 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 	response, err := g.base.RoundTrip(req)
 	if err != nil {
 		diagnostic.emit(req.Context(), "transport", diagnosticErrorCategory(err))
-		if (g.cfg.Adapter == AdapterGRSaiGenerateContent || g.cfg.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy) && errors.Is(err, errRegisteredAddressBlocked) {
+		if (g.cfg.Adapter == AdapterGRSaiGenerateContent || g.cfg.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy || g.cfg.presetVision()) && errors.Is(err, errRegisteredAddressBlocked) {
 			g.addressBlocked.Store(true)
 			return nil, ErrNotDispatched
 		}
@@ -652,7 +657,7 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 		contentType = "application/json"
 	}
 	jsonResponse := strings.HasPrefix(contentType, "application/json")
-	if (g.cfg.AdapterPolicyVersion == aicapability.PlatformBailianTextPolicy || g.cfg.AdapterPolicyVersion == aicapability.PlatformOpenAITextPolicy || g.cfg.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy) && (response.StatusCode != http.StatusOK || !fixedMiniResponseJSON(response.Header)) {
+	if (g.cfg.AdapterPolicyVersion == aicapability.PlatformBailianTextPolicy || g.cfg.AdapterPolicyVersion == aicapability.PlatformOpenAITextPolicy || g.cfg.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy || g.cfg.presetVision()) && (response.StatusCode != http.StatusOK || !fixedMiniResponseJSON(response.Header)) {
 		_ = response.Body.Close()
 		return nil, ErrOutcomeUnknown
 	}
@@ -733,7 +738,7 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 			usage = ObservedUsage{}
 		}
 		var providerID string
-		if g.cfg.AdapterPolicyVersion == aicapability.SharedChatVisionPolicy {
+		if aicapability.SharedVisionPolicy(g.cfg.AdapterPolicyVersion) {
 			usage, providerID = observeSharedVision(raw, g.cfg)
 		}
 		if g.cfg.AdapterPolicyVersion == aicapability.BailianProductVisionPolicy {
@@ -839,7 +844,7 @@ func (cfg GuardConfig) validDecisionFormat() bool {
 }
 
 func validWire(raw []byte, cfg GuardConfig) bool {
-	if cfg.AdapterPolicyVersion == aicapability.SharedChatVisionPolicy {
+	if aicapability.SharedVisionPolicy(cfg.AdapterPolicyVersion) {
 		return validSharedVisionConfig(cfg) && wireSHA(raw) == cfg.visionDigest
 	}
 	if cfg.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy {
@@ -1025,7 +1030,7 @@ func generateMessages(ctx context.Context, component model.BaseChatModel, messag
 		if guard.NetworkSends() == 0 {
 			return TextOutput{}, errors.Join(ErrNotDispatched, err)
 		}
-		if (guard.cfg.UsageOnly || guard.cfg.estimatedSettlement || guard.cfg.directSettlement || guard.cfg.AdapterPolicyVersion == aicapability.SharedChatVisionPolicy || guard.cfg.AdapterPolicyVersion == aicapability.PlatformBailianTextPolicy || guard.cfg.AdapterPolicyVersion == aicapability.PlatformOpenAITextPolicy || guard.cfg.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy) && usage.Known {
+		if (guard.cfg.UsageOnly || guard.cfg.estimatedSettlement || guard.cfg.directSettlement || aicapability.SharedVisionPolicy(guard.cfg.AdapterPolicyVersion) || guard.cfg.AdapterPolicyVersion == aicapability.PlatformBailianTextPolicy || guard.cfg.AdapterPolicyVersion == aicapability.PlatformOpenAITextPolicy || guard.cfg.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy) && usage.Known {
 			return TextOutput{Usage: usage, ProviderRequestID: guard.ProviderRequestID()}, ErrInvalid
 		}
 		return TextOutput{Usage: usage, ProviderRequestID: guard.ProviderRequestID()}, ErrOutcomeUnknown

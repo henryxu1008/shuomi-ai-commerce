@@ -8,7 +8,7 @@ import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {z} from "zod";
 import {automaticFXStatus} from "@/lib/contracts/model-route-pricing";
 import {useProviderWorkspaceRoute,type ProviderWorkspaceRoute} from "./provider-workspace-route";
-import {providerWorkspaceHref,providerModelHint} from "@/lib/contracts/provider-workspace-navigation";
+import {providerWorkspaceHref,providerModelHint,type ProviderModelHint} from "@/lib/contracts/provider-workspace-navigation";
 import {ProviderOverviewDirectory} from "./provider-overview-directory";
 import { SearchServiceSettings, useSearchSettingsAvailable, useSearchSettingsPending } from "./search-service-settings";
 import {PlatformServiceWorkspace} from "./platform-service-types";
@@ -18,7 +18,7 @@ import {Card} from "@/components/ui/card";
 import {ConsolePage,ConsoleState} from "../console/console-page";
 import {useResourcePending} from "../resources/resource-pending";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
-import {categorySelection,publishedModelManufacturers,canonicalPriceFacts,withoutPublicationVersion,officialRates,routeInput,priceInput,pricePreview,routeOptions,routeCurrent,routeHistory,routePreview,routeReceipt,modelLabels,modelChannelLabel,formatCurrencyMicros,parseCurrencyMicros,type RouteInput,type RouteRevision,type ModelOption,type PriceInput} from "@/lib/contracts/model-route-pricing";
+import {availableVisionQuote,dynamicVision,matchesRoutePreview,categorySelection,publishedModelManufacturers,canonicalPriceFacts,withoutPublicationVersion,officialRates,routeInput,priceInput,pricePreview,routeOptions,routeCurrent,routeHistory,routePreview,routeReceipt,modelLabels,modelChannelLabel,formatCurrencyMicros,parseCurrencyMicros,type RouteInput,type RouteRevision,type ModelOption,type PriceInput} from "@/lib/contracts/model-route-pricing";
 import {modelServicesHref,modelServicesPath,platformModelPricesPath,platformModelServicesPath,platformSearchServicesPath,platformServiceTypeFromQuery,platformWorkspaceType,withPlatformServiceType,type ModelServiceCategory,type ModelServicesNavigation,type PlatformModelSection,type PlatformServiceType} from "@/lib/contracts/model-services-navigation";
 import styles from "./model-route-pricing.module.css";
 import providerStyles from "./common-model-providers.module.css";
@@ -240,7 +240,9 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
 
  const searchParams=useSearchParams();
  const dedicatedPurposes=enterpriseSection==="purposes"&&configure&&area==="enterprise"&&!destination.category;
- const originModel=dedicatedPurposes?providerModelHint(searchParams,scope.organizationId):undefined;
+ const hint=providerModelHint(searchParams,scope.organizationId);
+ const originModel=dedicatedPurposes?hint:undefined;
+ const visionOrigin=workspace&&configure&&enterpriseSection==="images"&&hint?.media==="vision"?hint:undefined;
  function openSettings(next:ModelDestination, fromOverview?:ModelServiceCategory) {
   if(fromOverview)overviewCategory.current=fromOverview;
   setDestination(next);
@@ -347,7 +349,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
    </div>}
    {(providerRoute||enterpriseSection==="provider-models")&&area==="enterprise"&&<div><Button type="button" variant="ghost" onClick={()=>openSettings({area:"credentials"})}>{providerRoute?"返回渠道详情":"返回提供方模型"}</Button></div>}
    {area==="enterprise"&&enterpriseSection==="images"&&imageSettings}
-   {!dedicatedPurposes&&(area === "search" ? <SearchServiceSettings workspace={workspace} disabled={blocked} scope={scope} member={context.effectiveMemberId??""} configure={configure} owned={credentials&&channels} platform={platform} canWrite={canMaintain&&!blocked} otherSearchHref={otherSearchHref}/> : area === "enterprise" ? (textChoiceEnabled&&destination.category!=="multimodal"&&destination.category!=="image-generation"?<EnterpriseTextChoice workspace={workspace} publishedRevision={publishedRevision} retryRead={retryDefaults} canAdd={credentials&&channels} purposesEnabled={published.data?.modelPurposesEnabled} disabled={blocked||published.isError||checkingDefaults} scope={scope} member={context.effectiveMemberId??""} focusId={focusReference} onSaved={()=>refresh(true)}/>:<EnterpriseModelEditor workspace={workspace} canAdd={credentials&&channels} scope={scope} draftState={[draft,setDraft]} focusTarget={destination} imageOnly={textChoiceEnabled} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} onCredentials={credentials||channels?selected=>openSettings({area:"credentials",model:selected},selected.category):undefined} />)
+   {!dedicatedPurposes&&(area === "search" ? <SearchServiceSettings workspace={workspace} disabled={blocked} scope={scope} member={context.effectiveMemberId??""} configure={configure} owned={credentials&&channels} platform={platform} canWrite={canMaintain&&!blocked} otherSearchHref={otherSearchHref}/> : area === "enterprise" ? (textChoiceEnabled&&destination.category!=="multimodal"&&destination.category!=="image-generation"?<EnterpriseTextChoice workspace={workspace} publishedRevision={publishedRevision} retryRead={retryDefaults} canAdd={credentials&&channels} purposesEnabled={published.data?.modelPurposesEnabled} disabled={blocked||published.isError||checkingDefaults} scope={scope} member={context.effectiveMemberId??""} focusId={focusReference} onSaved={()=>refresh(true)}/>:<EnterpriseModelEditor key={JSON.stringify(visionOrigin)} visionOrigin={visionOrigin} workspace={workspace} canAdd={credentials&&channels} scope={scope} draftState={[draft,setDraft]} focusTarget={destination} imageOnly={textChoiceEnabled} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} onCredentials={credentials||channels?selected=>openSettings({area:"credentials",model:selected},selected.category):undefined} />)
      : area === "credentials" ? <ProviderSelectionAvailability value={hasDefaults?{text:textChoiceEnabled,revision:publishedRevision,purposes:!!published.data?.modelPurposesEnabled,checking:checkingDefaults||blocked,retry:retryDefaults}:undefined}>
        {workspace&&channels&&!blocked&&(!configure?
         <p>当前账号只能管理提供方，请有模型设置权限的管理员选择默认型号。</p>:
@@ -428,9 +430,9 @@ function EnterpriseImageDefaultAction({scope,category,disabled,onSaved,card}:{
  const [open,setOpen]=useState(false);
  const trigger=useRef<HTMLButtonElement>(null);
  const context=useWorkbenchContext();
- const title=category==="multimodal"?"更换默认看图模型":"更换默认商品图片模型";
+ const title=category==="multimodal"?"更换默认图片理解模型":"更换默认商品图片模型";
  return <>{card?<button ref={trigger} type="button" disabled={disabled} className={styles.prototypeDefaultCard}
-   aria-label={category==="multimodal"?"修改图片分析模型":"修改商品图片模型"} onClick={()=>setOpen(true)}>{card}</button>:
+   aria-label={category==="multimodal"?"修改图片理解模型":"修改商品图片模型"} onClick={()=>setOpen(true)}>{card}</button>:
    <Button ref={trigger} variant="link" disabled={disabled} aria-label={title} onClick={()=>setOpen(true)}>更换</Button>}
   {open&&<AccountDialog title={title} returnFocusRef={trigger} onClose={()=>setOpen(false)}>
    {context.error&&<p role="alert">暂时无法确认当前企业。<Button variant="link" onClick={()=>void context.retry()}>重新核对</Button></p>}
@@ -439,7 +441,14 @@ function EnterpriseImageDefaultAction({scope,category,disabled,onSaved,card}:{
  </>;
 }
 
+function linkedVision(models:ModelOption[],hint:ProviderModelHint){
+ const eligible=models.filter(option=>option.source==="enterprise"&&option.model===hint.model&&option.sourceVersion===hint.version&&
+  option.reference.version.startsWith("vision-v1-"+hint.connectionId+".media-")&&availableVisionQuote(option));
+ return eligible.length===1?eligible[0]:undefined;
+}
+
 type ModelEditorProps = {
+ visionOrigin?:ProviderModelHint;
  workspace?:boolean;
  canAdd?:boolean;
  scope:ModelRouteScope;
@@ -453,14 +462,15 @@ type ModelEditorProps = {
  onCredentials?:(model:ModelOption)=>void;
 };
 
-export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=false,compactImage,workspace=false,canAdd=false,disabled=false,unconfirmed=false,onSaved,onCredentials}:ModelEditorProps){
+export function EnterpriseModelEditor({scope,visionOrigin,draftState,focusTarget,imageOnly=false,compactImage,workspace=false,canAdd=false,disabled=false,unconfirmed=false,onSaved,onCredentials}:ModelEditorProps){
  const published=usePublishedModels(scope,!unconfirmed);
  const imageWorkspace=imageOnly&&workspace;
  const [editingImage,setEditingImage]=useState<ModelServiceCategory|undefined>(compactImage);
- const options=useQuery({queryKey:[...settingsKey(scope),"options"],queryFn:({signal})=>modelRouteRequest(scope,"/enterprise/options",routeOptions,{signal}),enabled:!unconfirmed,retry:false,gcTime:0,refetchOnWindowFocus:false});
+ const options=useQuery({queryKey:[...settingsKey(scope),"options"],queryFn:({signal})=>readWorkspace(scope,"/enterprise/options",routeOptions,{signal}),enabled:!unconfirmed,retry:false,gcTime:0,refetchOnWindowFocus:false});
  const history=useQuery({queryKey:[...settingsKey(scope),"history","enterprise"],queryFn:({signal})=>readEnterpriseHistory(scope,signal),enabled:!unconfirmed&&!imageWorkspace,retry:false,gcTime:0,refetchOnWindowFocus:false});
  const localDraft=useState<RouteInput|null>(null);
- const [draft,setDraft]=draftState??localDraft;
+ const [draft,setDraft]=visionOrigin?localDraft:draftState??localDraft;
+ const [launch,setLaunch]=useState<"resolved"|"missing">();
  const [preview,setPreview]=useState<{input:RouteInput;value:z.infer<typeof routePreview>;readAt:number;optionsAt:number}|null>(null);
  const state=usePublish(scope,"enterprise",async()=>{
   setDraft(null);
@@ -478,6 +488,24 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
  const offline=useModelOffline();
  const editingBlocked=disabled||offline||state.locked||draftStale||published.fetchStatus!=="idle"||options.fetchStatus!=="idle";
  const optionsData=options.data;
+ // A provider link can seed a local draft once. Later reads must not overwrite edits or reapply a cancelled choice.
+ if(visionOrigin&&imageWorkspace&&!launch&&!loading&&!readFailed&&!editingBlocked&&!unconfirmed&&optionsData&&published.data){
+  const linked=linkedVision(optionsData.models,visionOrigin);
+  setLaunch(linked?"resolved":"missing");
+  if(linked&&!draft&&(!choice.multimodal||!sameReference(choice.multimodal,linked.reference))){
+   localDraft[1]({expectedRevision:id,selection:{...choice,multimodal:linked.reference},visionQuote:linked.quote});
+   setEditingImage("multimodal");
+  }
+ }
+ function needsQuote(ref:RouteInput["selection"]["multimodal"]){
+  return !!ref&&dynamicVision(ref)&&(!publishedChoice?.multimodal||!sameReference(ref,publishedChoice.multimodal));
+ }
+ function quoteFor(ref:ModelOption["reference"]){
+  const matches=optionsData?.models.filter(m=>m.category==="multimodal"&&sameReference(m.reference,ref));
+  return matches?.length===1?availableVisionQuote(matches[0]):undefined;
+ }
+ const vision=choice.multimodal;
+ const quoteStale=!!vision&&needsQuote(vision)&&(!draft?.visionQuote||draft.visionQuote!==quoteFor(vision));
  const unavailableCategories=editableCategories.filter(category=>{
   const selected=choice[keyFor[category]];
   if(!selected)return !imageOnly;
@@ -485,11 +513,16 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
   if(imageOnly&&previous&&sameReference(previous,selected))return false;
   return !optionsData?.models.some(model=>model.category===category&&model.reference.id===selected.id&&model.reference.version===selected.version);
  });
- const validSelection=unavailableCategories.length===0&&(imageOnly?!!draft:!!choice.defaultChannel&&!!optionsData?.channels.includes(choice.defaultChannel));
- const currentPreview=!readFailed&&preview&&preview.readAt===published.dataUpdatedAt&&preview.optionsAt===options.dataUpdatedAt&&preview.input.expectedRevision===id?preview:null;
+ const validSelection=!quoteStale&&unavailableCategories.length===0&&(imageOnly?!!draft:!!choice.defaultChannel&&!!optionsData?.channels.includes(choice.defaultChannel));
+ const conflict=!!draft?.visionQuote&&state.failure instanceof ModelRouteError&&state.failure.code==="CONFLICT";
+ const currentPreview=!conflict&&!quoteStale&&!readFailed&&preview&&preview.readAt===published.dataUpdatedAt&&preview.optionsAt===options.dataUpdatedAt&&preview.input.expectedRevision===id?preview:null;
  function choose(selection:RouteInput["selection"]|null) {
   setPreview(null);
-  setDraft(selection?{expectedRevision:id,selection}:null);
+  if(!selection){setDraft(null);return}
+  const ref=selection.multimodal;
+  const visionQuote=ref&&needsQuote(ref)?vision&&sameReference(vision,ref)?draft?.visionQuote:quoteFor(ref):undefined;
+  setDraft({expectedRevision:id,selection,...visionQuote?{visionQuote}:{}});
+  if(launch==="missing")setLaunch("resolved");
  }
  function select(key:keyof typeof keyFor,value:string){
   const model=optionsData?.models.find(m=>m.category===key&&m.reference.id+"/"+m.reference.version===value);
@@ -497,10 +530,18 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
  }
  async function validate(){
   if(loading||readFailed||editingBlocked||!validSelection||!published.data)return;
-  const input=routeInput.parse({expectedRevision:id,selection:choice});
+  const input=routeInput.parse({expectedRevision:id,selection:choice,visionQuote:needsQuote(vision)?draft?.visionQuote:undefined});
+  setPreview(null);
   const readAt=published.dataUpdatedAt,optionsAt=options.dataUpdatedAt;
   await state.run(async signal=>{
    const value=await modelRouteRequest(scope,"/enterprise/validate",routePreview,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input),signal});
+   if(!matchesRoutePreview(input,value))throw new ModelRouteError("CONFLICT",409);
+   if(input.visionQuote&&vision){
+    const expected=optionsData?.models.find(m=>m.category==="multimodal"&&sameReference(m.reference,vision));
+    const actual=value.preview.models.find(m=>m.category==="multimodal");
+    if(!expected||!actual||expected.model!==actual.model||expected.channel!==actual.channel||expected.sourceVersion!==actual.sourceVersion)
+     throw new ModelRouteError("CONFLICT",409);
+   }
    if(state.active.current)setPreview({input,value,readAt,optionsAt});
   });
  }
@@ -509,6 +550,9 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
   void Promise.all([published.refetch(),options.refetch()]);
  }
  const previewHeading = useRef<HTMLHeadingElement>(null);
+ const linkedHeading=useRef<HTMLHeadingElement>(null);
+ const linked=!!launch;
+ useEffect(()=>{if(linked)linkedHeading.current?.focus()},[linked]);
  const sectionHeading=useRef<HTMLHeadingElement>(null);
  const fields=useRef<Partial<Record<ModelServiceCategory,HTMLSelectElement|null>>>({});
  const lastFocusedTarget=useRef<ModelDestination>(null);
@@ -530,8 +574,8 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
   const matchesPublished=!!ref&&!!publishedRef&&sameReference(ref,publishedRef);
   const preset=isVisionPreset(selected??(matchesPublished?publishedModel:undefined));
   const visibleCandidates=candidates.filter(model=>!isVisionPreset(model));
-  const hasReady=visibleCandidates.some(model=>model.ready);
-  const noVisionChoices="暂无可选的图片理解模型，请联系管理员。";
+  const hasReady=visibleCandidates.some(model=>model.ready&&(category!=="multimodal"||!dynamicVision(model.reference)||!!availableVisionQuote(model)));
+  const noVisionChoices="暂无可选的图片理解模型。请联系管理员核对平台是否已开放看图理解，或在企业自有提供方中测试支持看图的型号。";
   const presetNotice=<p>{missingVisionModel}。{hasReady?"请选择可用的图片理解模型。":noVisionChoices}</p>;
   const control=<label className={styles.field}>
     <strong>{modelLabels[category]}</strong>
@@ -547,7 +591,8 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
         const currentLabel = publishedRef && sameReference(publishedRef, model.reference) ? "当前已发布 · " : "";
         const readiness = model.ready ? "模型配置符合条件" : reasonLabels[model.reason??""] ?? "尚未就绪，请核对账号或改选其他型号";
         const suffix = sameName ? `（${currentLabel}${readiness}）` : model.ready ? "" : "（尚未就绪）";
-        const stopped=model.reason==="CHANNEL_DISABLED"||model.reason==="MODEL_BINDING_DISABLED";
+        const stopped=model.reason==="CHANNEL_DISABLED"||model.reason==="MODEL_BINDING_DISABLED"||
+         category==="multimodal"&&dynamicVision(model.reference)&&!availableVisionQuote(model);
         const retain=!!publishedRef&&sameReference(publishedRef,model.reference);
         const duplicateChannel=!!model.channelName&&candidates.some(other=>other!==model&&other.model===model.model&&other.channelName===model.channelName);
         return <option key={value} value={value} disabled={stopped&&!retain}>{model.channelName?model.channelName+" · "+model.model:model.model+" · "+model.channel}{duplicateChannel?`（编号末尾 ${model.reference.id.slice(-8)}）`:""}{suffix}</option>;
@@ -560,11 +605,11 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
    const editing=editingImage===category;
    const active=changed?selected:publishedModel??selected;
    const unconfigured=isVisionPreset(active);
-   const showChoices=unconfigured?hasReady:visibleCandidates.length>0;
+   const showChoices=category==="multimodal"?hasReady:visibleCandidates.length>0;
    return <Card key={category} className={panel.card}>
     <section className={panel.setting} id={defaultModelEditorId(category)} aria-label={defaultsInfo[category].title}>
      <header>
-      <div className={panel.identity}><CategoryIcon category={category}/><h2>企业默认 · {defaultsInfo[category].title}</h2></div>
+      <div className={panel.identity}><CategoryIcon category={category}/><h2 ref={category==="multimodal"?linkedHeading:undefined} tabIndex={-1}>{category!=="multimodal"&&"企业默认 · "}{defaultsInfo[category].title}</h2></div>
       <StatePill ready={!changed&&active?.ready} attention={!active?.ready}>{changed?"待确认":active?.ready?"已配置":active&&!unconfigured?"待处理":"未配置"}</StatePill>
      </header>
      {unconfigured?presetNotice:active?<div className={panel.selected}>
@@ -572,7 +617,14 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
        <ModelName model={active}> · {serviceSourceLabel(active.source)} · {active.ready?businessFeeLabel(active):"暂不可用"}</ModelName>
        {!active.ready&&<p>{reasonLabels[active.reason??""]??"当前型号不可用，请重新选择。"}</p>}
       </div>:<p>{ref?"原型号暂时不可用。":"尚未选择模型。"}</p>}
-     {category==="multimodal"&&!showChoices&&!unconfigured&&<p>{noVisionChoices}</p>}
+     {category==="multimodal"&&<>
+      {!showChoices&&!unconfigured&&<p>{noVisionChoices}</p>}
+      {conflict&&<Button variant="outline" disabled={editingBlocked} onClick={reload}>重新读取图片理解配置</Button>}
+      {launch==="missing"&&<p role="status">该账号的型号或核验状态已变化。请重新选择，或返回提供方核对测试结果和参考价。</p>}
+      {quoteStale&&!draftStale&&<p role="alert">图片理解的报价或可用状态已变化，请取消更改后重新选择。</p>}
+      <p>Chat 图片提问、分析商品图片和自有商品录入默认跟随此模型，已单独指定的业务不变。各业务仍受权限和费用上限限制。</p>
+      {active?.source==="enterprise"&&<p>仅支持平台扣点的商品业务无法使用企业自有账号，请为这些业务选择平台模型。</p>}
+     </>}
      {!compactImage&&<PurposeShortcut scope={scope} category={category} text={published.data?.modelPurposesEnabled} imageDefaults={imageDefaults} image={published.data?.imagePurposeChoiceEnabled}/>}
      {editing&&(category!=="multimodal"||showChoices)&&<div className={panel.subpanel}>{control}
       {selected&&!preset&&<p>{serviceSourceLabel(selected.source)} · {businessFeeLabel(selected)}</p>}
@@ -646,7 +698,7 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
      <div className={styles.modelGrid}>
        {currentPreview.value.preview.models.filter(model=>editableCategories.includes(model.category)&&(!compactImage||model.category===compactImage)).map(model =>
         <div className={styles.modelCard} key={model.category}><ModelReadiness model={model} />
-         {compactImage&&!isVisionPreset(model)&&<p>{serviceSourceLabel(model.source)} · {businessFeeLabel(model)}</p>}
+         {(compactImage||model.category==="multimodal"&&model.source)&&!isVisionPreset(model)&&<p>{serviceSourceLabel(model.source)} · {businessFeeLabel(model)}</p>}
         </div>)}
      </div>
      <p>{imageOnly?"确认保存本次图片模型配置。":"三类模型选择一并保存，使用时分别检查所选模型。"}发布配置不会发起模型调用或启用尚未就绪的功能。已有回执和待确认费用会保留。</p>
@@ -664,14 +716,14 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
 function ModelReadiness({ model, showModel = true }: { model: ModelOption; showModel?: boolean }) {
  if(isVisionPreset(model))return <p>图片理解 · {missingVisionModel}</p>;
  return <div className={styles.summary}>
-   {showModel && <h3>{modelLabels[model.category]}：{model.model}</h3>}
+   {showModel && <h3>{modelLabels[model.category]}：{model.category==="multimodal"&&model.channelName&&model.channelName+" · "}{model.model}</h3>}
    <p data-ready={model.ready} className={styles.readiness}>{model.ready ? "模型配置符合条件" : reasonLabels[model.reason ?? ""] ?? "当前型号不可用，请重新读取状态或改选其他型号"}</p>
    {model.price ? <details className={styles.rateDetails}>
      <summary>参考价与汇率</summary>
      <RateSummary rates={model.price.rates} currency={model.price.currency} />
      <p>价目版本 {model.price.priceVersion}</p>
      <p>1 {model.price.currency} = {formatCurrencyMicros(model.price.cnyMicrosPerCurrencyUnit)} 元人民币 · 汇率版本 {model.price.fxVersion}</p>
-   </details> : <p>暂无适用参考价或汇率。</p>}
+   </details> : model.source==="enterprise"&&model.billingMode==="usage_only"?null:<p>暂无适用参考价或汇率。</p>}
  </div>;
 }
 

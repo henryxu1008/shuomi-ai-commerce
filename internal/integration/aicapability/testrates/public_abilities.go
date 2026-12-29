@@ -67,6 +67,12 @@ func (c *Catalog) ReadPublicAbilities(ctx context.Context, provider string, mode
 		if providerpreset.OfficialTextPriceURL(provider) != "" {
 			_, why := scratch.loadPublic(ctx, b, provider, active)
 			complete = why == ""
+			for _, model := range models {
+				if needsVisionCompanion(provider, b.public[model]) {
+					complete = scratch.supplementVision(ctx, b, provider, active) == "" && complete
+					break
+				}
+			}
 		}
 		if ai.PresetImageProvider(provider) {
 			_, why := scratch.loadImages(ctx, b, provider, active)

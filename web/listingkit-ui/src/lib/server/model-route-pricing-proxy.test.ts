@@ -379,6 +379,24 @@ const receipt=()=>({receipt:{id:"r1",scope:{organizationId:"org-a",capability:"a
 beforeEach(()=>{vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","https://console.test");vi.stubEnv("LISTINGKIT_SERVICE_API_BASE","http://localhost:9000/api/v1")});
 afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs()});
 
+it("binds a dynamic vision quote to the previewed reference without changing legacy requests",async()=>{
+ const reference={id:"um-vision-owner",version:"vision-v1-uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1.media-1"};
+ const body={...input,selection:{...selection,multimodal:reference},visionQuote:"e".repeat(64)};
+ const model={reference,category:"multimodal",source:"enterprise",billingMode:"usage_only",channel:"openai-direct",
+  channelName:"企业账号",model:"fixture",sourceVersion:"source-2",ready:true,quote:body.visionQuote};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const validate=(data:unknown)=>proxyModelRoutePricing(request(data,{},"/enterprise/validate"),"token","maintainer");
+ for(const invalid of [{...body,visionQuote:"x".repeat(64)},{...input,visionQuote:body.visionQuote}]){
+  expect((await validate(invalid)).status).toBe(400);
+ }
+ expect(fetch).not.toHaveBeenCalled();
+ for(const [option,status] of [[model,200],[{...model,quote:"f".repeat(64)},409],[{...model,reference:{...reference,id:"um-vision-other"}},409],[{...model,ready:false},409]] as const){
+  fetch.mockResolvedValueOnce(Response.json({expectedRevision:"NONE",selection:body.selection,preview:{ready:false,models:[option]}}));
+  expect((await validate(body)).status).toBe(status);
+  expect(JSON.parse(fetch.mock.calls.at(-1)![1].body)).toEqual(body);
+ }
+});
+
 it("binds a platform account name write and original readback to the exact member, actor, account, version, and operation",async()=>{
  const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",path="/platform-channels/"+connectionId+"/name";
  const input={expectedMemberId:"member",input:{name:"百炼 · 店铺运营",expectedRevision:"7"}};

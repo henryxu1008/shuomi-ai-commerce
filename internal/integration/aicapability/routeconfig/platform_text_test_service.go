@@ -147,6 +147,16 @@ func newTextTests(cfg TextTestConfig, ledger *store.GormInvocationRecorder, secr
 	return p, nil
 }
 
+// PresetVisionTransport uses exactly the same registered public-only or
+// pinned transport as the platform image-understanding probe. Ordinary
+// preset text and enterprise-owned routes have independent transport grants.
+func (s *PlatformChannels) PresetVisionTransport() http.RoundTripper {
+	if s == nil || s.TextTests == nil || !s.TextTests.cfg.UnifiedText {
+		return nil
+	}
+	return s.TextTests.presetTransport
+}
+
 func (s *PlatformChannels) PresetTextTransport() http.RoundTripper {
 	if s == nil || s.TextTests == nil || !s.TextTests.cfg.UnifiedText || len(s.TextTests.cfg.ModelPins) == 0 {
 		return nil
@@ -788,7 +798,9 @@ func (p *TextTests) send(ctx context.Context, t textTestTarget, q textTestQuote,
 				count, why := governed.CountPlatformTestInput(ctx, q.wire, secret.APIKey, pass, p.transport)
 				if why != "" {
 					reason = why
-				} else if pass(ctx) {
+				} else if count > q.input {
+					reason = "input-count-exceeded"
+				} else if count > 0 && pass(ctx) {
 					err := p.ledger.CommitTextTestCount(ctx, *f, count, pass)
 					switch {
 					case err == nil:

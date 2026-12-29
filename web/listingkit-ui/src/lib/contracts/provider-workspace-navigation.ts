@@ -76,12 +76,15 @@ export type ProviderModelHint={connectionId:string;model:string;version:string;c
 
 export function providerPurposeHref(org:string,connectionId:string,item:{model:string;version:string},target:boolean|ProviderMedia|"content"=false){
  const ability=typeof target==="string"?target:target?"commerce":"text";
- const query=new URLSearchParams({view:"purposes",org,providerChannel:connectionId,model:item.model,version:item.version,ability});
- return modelServicesPath+"?"+query+"#business-models";
+ const vision=ability==="vision";
+ const query=new URLSearchParams({view:vision?"images":"purposes",org,providerChannel:connectionId,model:item.model,version:item.version,ability});
+ return modelServicesPath+"?"+query+(vision?"#enterprise-default-multimodal":"#business-models");
 }
 
 export function providerModelHint(query:Pick<URLSearchParams,"getAll">|null,org:string):ProviderModelHint|undefined{
- if(!query||one(query,"view")!=="purposes"||one(query,"org")!==org)return;
+ if(!query||one(query,"org")!==org)return;
+ const view=one(query,"view");
+ if(view!=="purposes"&&!(view==="images"&&one(query,"ability")==="vision"))return;
  const connectionId=selectedProviderChannel(one(query,"providerChannel")),model=one(query,"model"),version=one(query,"version"),ability=one(query,"ability");
  if(!connectionId||!model||!version||model.length>128||version.length>79)return;
  if(ability==="vision"||ability==="generation"||ability==="editing")return {connectionId,model,version,commerce:false,media:ability};

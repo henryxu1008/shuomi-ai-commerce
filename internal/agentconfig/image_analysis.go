@@ -17,8 +17,8 @@ const (
 	ImageAnalysisSchema           = "image-analysis-config-v1"
 	ImageAnalysisAuthorizedSchema = "image-analysis-config-v2"
 	ImageAnalysisPolicyVersion    = "product-image-analysis-policy-v1"
-	ImageAnalysisPromptVersion    = "product-image-analysis-v1"
-	ImageAnalysisResultVersion    = "image-analysis-result-v1"
+	ImageAnalysisPromptVersion    = aicapability.ImageAnalysisPrompt
+	ImageAnalysisResultVersion    = aicapability.ImageAnalysisResult
 )
 
 // ImageAnalysisConfiguration is an immutable preparation intent in the original

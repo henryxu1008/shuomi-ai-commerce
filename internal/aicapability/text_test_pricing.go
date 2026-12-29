@@ -88,6 +88,33 @@ func TestAbilityLimit(provider, model, ability string) int64 {
 	return 0
 }
 
+// VisionProbeInput is the reservation bound, not a prediction of usage.
+// Only OpenAI has a pre-dispatch count of the exact body. Keep the previous
+// ceiling when affordable and reserve all output tokens before counting.
+func VisionProbeInput(provider string, inputRate, outputRate int64) int64 {
+	switch provider {
+	case "openai":
+		const maxInput = 4096
+		budget := TestAbilityLimit(provider, "", "vision") * 1_000_000
+		if inputRate <= 0 || outputRate <= 0 || outputRate > budget/32 {
+			return 0
+		}
+		return min(maxInput, (budget-outputRate*32)/inputRate)
+	case "bailian":
+		return 4096
+	case "google":
+		// A 256px square fits a single tile. The default Gemini 3/4
+		// media resolution uses 1120 tokens, earlier versions use 258.
+		return 2048
+	case "anthropic":
+		// Fixed 256px swatch: 100 Claude 28px patches and text framing.
+		return 1024
+	default:
+		// Retain the full image allowance without a verified smaller bound.
+		return 4096
+	}
+}
+
 // TextTestEvidence freezes one explicit request. It never contains a prompt,
 // response body, endpoint URL, credential, or an enterprise price publication.
 type TextTestEvidence struct {

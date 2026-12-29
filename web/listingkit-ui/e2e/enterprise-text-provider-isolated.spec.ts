@@ -5,7 +5,8 @@ import {expect,test} from "@playwright/test";
 const secret="codex-chat-compose-synthetic-ui-only";
 test.skip(process.env.ENTERPRISE_BUSINESS_MODELS_FIXTURE!=="1"||process.env.AUTH_SECRET!==secret,"isolated synthetic enterprise only");
 
-for(const images of [true,false])for(const width of [1440,390])test((images?"enterprise OpenAI images and spend stop":"enterprise text directory, manual testing and rotation")+", width "+width,async({page,context,baseURL},info)=>{
+for(const mode of ["vision","images","text"])for(const width of [1440,390])test((mode==="vision"?"enterprise vision default from verified provider":mode==="images"?"enterprise OpenAI images and spend stop":"enterprise text directory, manual testing and rotation")+", width "+width,async({page,context,baseURL},info)=>{
+ const images=mode==="images",vision=mode==="vision";
  const origin=baseURL!,path="/workbench/account/organization/model-route-pricing",api="/api/model-route-pricing";
  expect(new URL(origin).hostname).toBe("127.0.0.1");
  const salt="shuomi."+createHash("sha256").update(JSON.stringify([origin,"https://chat-compose.invalid","chat-compose-fixture"])).digest("hex").slice(0,32)+".session-token";
@@ -24,7 +25,14 @@ for(const images of [true,false])for(const width of [1440,390])test((images?"ent
  const recover=images?"generation":"text";
  const pending=()=>tests.length===1&&connection.revision==="1"&&!lookups.length;
  const rate={currency:"USD",inputText:2000000,outputText:8000000,cachedInputText:500000};
- let created=false,added=false,ready=false;
+ let created=vision,added=vision,ready=false;
+ const selected={category:"multimodal",channel:connection.channel,model,channelName:registration.name,ready:true,source:"enterprise",billingMode:"usage_only",sourceVersion:version,quote:"a".repeat(64),
+  reference:{id:"um-vision-self",version:"vision-v1-"+connectionId+".media-1234"}};
+ const published={...selected,source:"platform",channelName:"平台自营",billingMode:"platform_points",sourceVersion:undefined,quote:"b".repeat(64),
+  reference:{id:"vision-platform",version:"vision-v1-uc-11111111-fdb7-8c55-9fa6-c7c16c0048d1.media-555"},
+  price:{channel:connection.channel,model,unitVersion:"ai-micropoint-v1",fxVersion:"fx",priceVersion:"rates",currency:"USD",usageVersion:"tokens",
+   cnyMicrosPerCurrencyUnit:7000000,rates:{inputText:1000000,cachedInputText:0,inputImage:1000000,cachedInputImage:0,outputText:3000000,outputImage:0}}};
+ const previews:string[]=[];
  await page.route("**/*",async route=>{
   const req=route.request(),url=new URL(req.url()),target=url.pathname;
   if(url.origin!==origin)return route.abort();
@@ -35,11 +43,21 @@ for(const images of [true,false])for(const width of [1440,390])test((images?"ent
    aiWorkbenchAvailable:true,aiWorkbenchPlanningReadiness:"AVAILABLE",organizations:[{id:"org",name:"企业样例",roles:["listingkit_admin"],
     permissions:["workbench.agent.configure","workbench.ai.credentials.manage","workbench.ai.channels.manage","workbench.ai.connection.test"]}]});
   if(target===api+"/enterprise")return json({status:"UNCONFIGURED",revision:null,preview:null,textChoiceEnabled:true,modelPurposesEnabled:true});
+  if(vision&&target===api+"/enterprise/model-purposes")return json({organizationId:"org",view:{revision:"NONE",options:[],
+   rows:[{purpose:"aiworkbench_chat_image_question",category:"multimodal",specified:false}]}});
+  if(vision&&target===api+"/enterprise/options")return json({organizationId:"org",channels:[connection.channel],models:[published,selected]});
+  if(vision&&target===api+"/enterprise/validate"){
+   const {expectedRevision,selection,visionQuote}=req.postDataJSON();
+   const choice=width===390?published:selected;
+   expect(req.postDataJSON()).toEqual({expectedRevision:"NONE",selection:{schemaVersion:2,unitVersion:"ai-micropoint-v1",multimodal:choice.reference},visionQuote:choice.quote});
+   previews.push(visionQuote);
+   return json({expectedRevision,selection,preview:{ready:false,models:[choice]}});
+  }
   if(target===api+"/connections")return json({organizationId:"org",canManage:true,connections:created?[connection]:[]});
   if(target===managed)return json({organizationId:"org",channels:created?[connection]:[],bindings:[],bindingTemplates:[],
    canSave:true,canRename:true,canAttach:true,modelQueryTargets:null,textProviders:created?{[connectionId]:{
     pendingAbilityPrices:pending()?[{model,modelVersion:version,abilities:[recover]}]:undefined,
-    currency:"USD",maxCostMicros:10000,revision:added?version:"NONE",canRegister:true,models:added?[{model,version,credentialRevision:"1",ready}]:[]}}:undefined});
+    currency:"USD",maxCostMicros:10000,revision:added?version:"NONE",canRegister:true,models:added?[{model,version,credentialRevision:"1",ready,abilities:vision?["vision"]:undefined}]:[]}}:undefined});
   if(target===managed+"/create"){
    expect(req.postDataJSON()).toEqual({expectedMemberId:"member",input:{template:registration.template,name:registration.name,account:connection.account,apiKey:"synthetic-key"}});
    created=true;return json({...scope,requestKey,result:{registration,connection}});
@@ -61,9 +79,9 @@ for(const images of [true,false])for(const width of [1440,390])test((images?"ent
     lookups.push(recover);
     return json({...scope,connectionId,model,modelVersion:version,credentialRevision:"1",ability:recover,status:"current"});
    }
-   return json({...scope,connectionId,credentialRevision:connection.revision,model,modelVersion:version,text:!images,revision:"NONE",
+   return json({...scope,connectionId,credentialRevision:connection.revision,model,modelVersion:version,text:!images&&!vision,revision:"NONE",
     ...ready?pending()?{textPricePending:true}:{textRate:rate}:{},
-    abilities:images?["generation","editing"].map(ability=>pending()&&ability==="generation"?
+    abilities:vision?[{ability:"vision",currency:"USD",inputText:1000000,outputText:3000000,verified:true,organizations:[]}]:images?["generation","editing"].map(ability=>pending()&&ability==="generation"?
      {ability,verified:false,reason:"price-missing",pricePending:true,organizations:[]}:
      ({ability,verified:tests.length===1&&ability==="generation",
      organizations:[],currency:"USD",imageTokens,reason:tests.length===2?"image-spend-stopped":undefined})):[]});
@@ -111,6 +129,33 @@ for(const images of [true,false])for(const width of [1440,390])test((images?"ent
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
   await page.screenshot({path:info.outputPath(name+".png"),fullPage:true});
  };
+ if(vision){
+  await page.goto(path+"?view=provider-models&providerChannel="+connectionId);
+  const useModel=page.getByRole("link",{name:"设为默认图片理解模型"});
+  await expect(useModel).toBeVisible({timeout:45000});
+  await screenshot("verified-vision");
+  await useModel.click();
+  const panel=page.getByRole("region",{name:"图片理解"});
+  const select=panel.getByRole("combobox");
+  await expect(select).toHaveValue(selected.reference.id+"/"+selected.reference.version);
+  await expect(panel).toContainText("企业向服务商付费");
+  await screenshot("vision-confirm");
+  if(width===390){
+   await select.selectOption(published.reference.id+"/"+published.reference.version);
+   await expect(panel).toContainText("平台自营");
+   await expect(panel).toContainText("点数");
+  }
+  expect(previews).toEqual([]);
+  await button("检查并预览").click();
+  await expect(button("确认保存图片模型")).toBeEnabled();
+  await screenshot("vision-preview");
+  await button("取消更改").click();
+  await expect(button("确认保存图片模型")).toHaveCount(0);
+  await expect(button("检查并预览")).toHaveCount(0);
+  expect(previews).toEqual([width===390?published.quote:selected.quote]);
+  expect([...unexpected,...offers,...tests,...directories]).toEqual([]);
+  return;
+ }
  await page.goto(path+"?view=providers");
  await button("添加提供方").click({timeout:60000});
  await page.getByRole("button",{name:/OpenAI 官方/}).click();

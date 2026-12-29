@@ -74,6 +74,11 @@ func TestPaidTierAndExactPublicModel(t *testing.T) {
 	const vision = "All current models support text and image input, text output, multilingual capabilities, vision, and tool use."
 	hints := parseSchedule("anthropic", []byte(strings.NewReplacer("@", "`", "## Latest models", "## Latest models\n"+vision).Replace(claude)), time.Now()).hints
 	require.Equal(t, map[string]DirectoryHint{"future": {Text: true, Vision: true}}, hints)
+	current := strings.Replace(vision, "vision, ", "", 1)
+	for _, input := range []string{"More detail. " + current + " See docs.", "Text input."} {
+		parser := parseSchedule("anthropic", []byte(strings.NewReplacer("@", "\x60", "## Latest models", "## Latest models\n"+input).Replace(claude)), time.Now())
+		require.Equal(t, strings.Contains(input, current), parser.rows["future"].VisionInput)
+	}
 	require.Empty(t, parseSchedule("anthropic", []byte(strings.ReplaceAll(claude, "@", "`")), time.Now()).hints)
 	gemini := `---
 # Gemini Developer API pricing

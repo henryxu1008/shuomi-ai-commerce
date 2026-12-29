@@ -583,6 +583,8 @@ func writeProductAgentError(c *gin.Context, err error) {
 	}
 	status, code := http.StatusServiceUnavailable, "PRODUCT_AGENT_UNAVAILABLE"
 	switch {
+	case errors.Is(err, errIntakeImageRequired):
+		status, code = http.StatusConflict, "OWN_INTAKE_IMAGE_REQUIRED"
 	case errors.Is(err, agent.ErrManualReviewRequired):
 		status, code = 409, "MANUAL_REVIEW_REQUIRED"
 	case errors.Is(err, skill.ErrInvalid), errors.Is(err, skill.ErrUnsupported):

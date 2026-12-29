@@ -9,25 +9,48 @@ import (
 	"github.com/cloudwego/eino/schema"
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
 	"github.com/openai/openai-go/v3/responses"
 )
 
-// Like the text-only Responses adapter, Eino uses the pinned SDK with one
-// guarded transport. No retries, remote images, tools, streams or history.
+// All vision protocols pass through the same guarded Eino handoff.
+// No retries, remote images, tools, streams or history.
 type sharedVisionComponent struct {
 	cfg   ComponentConfig
 	guard *GuardedClient
 }
 
+func (c GuardConfig) visionRequest() *chatImageRequest {
+	if c.AdapterPolicyVersion == ai.SharedProductVisionPolicy {
+		r := c.SingleImage
+		if c.chatImages != nil || c.UsageOnly || r == nil || c.operation != ai.OperationProductImageAnalysis && c.operation != ai.OperationOwnProductIntake {
+			return nil
+		}
+		return &chatImageRequest{Operation: c.operation, Images: []ai.SingleImageInput{r.Image}, System: r.System, Prompt: r.Prompt}
+	}
+	if c.SingleImage != nil || c.operation != ai.OperationAIWorkbenchChatImages {
+		return nil
+	}
+	return c.chatImages
+}
+
+func (c GuardConfig) presetVision() bool {
+	return ai.SharedVisionPolicy(c.AdapterPolicyVersion) && c.ProviderID != "openai" && c.ProviderID != "bailian"
+}
+
 func validSharedVisionConfig(c GuardConfig) bool {
-	r := c.chatImages
-	if c.operation != ai.OperationAIWorkbenchChatImages || r == nil || r.Operation != c.operation || r.proposalSchema != "" || r.System == "" || r.Prompt == "" ||
-		len(r.Images) != 1 || !r.Images[0].Valid() || c.SingleImage != nil || c.visionText != nil || c.responsesInput != nil || c.decisionFormat != "" ||
+	r := c.visionRequest()
+	if r == nil || r.Operation != c.operation || r.proposalSchema != "" || r.System == "" || r.Prompt == "" ||
+		len(r.Images) != 1 || !r.Images[0].Valid() || c.visionText != nil || c.responsesInput != nil || c.decisionFormat != "" ||
 		c.plainMessages != nil || c.directSettlement || c.estimatedSettlement || c.ProductPlanning || c.ProjectSellingPoints != "" || c.platformProbeMetering ||
 		c.MaximumOutputTokens < 16 || c.MaximumOutputTokens > 4096 || c.visionDigest == "" {
 		return false
+	}
+	if c.presetVision() {
+		desc, ok := providerpreset.PlatformTextService(c.ProviderID)
+		return ok && desc.SupportsVision() && validPresetAdapter(c.Adapter, c.ProviderID, c.ModelID) && c.Endpoint == desc.BaseURL() && c.ResponseModelID == "" && c.BillingUsageVersion == ai.ReferenceTextTotalsV1
 	}
 	if c.ProviderID == "openai" {
 		return c.Endpoint == cred.OfficialOpenAIBaseURL && ai.ValidRegisteredPlatformTextModel(c.ResponseModelID) && c.BillingUsageVersion == "openai-text-v1"
@@ -37,9 +60,16 @@ func validSharedVisionConfig(c GuardConfig) bool {
 }
 
 func sharedVisionWire(c GuardConfig, data string) []byte {
-	r := c.chatImages
+	r := c.visionRequest()
 	if r == nil || len(r.Images) != 1 || data == "" {
 		return nil
+	}
+	if c.presetVision() {
+		desc, ok := providerpreset.PlatformTextService(c.ProviderID)
+		if !ok {
+			return nil
+		}
+		return presetVisionBody(desc, c.ModelID, c.MaximumOutputTokens, r.System, r.Prompt, r.Images[0].MediaType, data)
 	}
 	url := "data:" + r.Images[0].MediaType + ";base64," + data
 	body := map[string]any{"model": c.ModelID}
@@ -58,8 +88,8 @@ func sharedVisionWire(c GuardConfig, data string) []byte {
 
 func (c *sharedVisionComponent) Generate(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.Message, error) {
 	g := c.guard
-	r := g.cfg.chatImages
-	if len(opts) != 0 || len(msgs) != 2 || msgs[0] == nil || msgs[1] == nil || msgs[0].Role != schema.System || msgs[0].Content != r.System || msgs[1].Role != schema.User {
+	r := g.cfg.visionRequest()
+	if r == nil || len(r.Images) != 1 || len(opts) != 0 || len(msgs) != 2 || msgs[0] == nil || msgs[1] == nil || msgs[0].Role != schema.System || msgs[0].Content != r.System || msgs[1].Role != schema.User {
 		return nil, ErrNotDispatched
 	}
 	parts := msgs[1].UserInputMultiContent
@@ -72,14 +102,18 @@ func (c *sharedVisionComponent) Generate(ctx context.Context, msgs []*schema.Mes
 		return nil, ErrNotDispatched
 	}
 	var raw []byte
-	options := []option.RequestOption{option.WithBaseURL(c.cfg.Endpoint), option.WithAPIKey(c.cfg.APIKey), option.WithMaxRetries(0), option.WithHTTPClient(g.Client)}
 	var err error
-	if g.cfg.ProviderID == "openai" {
-		s := responses.NewResponseService(options...)
-		_, err = s.New(ctx, responses.ResponseNewParams{}, option.WithRequestBody("application/json", body), option.WithResponseBodyInto(&raw))
+	if g.cfg.presetVision() {
+		raw, err = c.presetReply(ctx, body)
 	} else {
-		s := openai.NewChatCompletionService(options...)
-		_, err = s.New(ctx, openai.ChatCompletionNewParams{}, option.WithRequestBody("application/json", body), option.WithResponseBodyInto(&raw))
+		options := []option.RequestOption{option.WithBaseURL(c.cfg.Endpoint), option.WithAPIKey(c.cfg.APIKey), option.WithMaxRetries(0), option.WithHTTPClient(g.Client)}
+		if g.cfg.ProviderID == "openai" {
+			s := responses.NewResponseService(options...)
+			_, err = s.New(ctx, responses.ResponseNewParams{}, option.WithRequestBody("application/json", body), option.WithResponseBodyInto(&raw))
+		} else {
+			s := openai.NewChatCompletionService(options...)
+			_, err = s.New(ctx, openai.ChatCompletionNewParams{}, option.WithRequestBody("application/json", body), option.WithResponseBodyInto(&raw))
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -91,7 +125,9 @@ func (c *sharedVisionComponent) Generate(ctx context.Context, msgs []*schema.Mes
 	var text string
 	accept := func(s string) bool { text = s; return strings.TrimSpace(s) != "" }
 	var ok bool
-	if g.cfg.ProviderID == "openai" {
+	if g.cfg.presetVision() {
+		ok, _ = presetReplyValid(raw, g.cfg, accept)
+	} else if g.cfg.ProviderID == "openai" {
 		ok = checkResponsesReply(raw, g.cfg.ResponseModelID, accept)
 	} else {
 		ok = validBailianTextReply(raw, accept)
@@ -99,8 +135,13 @@ func (c *sharedVisionComponent) Generate(ctx context.Context, msgs []*schema.Mes
 	if !ok || u.CompletionTokens <= 0 {
 		return nil, ErrInvalid
 	}
-	return &schema.Message{Role: schema.Assistant, Content: text, ResponseMeta: &schema.ResponseMeta{FinishReason: "stop", Usage: &schema.TokenUsage{PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, TotalTokens: u.TotalTokens}}}, nil
+	msg := &schema.Message{Role: schema.Assistant, Content: text, ResponseMeta: &schema.ResponseMeta{FinishReason: "stop", Usage: &schema.TokenUsage{PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, TotalTokens: u.TotalTokens}}}
+	if g.cfg.Adapter == AdapterGoogleGenerateContent {
+		msg.AssistantGenMultiContent = []schema.MessageOutputPart{{Type: schema.ChatMessagePartTypeText, Text: text}}
+	}
+	return msg, nil
 }
+
 func (*sharedVisionComponent) Stream(context.Context, []*schema.Message, ...model.Option) (*schema.StreamReader[*schema.Message], error) {
 	return nil, ErrNotDispatched
 }
@@ -112,6 +153,10 @@ func observeSharedVision(raw []byte, c GuardConfig) (ObservedUsage, string) {
 		c.Adapter, c.AdapterPolicyVersion = AdapterOpenAIResponses, ai.PlatformOpenAITextPolicy
 		c.ModelID, c.ownedText = c.ResponseModelID, c.UsageOnly
 		return observeResponsesTextUsage(raw, c)
+	}
+	if c.presetVision() {
+		u, _, _ := observePreset(raw, c, func(string) bool { return true })
+		return u, ""
 	}
 	if !registeredPlainResponseModel(raw, c.ModelID) || !plainChatVerificationDefaultTier(raw) || !bailianNonThinkingUsage(raw) {
 		return ObservedUsage{}, ""

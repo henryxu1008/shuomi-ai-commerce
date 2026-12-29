@@ -92,6 +92,9 @@ func quoteImageAnalysis(input TextInputIdentity, profileDigest string, envelope 
 }
 
 func SingleImageProfile(p ModelProfile) bool {
+	if p.AdapterPolicyVersion == SharedProductVisionPolicy {
+		return p.SharedProductVision()
+	}
 	return p.Validate() == nil && SingleImageProfileShape(p) &&
 		(p.OfficialTariff.IsReferenceEstimate() || p.AdapterPolicyVersion == SingleImageMiniAdapterPolicy &&
 			p.OfficialTariff.UsageVersion == "openai-text-v1" && p.OfficialTariff.Channel == "openai-direct")
@@ -103,6 +106,8 @@ func SingleImageProfileShape(p ModelProfile) bool {
 		return false
 	}
 	switch p.AdapterPolicyVersion {
+	case SharedProductVisionPolicy:
+		return true // ValidateShape already checks the operation and protocol.
 	case SingleImageMiniAdapterPolicy:
 		return p.ProviderID == "openai" && p.AdapterKind == "openai-compatible" && p.ModelID == SingleImageMiniModel &&
 			p.UsageMappingVersion == "openai-text-v1" &&

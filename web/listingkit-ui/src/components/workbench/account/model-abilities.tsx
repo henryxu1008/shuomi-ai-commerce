@@ -24,15 +24,15 @@ type Target={
  renderAccess?:(state:AccessSelection)=>ReactNode;
 };
 type Props=Target&{
- children:ReactNode|((checking:boolean,retry?:()=>void)=>ReactNode);heading?:ReactNode;category?:ModelCategory;canChoose?:boolean;
+ children:ReactNode|((checking:boolean,retry?:()=>void)=>ReactNode);heading?:ReactNode;category?:ModelCategory;canChoose?:boolean;canChooseVision?:boolean;
  textStep?:TestStep;commerceStep?:TestStep;automaticPriceOnly?:boolean;
  onBusyChange?:(busy:boolean)=>void;
  refreshModel:()=>Promise<boolean|"advanced">;
 };
 const reasons={
  "price-missing":"缺少适用的官方参考价，暂时无法测试。",
- "over-limit":"预计费用超过单次测试上限。",
- "unsupported-protocol":"目前无法通过此账号测试该能力。",
+ "over-limit":"预计费用超过单次测试上限。请改选费用较低的型号。",
+ "unsupported-protocol":"目前无法通过此账号测试该能力。请核对服务地址和协议，或改用支持该能力的账号。",
  "image-spend-stopped":imageSpendStopped,
 };
 function price(row:AbilityItem){
@@ -47,7 +47,7 @@ function price(row:AbilityItem){
 function testBlock(row:AbilityItem){
  return row.reason&&row.reason!=="image-fx-unavailable"?reasons[row.reason]:!price(row)?reasons["price-missing"]:undefined;
 }
-const usage={generation:"原创图案",editing:"手动商品图",vision:"Chat 图片提问"};
+const usage={generation:"原创图案",editing:"手动商品图",vision:"图片理解"};
 function mayPublish(row:AbilityItem,data:AbilitiesReply){
  return row.verified&&!!row.proof&&!!price(row)&&!row.reason&&!row.publicationBlocked&&!!data.availableOrganizations?.length;
 }
@@ -178,6 +178,7 @@ export function ModelAbilities({children,heading,category="all",textStep,commerc
   {query.isPlaceholderData?<p role="status" className={css.block}>正在读取型号能力…</p>:rows.map(row=>{
    const label=abilityLabels[row.ability],fee=price(row);
    const canGrant=mayPublish(row,data);
+   const canChoose=row.ability==="vision"?target.canChooseVision:target.canChoose;
    const count=row.organizations.length;
    const inactive=count>0&&(row.stale||!canGrant);
    const fxUnavailable=row.reason==="image-fx-unavailable";
@@ -200,10 +201,10 @@ export function ModelAbilities({children,heading,category="all",textStep,commerc
       onClick={()=>{setNotice(undefined);setEditing(row)}}>{count?"调整开放企业":"设置开放企业"}</Button>
     </div>}
     {!owned&&row.verified&&!count&&!data.availableOrganizations?.length&&<p>当前没有可开放的企业。</p>}
-    {row.verified&&!unavailable&&(owned||count>0&&!inactive)&&<p>{owned?"本企业":"已开放的企业"}可在「{(row.imageTokens||row.presetPrice)&&row.ability==="editing"?"手动商品图（自有商品）":usage[row.ability]}」中选用。</p>}
-    {owned&&target.canChoose&&!busy&&row.verified&&!unavailable&&<Button variant="outline" size="sm" asChild>
+    {row.verified&&!unavailable&&(owned||count>0&&!inactive)&&<p>{owned?(canChoose?"本企业":"本企业的模型配置管理员"):"已开放的企业"}可在「{(row.imageTokens||row.presetPrice)&&row.ability==="editing"?"手动商品图（自有商品）":usage[row.ability]}」中选用。</p>}
+    {owned&&canChoose&&!busy&&row.verified&&!unavailable&&<Button variant="outline" size="sm" asChild>
      <Link prefetch={false} href={providerPurposeHref(scope.organizationId,connectionId,{model,version:modelVersion},row.ability)}>
-      {row.ability==="vision"?"设置 Chat 图片提问":"设置"+label}
+      {row.ability==="vision"?"设为默认图片理解模型":"设置"+label}
      </Link>
     </Button>}
    </section>;

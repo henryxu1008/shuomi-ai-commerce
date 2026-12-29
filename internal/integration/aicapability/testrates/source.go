@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	"io"
 	"mime"
 	"net/http"
@@ -32,7 +33,9 @@ type Observation struct {
 	CommerceLimits                            OpenAIModelLimits `json:"-"`
 	ImageMicros                               int64             `json:"imageMicros,omitempty"` // CNY micros per output image, mutually exclusive with token rates.
 	ImageTokens                               ImageTokenRate    `json:"-"`
-	ImageCandidate                            bool              `json:"-"` // Public image model, never a text offer.
+	visionOnly, unifiedInput                  bool              // internal schedule eligibility, never part of a receipt
+	VisionInput                               bool              `json:"visionInput,omitempty"` // Explicit image-input tariff for an admitted preset probe.
+	ImageCandidate                            bool              `json:"-"`                     // Public image model, never a text offer.
 	EnterpriseMaxInput                        int64
 	EnterpriseSharedMode                      bool
 	Source, PublicModel                       string
@@ -74,6 +77,7 @@ type book struct {
 	guideFetching sync.Mutex
 	digest        [sha256.Size]byte
 	publicDetail  [sha256.Size]byte
+	visionDetail  [sha256.Size]byte // optional separate image-input rules, under fetching
 	public        map[string]Observation
 	hints         map[string]DirectoryHint
 	freshUntil    time.Time
@@ -363,6 +367,30 @@ func publicRateResult(r Observation, reason string) (Observation, string) {
 
 const priceFetchBusy = "price-fetch-busy"
 
+// ResolveVerifiedVision waits for a public price reader already in progress.
+// Only used after checking an existing grant and proof, never for submissions.
+func (c *Catalog) ResolveVerifiedVision(ctx context.Context, provider, model string, allow func(context.Context) bool) (Observation, string) {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	return publicRateResult(c.resolveAvailable(ctx, provider, model, "vision", allow))
+}
+
+func (c *Catalog) resolveAvailable(ctx context.Context, provider, model, ability string, allow func(context.Context) bool) (Observation, string) {
+	observation, reason := c.resolveAbility(ctx, provider, model, ability, allow, false)
+	// Different models share the existing supplier fetch slot. Local
+	// contention is not an upstream failure and must not impose cooldown.
+	for reason == priceFetchBusy && ctx.Err() == nil {
+		timer := time.NewTimer(100 * time.Millisecond)
+		select {
+		case <-timer.C:
+			observation, reason = c.resolveAbility(ctx, provider, model, ability, allow, false)
+		case <-ctx.Done():
+			timer.Stop()
+		}
+	}
+	return observation, reason
+}
+
 // SupportsAbility checks the existing price adapter, not a specific model's
 // admission. Callers still need a matching receipt and a current observation.
 func (c *Catalog) SupportsAbility(provider, ability string) bool {
@@ -373,7 +401,8 @@ func (c *Catalog) SupportsAbility(provider, ability string) bool {
 	case "", "text":
 		return true
 	case "vision":
-		return provider == "openai" || provider == "bailian"
+		p, ok := providerpreset.PlatformTextService(provider)
+		return provider == "openai" || provider == "bailian" || ok && p.SupportsVision()
 	case "generation", "editing":
 		return provider == "openai" || provider == "bailian" || ai.PresetImageProvider(provider)
 	}
@@ -405,7 +434,7 @@ func (c *Catalog) resolveAbility(ctx context.Context, provider, model, ability s
 		if image {
 			return c.resolveImage(ctx, b, provider, model, ability, allow)
 		}
-		return c.resolvePreset(ctx, b, provider, model, allow)
+		return c.resolvePreset(ctx, b, provider, model, ability, allow)
 	}
 	limit := int64(256 << 10)
 	r.Source = openAIURL

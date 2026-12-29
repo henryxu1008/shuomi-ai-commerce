@@ -15,7 +15,13 @@ describe("provider workspace URLs",()=>{
  });
  it.each(["vision","generation","editing"] as const)("keeps a %s link separate from text and ignores other enterprises",media=>{
   const item={model:"shared-name",version:"revision-1"};
-  const query=new URL(providerPurposeHref("alpha",id,item,media),"https://test.invalid").searchParams;
+  const url=new URL(providerPurposeHref("alpha",id,item,media),"https://test.invalid");
+  const query=url.searchParams;
+  expect(query.get("view")).toBe(media==="vision"?"images":"purposes");
+  expect(url.hash).toBe(media==="vision"?"#enterprise-default-multimodal":"#business-models");
+  const other=new URLSearchParams(query);
+  other.set("view",media==="vision"?"purposes":"images");
+  expect(providerModelHint(other,"alpha")).toEqual(media==="vision"?{...item,connectionId:id,commerce:false,media}:undefined);
   expect(providerModelHint(query,"alpha")).toEqual({...item,connectionId:id,commerce:false,media});
   expect(providerModelHint(query,"beta")).toBeUndefined();
   query.append("ability","commerce");
