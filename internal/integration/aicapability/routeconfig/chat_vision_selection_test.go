@@ -85,6 +85,8 @@ func TestChatVisionQualificationBindsScopeAndPayer(t *testing.T) {
 	require.False(t, fitted.Ready, "insufficient budget for a complete, small image question")
 	usable := anchor
 	usable.MaximumCostMicros = 61440
+	require.False(t, costly.chatVision("org", usable, fx, now).Ready, "independent points limit still applies")
+	usable.MaximumMicropoints = 0 // amount-only Chat policy, as on deployments without a separate purpose cap
 	fitted = costly.chatVision("org", usable, fx, now)
 	require.True(t, fitted.Ready)
 	verifyFitsRealQuestion(t, *fitted.Text)
