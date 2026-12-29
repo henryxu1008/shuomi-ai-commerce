@@ -270,7 +270,7 @@ func (s *PlatformChannels) OwnedTextProviders(ctx context.Context, org string, r
 				}
 				models = append(models, categoryModel{target: target, text: err == nil})
 				model.Ready = err == nil
-				model.TextReplyReused = proof.reused
+				model.TextReplyReused = proof.replyID != ""
 			}
 			v.Models = append(v.Models, model)
 		}

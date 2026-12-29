@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -390,6 +391,13 @@ func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
 						require.Equal(t, documentsPending, models[0].CommerceDocumentsPending)
 						require.Equal(t, expected, models[0].TextReplyReused, "only a real Chat answer is reusable")
 						require.Equal(t, expected, models[0].Ready)
+						pending := false
+						for _, item := range view.TextProviders[tenant.connection].PendingAbilityPrices {
+							if item.Model == tenant.model && slices.Contains(item.Abilities, "text") {
+								pending = true
+							}
+						}
+						require.Equal(t, expected && documentsPending, pending, "the list must queue only missing text prices")
 						if expected && !documentsPending {
 							quote := client(200, tenant.org, "GET", "/"+tenant.connection+"/text-test?model="+tenant.model+"&offerKey="+uuid.NewString(), "", nil)
 							require.Contains(t, quote, "already-verified", quote)
@@ -525,6 +533,48 @@ func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
 						require.Equal(t, original, route)
 						require.Equal(t, beforeKeys, keys.reads.Load())
 						checkReuse(true, false)
+						// A delivered answer replaces only the paid OK test. Text prices
+						// come from current official material, even after a cold restart.
+						s := oldCatalog.Platform
+						op := q.PlatformOpenAITextProbeOperator{Organization: tenant.org, Actor: tenant.actor, Member: tenant.member, Project: s.ProjectID}
+						allow := func(context.Context) bool { return true }
+						detail := func() q.AccountAbilities {
+							t.Helper()
+							v, err := s.AccountAbilities(ctx, op, tenant.connection, tenant.model, true, allow)
+							require.NoError(t, err)
+							return v
+						}
+						currentPrice := &q.DirectoryRate{Currency: "USD", Input: 1000000, Output: 2000000, Cached: 100000}
+						v := detail()
+						require.Equal(t, currentPrice, v.TextRate)
+						require.False(t, v.TextPricePending)
+						resetDocuments()
+						docs.unavailable.Store(true)
+						checkReuse(true, true)
+						cold := detail()
+						require.Nil(t, cold.TextRate)
+						require.True(t, cold.TextPricePending)
+						recoverPrice := func(authorize func(context.Context) bool) (string, error) {
+							return s.RecoverAbilityPrice(ctx, op, tenant.connection, tenant.model, "text", v.ModelVersion, v.CredentialRevision, true, authorize)
+						}
+						_, err = recoverPrice(func(context.Context) bool { return false })
+						require.ErrorIs(t, err, q.ErrModelQueryForbidden)
+						status, err := recoverPrice(allow)
+						require.NoError(t, err)
+						require.Equal(t, "pending", status)
+						docs.unavailable.Store(false)
+						// Permission lost after the public sheet must stop the card read.
+						readCount := docs.reads.Load()
+						status, err = recoverPrice(func(context.Context) bool { return docs.reads.Load() == readCount })
+						require.ErrorIs(t, err, q.ErrModelQueryForbidden)
+						require.Empty(t, status)
+						require.Equal(t, readCount+1, docs.reads.Load())
+						status, err = recoverPrice(allow)
+						require.NoError(t, err)
+						require.Equal(t, "current", status)
+						require.Equal(t, currentPrice, detail().TextRate)
+						checkReuse(true, false)
+						require.Equal(t, beforeKeys, keys.reads.Load())
 					}
 					require.EqualValues(t, 1, counts.Load())
 					require.EqualValues(t, 1, creates.Load())

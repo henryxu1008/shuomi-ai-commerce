@@ -143,9 +143,10 @@ export function ModelAbilities({children,heading,category="all",textStep,commerc
  </>;
  const showText=data.text&&matchesCategory(["text"],selected);
  const rows=data.abilities.filter(row=>matchesCategory([row.ability],selected));
- const textVerified=owned?textStep?.verified:data.textVerified;
+ // A pending price has its own verified reply. It is not a new test or a grant.
  const textPending=owned?data.textPricePending:textStep?.verified;
- const textStatus=query.isPlaceholderData?"待确认":textPending?"已验证 · 待恢复参考价":textVerified?"已验证":
+ const textVerified=textPending||(owned?textStep?.verified:data.textVerified);
+ const textStatus=query.isPlaceholderData?"待确认":textVerified?"已验证":
   !textStep?"未开放测试":textStep.unavailable?"测试受限":"待测试";
  // Filtering changes the detail cards, never the checks bound to this model.
  const steps:TestStep[]=[];
@@ -171,10 +172,12 @@ export function ModelAbilities({children,heading,category="all",textStep,commerc
   {showText&&<section key="text" className={owned?css.block:css.platformText} aria-label="文本生成">
    <div className={owned?css.row:css.platformHeading}>
     <h3>文本生成</h3>
-    <span className={css.state} data-ready={!!textVerified&&!textPending&&!query.isPlaceholderData}>{textStatus}</span>
-    {owned&&!query.isPlaceholderData&&!textPending&&<span className={css.fee}>{data.textRate?
-     "文字参考价 · "+formatTextRate(data.textRate):"暂未提供文字参考价"}</span>}
-    {owned&&data.textPricePending&&<p role="status">文字回复已通过，参考价待恢复。</p>}
+    <span className={css.state} data-ready={!!textVerified&&!query.isPlaceholderData}>{textStatus}</span>
+    {!query.isPlaceholderData&&(owned||textPending)&&<span className={css.fee} role="status">{
+     textPending?(owned?"文字参考价待更新，暂未取得适用的官方费率。":"文字参考价待确认"):
+     data.textRate?"文字参考价 · "+formatTextRate(data.textRate):
+     textVerified?"文字参考价待确认，请稍后刷新，无需重复测试。":"暂未提供文字参考价"
+    }</span>}
     {!owned&&action?.verified&&<span role="status">{data.commerceDocumentsPending?
      "经营动作已验证，正在自动核对规格和费率。确认前暂停使用，无需重复测试。":"经营动作已验证（含商品录入）。"}</span>}
    </div>

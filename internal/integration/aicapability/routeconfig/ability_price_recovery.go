@@ -15,49 +15,77 @@ type PendingAbilityPrice struct {
 	Abilities    []string `json:"abilities"`
 }
 
-// Only settled tests can trigger an anonymous lookup. A directory hint,
-// a real conversation or a different ability is never sufficient.
-func (s *PlatformChannels) abilityRateEvidence(ctx context.Context, t textTestTarget) string {
+// Only a settled test for this ability or an eligible delivered reply for
+// owned text can authorize an anonymous refresh. Never use these identities
+// as a quote, publication, or a new test receipt.
+type rateEvidence struct {
+	id, snapshot, replyVersion string
+}
+
+func (s *PlatformChannels) abilityRateEvidence(ctx context.Context, t textTestTarget) rateEvidence {
 	p, m := s.TextTests, t.meta
 	now := time.Now().UTC()
 	if p == nil || !p.rates.SupportsAbility(m.Provider, t.ability) || p.ledger == nil || ctx.Err() != nil || !m.Enabled || !m.KeyPresent || t.version == "" {
-		return ""
+		return rateEvidence{}
 	}
 	if m.OrganizationID == cred.PlatformOwner {
 		if t.ability == "" || p.eligible(t, now) != "" {
-			return ""
+			return rateEvidence{}
 		}
 	} else if !p.cfg.OwnedText || now.Before(p.cfg.From) || !now.Before(p.cfg.Until) || m.OrganizationID != s.OwnedTextOrganization() {
-		return ""
+		return rateEvidence{}
 	}
 	if t.ability == "" {
 		// The ordinary eligibility reader can reuse older settled evidence.
 		// For recovery, first select the latest attempt, then verify settlement.
 		f, ok, err := s.abilityReceipt(ctx, t, p.cfg.Version, p.cfg.Operator.Project)
-		if err != nil || !ok {
-			return ""
+		if err != nil {
+			return rateEvidence{}
+		}
+		if !ok {
+			if s.ConfirmChatReply == nil {
+				return rateEvidence{}
+			}
+			// Require the same strict, delivered chat answer as the capability
+			// reader. Its stable binding alone cannot distinguish two replies.
+			reused, err := s.ownedTextEvidence(ctx, t, nil)
+			if err != nil || reused.replyID == "" {
+				return rateEvidence{}
+			}
+			return rateEvidence{id: reused.replyID, snapshot: reused.Snapshot, replyVersion: reused.Version}
 		}
 		proof := f.PlatformVerification.TextTest.Owned
 		if proof == nil || proof.Template != t.source || proof.InferenceSHA != ownedInferenceSHA(m) ||
 			t.enterpriseOpenAI && p.rates.OwnedTextSnapshotChanged(t.model, proof.Snapshot) {
-			return ""
+			return rateEvidence{}
 		}
-		return f.InvocationID
+		return rateEvidence{id: f.InvocationID, snapshot: proof.Snapshot}
 	}
 	if !ValidMediaAbility(t.ability) {
-		return ""
+		return rateEvidence{}
 	}
 	proof, err := s.abilityProof(ctx, t, nil)
 	if err != nil || proof == "" || t.controlledImage() && s.openAIImageStopped(ctx, m) {
-		return ""
+		return rateEvidence{}
 	}
-	return proof
+	return rateEvidence{id: proof}
 }
 
 func (s *PlatformChannels) pendingAbilityPrice(ctx context.Context, t textTestTarget) bool {
 	p := s.TextTests
 	if p == nil || !p.rates.SupportsAbility(t.meta.Provider, t.ability) {
 		return false
+	}
+	if t.ability == "" {
+		// List rows already passed text eligibility. Avoid a second ledger
+		// walk for a current rate. Unconfirmed aliases still need the proof.
+		r, ok := p.rates.CurrentTextReference(t.meta.Provider, t.model, s.Catalog.now())
+		if ok && (!t.preset || r.EnterpriseMaxInput >= 1024) &&
+			(!t.enterpriseOpenAI || r.ConfirmedSnapshot != "" && r.ConfirmedSnapshot == textSnapshot(r)) {
+			return false
+		}
+		proof := s.abilityRateEvidence(ctx, t)
+		return proof.id != "" && s.ownedTextReference(t, proof) == nil
 	}
 	if r, ok := p.rates.CurrentAbility(t.meta.Provider, t.model, t.ability, time.Now().UTC()); ok {
 		if !t.unconfirmedVision(r) {
@@ -68,7 +96,7 @@ func (s *PlatformChannels) pendingAbilityPrice(ctx context.Context, t textTestTa
 			return false
 		}
 	}
-	return s.abilityRateEvidence(ctx, t) != ""
+	return s.abilityRateEvidence(ctx, t).id != ""
 }
 
 // The list is a local projection. The authorized single-ability read below
@@ -127,19 +155,30 @@ func (s *PlatformChannels) ProjectPendingAbilityPrices(ctx context.Context, op P
 	}
 }
 
+// The display is not an offer. In particular, exceeding the test budget
+// cannot hide an otherwise valid official price for the verified version.
+func (s *PlatformChannels) ownedTextReference(t textTestTarget, proof rateEvidence) *DirectoryRate {
+	if proof.id == "" || t.ability != "" || t.meta.OrganizationID == cred.PlatformOwner {
+		return nil
+	}
+	r, ok := s.TextTests.rates.CurrentTextReference(t.meta.Provider, t.model, s.Catalog.now())
+	if !ok || t.preset && r.EnterpriseMaxInput < 1024 {
+		return nil
+	}
+	if t.enterpriseOpenAI && (proof.snapshot == "" || textSnapshot(r) != proof.snapshot || snapshotChanged(proof.snapshot, r)) {
+		return nil
+	}
+	return &DirectoryRate{describeTextAccount(t.meta).Currency, r.Input, r.Output, r.Cached}
+}
+
 func (v *AccountAbilities) projectOwnedTextPrice(ctx context.Context, s *PlatformChannels, t textTestTarget, op PlatformOpenAITextProbeOperator) {
-	if t.ability != "" || t.meta.OrganizationID != op.Organization || s.abilityRateEvidence(ctx, t) == "" {
+	if t.ability != "" || t.meta.OrganizationID != op.Organization {
 		return
 	}
-	p := s.TextTests
-	rate, ok := p.rates.Current(t.meta.Provider, t.model, time.Now().UTC())
-	if !ok {
-		v.TextPricePending = true
-		return
-	}
-	q, why := p.quoteFor(t, "preview", rate, op, true)
-	if why == "" && rate.Input > 0 && rate.Output > 0 {
-		v.TextRate = &DirectoryRate{q.currency, rate.Input, rate.Output, rate.Cached}
+	proof := s.abilityRateEvidence(ctx, t)
+	if proof.id != "" {
+		v.TextRate = s.ownedTextReference(t, proof)
+		v.TextPricePending = v.TextRate == nil
 	}
 }
 
@@ -176,7 +215,7 @@ func (s *PlatformChannels) RecoverAbilityPrice(ctx context.Context, op PlatformO
 		return "changed", nil
 	}
 	proof := s.abilityRateEvidence(ctx, t)
-	if proof == "" {
+	if proof.id == "" {
 		return "changed", nil
 	}
 	live := func(c context.Context) bool {
@@ -188,7 +227,11 @@ func (s *PlatformChannels) RecoverAbilityPrice(ctx context.Context, op PlatformO
 	}
 	var rate testrates.Observation
 	var why string
-	if kind == "vision" && t.meta.Provider == "openai" && s.pendingAbilityPrice(ctx, t) {
+	if kind == "" {
+		if s.ownedTextReference(t, proof) == nil {
+			_, why = p.rates.ResolveAbility(ctx, t.meta.Provider, t.model, kind, live)
+		}
+	} else if kind == "vision" && t.meta.Provider == "openai" && s.pendingAbilityPrice(ctx, t) {
 		rate, why = p.rates.ResolveVisionSnapshot(ctx, t.model, live)
 	} else {
 		rate, why = p.rates.ResolveAbility(ctx, t.meta.Provider, t.model, kind, live)
@@ -205,6 +248,12 @@ func (s *PlatformChannels) RecoverAbilityPrice(ctx context.Context, op PlatformO
 	if why != "" {
 		return "blocked", nil
 	}
+	if kind == "" {
+		if s.ownedTextReference(t, proof) == nil {
+			return "pending", nil
+		}
+		return "current", nil
+	}
 	current, ok := p.rates.CurrentAbility(t.meta.Provider, t.model, kind, time.Now().UTC())
 	if !ok || current != rate {
 		return "pending", nil
@@ -212,20 +261,18 @@ func (s *PlatformChannels) RecoverAbilityPrice(ctx context.Context, op PlatformO
 	if _, why = p.quoteFor(t, "preview", current, op, owned); why != "" {
 		return "blocked", nil
 	}
-	if kind != "" {
-		evidence, err := s.mediaEvidence(ctx, t, &current)
-		if err != nil {
-			return "", err
-		}
-		if evidence.snapshotPending {
-			return "pending", nil
-		}
-		if evidence.proof != proof {
-			return "changed", nil
-		}
-		if !owned && !s.permitsAbilityPublication(ctx, kind, current) {
-			return "blocked", nil
-		}
+	evidence, err := s.mediaEvidence(ctx, t, &current)
+	if err != nil {
+		return "", err
+	}
+	if evidence.snapshotPending {
+		return "pending", nil
+	}
+	if evidence.proof != proof.id {
+		return "changed", nil
+	}
+	if !owned && !s.permitsAbilityPublication(ctx, kind, current) {
+		return "blocked", nil
 	}
 	return "current", nil
 }

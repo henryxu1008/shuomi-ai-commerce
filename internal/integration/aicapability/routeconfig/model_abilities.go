@@ -301,7 +301,7 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 			// A settled test can survive a missing document. Only the normal
 			// current-price path below can populate Verified and Proof.
 			if why == "price-missing" || why == "price-unavailable" {
-				a.PricePending = s.abilityRateEvidence(ctx, candidate) != ""
+				a.PricePending = s.abilityRateEvidence(ctx, candidate).id != ""
 			}
 			if rate.ImageCandidate {
 				if !a.PricePending && rate.ImageTokens != (testrates.ImageTokenRate{}) {

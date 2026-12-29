@@ -256,7 +256,9 @@ for(const mode of ["vision","images","text"])for(const width of [1440,390])test(
  expect(offers).toEqual([]);
  await button("测试模型").click();
  await expect(page.getByText(/测试成功/)).toBeVisible();
- await expect(page.getByText(/文字回复已通过.*参考价待恢复/)).toBeVisible();
+ const textSection=page.getByRole("region",{name:"文本生成"});
+ await expect(textSection.getByText("已验证",{exact:true})).toBeVisible();
+ await expect(textSection.getByText(/文字参考价待更新/)).toBeVisible();
  await expect(testButton).toBeDisabled();
  allowRecovery.resolve();
  await expect(page.getByText(/文字参考价.*USD.*输入 2.*输出 8.*缓存输入 0\.5/)).toBeVisible();

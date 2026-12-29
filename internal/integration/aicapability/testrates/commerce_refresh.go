@@ -71,3 +71,23 @@ func (c *Catalog) RefreshProviderCommerceDocuments(ctx context.Context, provider
 	close(done)
 	b.mu.Unlock()
 }
+
+// CurrentTextReference reads only the registered model's current public text
+// terms. The short offer window may have closed while the verified business
+// documents remain current. Neither window is extended by a display read.
+// Quotes, publication and execution keep their own checks.
+func (c *Catalog) CurrentTextReference(provider, model string, at time.Time) (Observation, bool) {
+	if !c.SupportsAbility(provider, "") {
+		return Observation{}, false
+	}
+	r, ok := c.Current(provider, model, at)
+	if !ok {
+		r, ok = c.ProviderCommerceObservation(provider, model, at)
+	}
+	if !ok || r.Provider != provider || r.Model != model || r.ImageCandidate || r.visionOnly ||
+		r.ImageMicros != 0 || r.Input <= 0 || r.Output <= 0 || r.Cached < 0 || r.Cached > r.Input ||
+		!r.ValidBefore.IsZero() && !at.Before(r.ValidBefore) {
+		return Observation{}, false
+	}
+	return r, true
+}
