@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -42,4 +43,41 @@ func TestVisionRouterLocksExactRouteAndTokenOnlyMeter(t *testing.T) {
 			require.False(t, ok)
 		})
 	}
+}
+
+func TestColdVisionChoiceWaitsOnlyForLocalContention(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const id = "saved"
+		n := 0
+		c := New(publicTransport(func(*http.Request) (*http.Response, error) {
+			n++
+			return nil, context.DeadlineExceeded
+		}))
+		b := c.books["openai"]
+		b.rows = map[string]Observation{}
+		b.fetching.Lock()
+		go func() {
+			time.Sleep(150 * time.Millisecond)
+			b.mu.Lock()
+			b.rows[rateKey(id, "vision")] = Observation{Price: Price{Model: id}, Until: time.Now().Add(time.Minute)}
+			b.mu.Unlock()
+			b.fetching.Unlock()
+		}()
+		allow := func(context.Context) bool { return true }
+		r, why := c.ResolveVerifiedVision(t.Context(), "openai", id, allow)
+		require.Empty(t, why)
+		require.Equal(t, id, r.Model)
+		require.Zero(t, n)
+		// Cancellation and actual upstream failures must not be retried.
+		b.fetching.Lock()
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+		defer cancel()
+		_, why = c.ResolveVerifiedVision(ctx, "openai", "other", allow)
+		require.Equal(t, "price-unavailable", why)
+		require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+		b.fetching.Unlock()
+		_, why = c.ResolveVerifiedVision(t.Context(), "openai", "other", allow)
+		require.Equal(t, "price-unavailable", why)
+		require.Equal(t, 1, n)
+	})
 }

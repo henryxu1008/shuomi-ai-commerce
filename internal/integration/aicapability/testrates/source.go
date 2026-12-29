@@ -367,6 +367,30 @@ func publicRateResult(r Observation, reason string) (Observation, string) {
 
 const priceFetchBusy = "price-fetch-busy"
 
+// ResolveVerifiedVision waits for a public price reader already in progress.
+// Only used after checking an existing grant and proof, never for submissions.
+func (c *Catalog) ResolveVerifiedVision(ctx context.Context, provider, model string, allow func(context.Context) bool) (Observation, string) {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	return publicRateResult(c.resolveAvailable(ctx, provider, model, "vision", allow))
+}
+
+func (c *Catalog) resolveAvailable(ctx context.Context, provider, model, ability string, allow func(context.Context) bool) (Observation, string) {
+	observation, reason := c.resolveAbility(ctx, provider, model, ability, allow, false)
+	// Different models share the existing supplier fetch slot. Local
+	// contention is not an upstream failure and must not impose cooldown.
+	for reason == priceFetchBusy && ctx.Err() == nil {
+		timer := time.NewTimer(100 * time.Millisecond)
+		select {
+		case <-timer.C:
+			observation, reason = c.resolveAbility(ctx, provider, model, ability, allow, false)
+		case <-ctx.Done():
+			timer.Stop()
+		}
+	}
+	return observation, reason
+}
+
 // SupportsAbility checks the existing price adapter, not a specific model's
 // admission. Callers still need a matching receipt and a current observation.
 func (c *Catalog) SupportsAbility(provider, ability string) bool {

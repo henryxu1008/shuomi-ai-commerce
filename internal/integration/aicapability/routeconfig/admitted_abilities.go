@@ -116,7 +116,9 @@ func (s *PlatformChannels) imageCandidates(ctx context.Context, org, kind, bindi
 				// Overview reads and publication under the channel lock must remain local.
 				rate, cached := p.rates.CurrentAbility(t.meta.Provider, g.Model, kind, time.Now())
 				var why string
-				if refresh {
+				if refresh && kind == "vision" {
+					rate, why = p.rates.ResolveVerifiedVision(ctx, t.meta.Provider, g.Model, valid)
+				} else if refresh {
 					rate, why = p.rates.ResolveAbility(ctx, t.meta.Provider, g.Model, kind, valid)
 				} else if !cached {
 					continue
