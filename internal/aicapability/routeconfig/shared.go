@@ -531,10 +531,9 @@ func (s *SharedModelService) readCategory(ctx context.Context, org string, categ
 		}
 	}
 	authorizedPurpose := purpose != "" && (explicit || purpose == string(aicapability.OperationCommerceGoalDecision))
-	if !explicit && purpose != "" && category == ModelCategoryText && registeredText(ref) {
-		if !slices.Contains(s.EnabledPurposes(org), purpose) {
-			return ModelQualification{}, "", ErrNeedsConfiguration
-		}
+	if !explicit && purpose != "" && category == ModelCategoryText && registeredText(ref) && slices.Contains(s.EnabledPurposes(org), purpose) {
+		// A named, enabled consumer may use a scoped registration. Existing
+		// general routes retain their own admission even outside this menu.
 		authorizedPurpose = true
 	}
 	q, err := s.readPurposeBase(ctx, org, category, ref, authorizedPurpose, s.usesTitleScope(org, purpose))

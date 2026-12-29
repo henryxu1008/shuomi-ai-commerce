@@ -60,8 +60,15 @@ func (s *SharedModelService) defaultConversation(ctx context.Context, org string
 		return empty, false, nil
 	}
 	separate, err := s.separateChat(ctx, org, choice)
-	if err != nil || separate {
+	if err != nil {
 		return empty, true, err
+	}
+	if separate {
+		// Keep the pre-existing platform selection path: it admits a
+		// separately qualified static business profile, but never promotes
+		// an unselected counted action. Owned registrations have no such
+		// static route and must not replace the separate ordinary Chat.
+		return empty, conn != "", nil
 	}
 	base, err := s.textDefault(ctx, org, ref)
 	if err != nil || !base.Ready {
@@ -72,6 +79,11 @@ func (s *SharedModelService) defaultConversation(ctx context.Context, org string
 			return empty, false, nil
 		}
 		action, err := s.qualifyCommerceDecision(ctx, org, base)
+		if err == nil && action.Ready && action.CommerceConfiguration == nil {
+			// Operator-admitted profiles already have a separate route. They
+			// are not counted-action receipts and must stay on that route.
+			return empty, false, nil
+		}
 		return action, true, err
 	}
 	plan := base.TextProfiles[string(ai.OperationAIWorkbenchChatPlan)]

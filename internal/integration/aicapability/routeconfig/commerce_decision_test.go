@@ -75,11 +75,24 @@ func TestCommerceDecisionSelectsOnlyQualifiedCurrentModel(t *testing.T) {
 		require.Equal(t, q.Price, pol.Profile.OfficialTariff)
 		return digest
 	}
-	// This explicit-purpose qualification does not open the same registered
-	// model as a general category default or change ordinary Chat.
-	_, _, err = s.ReadModelPurpose(ctx, org, ai.OperationAIWorkbenchChatPlan, "")
+	// The named ordinary Chat consumer may use its own text qualification;
+	// selecting the separate business profile cannot replace that binding.
+	_, _, err = s.ReadCategory(ctx, org, d.ModelCategoryText)
 	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+	ordinary, _, err := s.ReadModelPurpose(ctx, org, ai.OperationAIWorkbenchChatPlan, "")
+	require.NoError(t, err)
+	require.Equal(t, a, ordinary.Reference)
 	original := read(a)
+	// Existing operator-qualified action routes are independent of a
+	// separately chosen ordinary Chat. Neither can displace the other.
+	save.ModelPurposes = map[string]d.PurposeSelection{string(ai.OperationAIWorkbenchChatPlan): {Reference: b, Model: second.Model}}
+	store.put(scope, d.Payload{SharedModels: &save})
+	require.Equal(t, original, read(a))
+	separate, _, err := s.ReadModelPurpose(ctx, org, ai.OperationAIWorkbenchChatPlan, "")
+	require.NoError(t, err)
+	require.Equal(t, b, separate.Reference)
+	save.ModelPurposes = nil
+	store.put(scope, d.Payload{SharedModels: &save})
 	view, err := s.ModelPurposes(ctx, org, string(op))
 	require.NoError(t, err)
 	phantom := d.ModelBindingReference{ID: "openai-mini", Version: "approved-default-v1"}
@@ -97,6 +110,9 @@ func TestCommerceDecisionSelectsOnlyQualifiedCurrentModel(t *testing.T) {
 	_, err = s.ChooseModelPurpose(ctx, org, "actor", "select-second", d.ModelPurposeInput{ExpectedRevision: view.Revision, Purpose: string(op), Reference: &b, Quote: opts.Quote}, func(context.Context) error { return nil })
 	require.NoError(t, err)
 	pinned := read(b)
+	ordinary, _, err = s.ReadModelPurpose(ctx, org, ai.OperationAIWorkbenchChatPlan, "")
+	require.NoError(t, err)
+	require.Equal(t, a, ordinary.Reference)
 	require.NotEqual(t, original, pinned)
 	readBlocked := func(reason string) {
 		q, digest, err := s.CommerceDecisionRoute(ctx, org)
@@ -155,8 +171,9 @@ func TestCommerceDecisionSelectsOnlyQualifiedCurrentModel(t *testing.T) {
 	require.Empty(t, view.Options[i].Quote)
 	store.accounts[credential.PlatformOwner].meta.Enabled = true
 	require.Equal(t, pinned, read(b))
-	_, _, err = s.ReadModelPurpose(ctx, org, ai.OperationAIWorkbenchChatPlan, "")
-	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+	ordinary, _, err = s.ReadModelPurpose(ctx, org, ai.OperationAIWorkbenchChatPlan, "")
+	require.NoError(t, err)
+	require.Equal(t, a, ordinary.Reference)
 }
 
 // The isolated catalog has no model definitions, credentials or publications.

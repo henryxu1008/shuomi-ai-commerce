@@ -975,7 +975,7 @@ it.each(["overview","account"] as const)("tests a registered OpenAI model once a
  const grant=await screen.findByRole("button",{name:"设置开放企业"});
  expect(screen.getByText(/测试成功/)).toBeVisible();
  expect(screen.getByText(/缓存输入.*0\.075/)).toBeVisible();
- expect(screen.getByText(/开放后.*按业务.*可选/)).toBeVisible();
+ expect(screen.getByText(/开放后.*设为默认文本模型.*按业务选用.*实际用量扣点/)).toBeVisible();
  expect(t.publish).not.toHaveBeenCalled();
  await t.user.click(grant);
  expect(screen.queryByRole("checkbox",{name:/outside-scope|fixed-organization/})).toBeNull();
