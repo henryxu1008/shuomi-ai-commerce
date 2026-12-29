@@ -215,7 +215,7 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 }
 
 func (e *Executor) admittedRoute(ctx context.Context, input aicapability.TextInputIdentity, quote aicapability.TextQuote) (QualifiedRoute, error) {
-	if input.Profile.AdapterPolicyVersion == OwnedDecisionPolicy {
+	if input.Profile.AdapterPolicyVersion == OwnedDecisionPolicy || input.Profile.IsSharedDecision(input.Operation) {
 		if _, ok := matchDecision(input.Operation, input.DecisionFormat); !ok {
 			return QualifiedRoute{}, ErrNotDispatched
 		}
@@ -229,6 +229,10 @@ func (e *Executor) admittedRoute(ctx context.Context, input aicapability.TextInp
 	route, err := e.Resolve(ctx, admissionMetadata(input))
 	if err != nil || input.Profile.BillingMode == aicapability.ModelUsageOnly && route.CredentialOwner != "" ||
 		(standardResponsesAdapter(AdapterKind(input.Profile.AdapterKind)) && !input.Profile.OwnedEnterpriseText() || platformMiniUSD(input.Profile)) && route.CredentialOwner != credential.PlatformOwner || !sameRoute(route, QualifiedRoute{CredentialOwner: route.CredentialOwner, Profile: input.Profile, Endpoint: route.Endpoint, APIKey: route.APIKey}) {
+		return QualifiedRoute{}, ErrNotDispatched
+	}
+	if input.Profile.IsSharedDecision(input.Operation) && input.Profile.BillingMode == aicapability.ModelPlatformPoints &&
+		(route.TextPurposeSpendLimits.MaximumMicropoints <= 0 || !fixedProfileWithinTextPurpose(route)) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
 	if input.Operation == aicapability.OperationProductAgentDecision && input.Profile.PlatformMiniUSD() &&
@@ -317,7 +321,8 @@ func (e *Executor) admittedRoute(ctx context.Context, input aicapability.TextInp
 		(input.Budget.AllocationVersion != aicapability.WorkbenchProjectPlanEstimateV1 || !route.WorkbenchProjectPlanEstimateReady(time.Now())) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
-	if (input.Operation == aicapability.OperationAIWorkbenchStoreRoute || input.Operation == aicapability.OperationAIWorkbenchSkillAuthoring) &&
+	boundedMiniSkill := input.ChatTextSkill && input.Profile.PlatformMiniUSD() && route.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{})
+	if (input.Operation == aicapability.OperationAIWorkbenchStoreRoute || input.Operation == aicapability.OperationAIWorkbenchSkillAuthoring || boundedMiniSkill) &&
 		input.Profile.SupportsMiniTextAllocation() && !miniPurposeAdmitted(route, input, quote) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
@@ -414,7 +419,7 @@ func wireSystem(input aicapability.TextInputIdentity) string {
 	if input.Operation == aicapability.OperationCommerceGoalDecision && input.Profile.BoundedCommerceAction() {
 		return aicapability.BoundedCommerceSystem(input.System)
 	}
-	if input.Operation != aicapability.OperationCommerceGoalDecision && input.Profile.UnifiedEnterpriseText() && !input.ChatPlainReply {
+	if input.Operation != aicapability.OperationCommerceGoalDecision && input.Profile.UnifiedEnterpriseText() && !input.UsesPlainMessages() && input.DecisionFormat == "" {
 		return input.System + aicapability.PlatformTextJSONInstruction
 	}
 	return input.System
@@ -423,7 +428,7 @@ func wireSystem(input aicapability.TextInputIdentity) string {
 func textRecord(input aicapability.TextInputIdentity, quote aicapability.TextQuote, now time.Time) aicapability.InvocationRecord {
 	p := input.Profile
 	promptBytes := []byte(wireSystem(input) + "\x00" + input.Prompt)
-	if input.ChatPlainReply {
+	if input.UsesPlainMessages() {
 		promptBytes, _ = json.Marshal(input.PlainMessages())
 	}
 	prompt := sha256.Sum256(promptBytes)
@@ -699,7 +704,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		}
 	}
 	guardCfg.platformCachedPrice = p.PlatformOpenAIText() && p.OfficialTariff.Rates.CachedInputText > 0
-	if input.ChatPlainReply {
+	if input.UsesPlainMessages() {
 		if !p.RegisteredPlainChatProfile() && !p.UnifiedEnterpriseText() {
 			guardCfg.decisionFormat = aicapability.PlainReplyFormat
 			guardCfg.platformPlainMini = route.CredentialOwner == credential.PlatformOwner && input.PlainReplyPurpose() && p.PlatformMiniUSD()
@@ -1102,7 +1107,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 				output, generationErr = generateSingleImage(ctx, component, input, guard)
 			} else if len(input.Images) != 0 {
 				output, generationErr = generateChatImages(ctx, component, input, guard)
-			} else if input.ChatPlainReply {
+			} else if input.UsesPlainMessages() {
 				output, generationErr = generatePlainMessages(ctx, component, guard)
 			} else {
 				output, generationErr = GenerateText(ctx, component, wireSystem(input), input.Prompt, guard)

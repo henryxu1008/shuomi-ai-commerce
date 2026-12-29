@@ -1703,7 +1703,7 @@ it("allows conversation creation but does not offer planning while the model nee
   await screen.findByRole("heading", { name: "有什么想交给硕米？" });
   await selectGeneralScope();
   expect(screen.getByRole("button", { name: "新建会话" })).toBeEnabled();
-  expect(screen.getByText(/当前企业的规划模型需要配置/)).toBeVisible();
+  expect(screen.getByText(/核对企业默认文本模型和对应业务的模型设置/)).toBeVisible();
   view.rerender(tree());
   await screen.findByText("开始讨论");
   expect(screen.queryByRole("button", { name: "发送消息" })).toBeNull();

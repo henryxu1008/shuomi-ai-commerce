@@ -101,6 +101,12 @@ func (r workbenchPilotTextReader) ReadPolicy(ctx context.Context, key governed.R
 		if err != nil {
 			return governed.RoutePolicy{}, err
 		}
+		if policy.Profile.PlatformTextPolicy() || policy.Profile.PlatformMiniUSD() {
+			if !validSharedDecisionRoute(cfg, key, policy) {
+				return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+			}
+			return policy, nil
+		}
 		owned := policy.Profile.BillingMode == aicapability.ModelUsageOnly
 		if owned != cfg.OwnedResearchSelection || owned && (policy.CredentialOwner != "" || policy.Profile.AdapterPolicyVersion != governed.OwnedDecisionPolicy || !governed.ValidRouteShape(policy.ShapeProfile(), key.Operation)) {
 			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
@@ -211,6 +217,36 @@ func (r protectedLegacyTextReader) ReadPolicy(ctx context.Context, key governed.
 		err = r.platform.CheckLegacyTextConnection(policy.CredentialOwner, policy.Profile.ConnectionID)
 	}
 	return policy, err
+}
+
+// Both decisions require the original deployment scope and room for the
+// inspection and proposal. A current model may only tighten those bounds.
+func validSharedDecisionRoute(cfg *ProductAgentDependencies, key governed.RouteKey, policy governed.RoutePolicy) bool {
+	p := policy.Profile
+	if !cfg.OwnedResearchSelection || !slices.Contains(cfg.AllowedOrganizationIDs, key.OrganizationID) || cfg.Limits.ModelCalls < 2 ||
+		p != policy.ShapeProfile() || policy.AdmittedCredentialVersion == "" || !governed.SupportsSharedDecision(p, key.Operation) ||
+		p.PlatformTextPolicy() && policy.PlatformTextOrganization != key.OrganizationID ||
+		p.MaximumPromptTokens > cfg.Limits.Tokens/2-p.MaximumCompletionTokens || p.DeadlineBound > cfg.Limits.Runtime {
+		return false
+	}
+	anchor := cfg.ResearchTextPolicies[key.OrganizationID].Profile
+	if key.Operation == aicapability.OperationProductSelectionDecision {
+		anchor = cfg.SelectionTextPolicies[key.OrganizationID].Profile
+	}
+	if anchor.AdapterPolicyVersion != governed.OwnedDecisionPolicy || anchor.PromptVersion != p.PromptVersion || anchor.OutputSchemaVersion != p.OutputSchemaVersion ||
+		p.MaximumPromptTokens > anchor.MaximumPromptTokens || p.MaximumCompletionTokens > anchor.MaximumCompletionTokens ||
+		p.MaximumInputBytes > anchor.MaximumInputBytes || p.MaximumOutputBytes > anchor.MaximumOutputBytes || p.DeadlineBound > anchor.DeadlineBound {
+		return false
+	}
+	limits := policy.TextPurposeSpendLimits
+	if p.BillingMode == aicapability.ModelUsageOnly {
+		return policy.CredentialOwner == "" && limits == (aicapability.TextPurposeSpendLimits{})
+	}
+	cost, err := p.MaximumCost()
+	points, pe := p.OfficialTariff.ReserveTextMicropoints(p.MaximumPromptTokens, p.MaximumCompletionTokens)
+	return err == nil && pe == nil && policy.CredentialOwner == credential.PlatformOwner && p.Currency == cfg.Limits.Currency &&
+		limits.MaximumCostMicros <= cfg.Limits.CostMicros/2 && limits.MaximumMicropoints > 0 && limits.Covers(cost, points) &&
+		(!p.PlatformOpenAIText() || p.PlatformTextLimits == limits)
 }
 
 // The optional title consumer reads the same published choice at preparation

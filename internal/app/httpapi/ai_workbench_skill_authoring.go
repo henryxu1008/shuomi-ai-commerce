@@ -673,8 +673,8 @@ func (a *aiWorkbenchApplication) handleSkillAuthoring(c *gin.Context, ctx contex
 		if generalErr != nil && !errors.Is(generalErr, skill.ErrNotFound) && !errors.Is(generalErr, skill.ErrNotEnabled) {
 			return aiworkbench.ErrUnavailable
 		}
-		if generalErr == nil && a.plan != nil && a.plan.text != nil && a.plan.routes.Readiness(ctx,
-			aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchChatPlan}) == governed.RouteAvailable {
+		if generalErr == nil && a.plan != nil && a.plan.text != nil && a.plan.routes.Readiness(
+			textSkillContext(ctx), textSkillRoute(scope.OrganizationID)) == governed.RouteAvailable {
 			view["textReady"] = true
 		}
 		if routeErr == nil && format != 0 {

@@ -223,6 +223,9 @@ func responsesTextRequest(cfg ComponentConfig, system, prompt string) responses.
 		request.ServiceTier = responses.ResponseNewParamsServiceTierDefault
 	}
 	format := responsesTextFormat(cfg.AdapterPolicyVersion, cfg.ProductPlanning, cfg.ProjectSellingPoints)
+	if cfg.decisionResponsesFormat != "" {
+		format = cfg.decisionResponsesFormat
+	}
 	if cfg.commerceDecision {
 		protocol, _ := aicapability.CommerceProtocolForSchema(cfg.commerceSchema)
 		format = protocol.Format
@@ -277,7 +280,7 @@ func dynamicResponsesWire(input aicapability.TextInputIdentity, quote aicapabili
 		return nil, nil
 	}
 	platformOpenAI := input.Profile.PlatformOpenAIText() || input.Profile.OwnedEnterpriseText()
-	if platformOpenAI && input.ChatPlainReply {
+	if platformOpenAI && input.UsesPlainMessages() {
 		return marshalPlainResponsesWire(GuardConfig{ModelID: input.Profile.ModelID, plainMessages: input.PlainMessages(),
 			MaximumOutputTokens: int(quote.EffectiveBudget.OutputTokens), MaximumRequestBytes: quote.EffectiveBudget.WireBytes})
 	}
@@ -292,12 +295,14 @@ func dynamicResponsesWire(input aicapability.TextInputIdentity, quote aicapabili
 		// requests must target the exact snapshot qualified by the strict test.
 		model = profile.OwnedCommerceAction.Capacity.Snapshot
 	}
+	contract, _ := matchDecision(input.Operation, input.DecisionFormat)
 	request := responsesTextRequest(ComponentConfig{
-		commerceDecision:      input.Operation == aicapability.OperationCommerceGoalDecision,
-		explicitNoCache:       explicitCommerceNoCache(profile),
-		countedCommerceStream: countedCommerceStream(profile),
-		commerceSchema:        commerceWireSchema(input),
-		Adapter:               AdapterKind(profile.AdapterKind), ModelID: model, AdapterPolicyVersion: profile.AdapterPolicyVersion,
+		decisionResponsesFormat: contract.responsesFormat,
+		commerceDecision:        input.Operation == aicapability.OperationCommerceGoalDecision,
+		explicitNoCache:         explicitCommerceNoCache(profile),
+		countedCommerceStream:   countedCommerceStream(profile),
+		commerceSchema:          commerceWireSchema(input),
+		Adapter:                 AdapterKind(profile.AdapterKind), ModelID: model, AdapterPolicyVersion: profile.AdapterPolicyVersion,
 		ProductPlanning: profile.UsesProductPlanning(), ProjectSellingPoints: profile.ProjectSellingPointsOperation(),
 		MaximumOutputTokens: int(quote.EffectiveBudget.OutputTokens),
 	}, wireSystem(input), input.Prompt)
@@ -412,6 +417,13 @@ func validResponsesTextWire(raw []byte, cfg GuardConfig) bool {
 		return false
 	}
 	expected := responsesTextFormat(cfg.AdapterPolicyVersion, cfg.ProductPlanning, cfg.ProjectSellingPoints)
+	if cfg.decisionFormat != "" {
+		contract, ok := matchDecision(cfg.operation, cfg.decisionFormat)
+		if !ok || cfg.AdapterPolicyVersion != aicapability.PlatformOpenAITextPolicy || !cfg.validSharedDecision() {
+			return false
+		}
+		expected = contract.responsesFormat
+	}
 	if cfg.operation == aicapability.OperationCommerceGoalDecision {
 		protocol, ok := aicapability.CommerceProtocolForSchema(cfg.commerceSchema)
 		if !ok {

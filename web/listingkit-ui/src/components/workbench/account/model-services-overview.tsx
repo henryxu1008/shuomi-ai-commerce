@@ -59,8 +59,8 @@ const chatLabels: Record<ChatStatus, string> = {
   checking: "正在检查",
   unknown: "暂时无法确认 Chat 任务规划能否使用",
   closed: "当前企业暂未开放 Chat",
-  AVAILABLE: "Chat 任务规划已选好模型",
-  NEEDS_CONFIGURATION: "Chat 任务规划需要先选模型",
+  AVAILABLE: "Chat 任务规划可用",
+  NEEDS_CONFIGURATION: "请核对企业默认文本模型和对应业务的模型设置。",
   UNAVAILABLE: "Chat 任务规划暂不可用",
 };
 

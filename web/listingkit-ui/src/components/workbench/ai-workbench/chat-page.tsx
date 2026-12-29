@@ -243,7 +243,7 @@ function ScopedChat({ scope, authorizationKey, canUse, canPlan, planningReadines
 
 function planningStatus(readiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE", researchAvailable = false) {
   if (readiness !== "AVAILABLE" && researchAvailable) return "当前可使用项目中心和市场研究。经营任务仍需可用模型及相应授权，暂不会调用模型；可先整理资料或查看模型配置。";
-  return readiness === "NEEDS_CONFIGURATION" ? "当前企业的规划模型需要配置；可管理会话，模型发送待配置。" : "当前企业的任务规划尚未开放；可管理会话，模型发送待配置。";
+  return readiness === "NEEDS_CONFIGURATION" ? "暂时无法发送。请核对企业默认文本模型和对应业务的模型设置。你仍可管理会话。" : "当前企业的任务规划尚未开放；可管理会话，模型发送待配置。";
 }
 
 function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningReadiness, mode }: { scope: AIScope; authorizationKey: string; canUse: boolean; canPlan: boolean; planningReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; mode: ChatMode }) {

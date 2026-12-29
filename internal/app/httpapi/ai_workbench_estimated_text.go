@@ -89,7 +89,7 @@ func (a *aiWorkbenchApplication) checkFixedProjectTitleBudget(ctx context.Contex
 	if a.plan == nil || a.plan.routes == nil {
 		return aiworkbench.ErrUnavailable
 	}
-	route, err := a.plan.routes.Resolve(ctx, aicapability.TextInputIdentity{
+	route, err := a.plan.routes.Resolve(productPlanningContext(ctx, command.WorkScope), aicapability.TextInputIdentity{
 		OrganizationID: command.Scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchChatPlan, ProductPlanning: true,
 	})
 	if err != nil {
@@ -115,7 +115,7 @@ func (a *aiWorkbenchApplication) checkFixedMiniTextBudget(ctx context.Context, c
 	if a.plan == nil || a.plan.routes == nil || a.agent == nil || a.agent.selectTitleProfile == nil {
 		return aiworkbench.ErrUnavailable
 	}
-	route, err := a.plan.routes.Resolve(ctx, aicapability.TextInputIdentity{
+	route, err := a.plan.routes.Resolve(productPlanningContext(ctx, command.WorkScope), aicapability.TextInputIdentity{
 		OrganizationID: command.Scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchChatPlan,
 	})
 	if err != nil {

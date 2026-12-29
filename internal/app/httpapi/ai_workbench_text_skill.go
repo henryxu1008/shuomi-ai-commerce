@@ -11,6 +11,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	routeconfiguration "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einoplanner"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/skill"
 )
@@ -33,6 +34,14 @@ type preparedTextSkill struct {
 	quote aicapability.TextQuote
 }
 
+func textSkillContext(ctx context.Context) context.Context {
+	return routeconfiguration.WithWorkbenchPlanningSource(ctx, string(aicapability.OperationCommerceGoalDecision))
+}
+
+func textSkillRoute(org string) aicapability.TextInputIdentity {
+	return aicapability.TextInputIdentity{OrganizationID: org, Operation: aicapability.OperationAIWorkbenchChatPlan, ChatTextSkill: true}
+}
+
 func prepareTextSkill(scope aiworkbench.Scope, member, invocation, content, instructions string, snapshot aicapability.TextProfileSnapshot) (preparedTextSkill, error) {
 	wire, err := json.Marshal(struct {
 		Contract string `json:"contract"`
@@ -42,15 +51,16 @@ func prepareTextSkill(scope aiworkbench.Scope, member, invocation, content, inst
 	if err != nil {
 		return preparedTextSkill{}, err
 	}
-	input := aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member,
-		InvocationID: invocation, Operation: aicapability.OperationAIWorkbenchChatPlan, ChatTextSkill: true,
-		System: textSkillSystem, Prompt: string(wire), Profile: snapshot.Profile, Budget: snapshot.Budget, TaskBudget: snapshot.TaskBudget}
+	input := textSkillRoute(scope.OrganizationID)
+	input.ActorID, input.MemberID, input.InvocationID = scope.ActorID, member, invocation
+	input.System, input.Prompt = textSkillSystem, string(wire)
+	input.Profile, input.Budget, input.TaskBudget = snapshot.Profile, snapshot.Budget, snapshot.TaskBudget
 	quote, err := aicapability.QuoteText(input)
 	return preparedTextSkill{input: input, quote: quote}, err
 }
 
 func prepareFrozenTextSkill(cmd aiworkbench.PlanningCommand, content, instructions string, snapshot aicapability.TextProfileSnapshot) (preparedTextSkill, error) {
-	if snapshot.Profile.SupportsMiniTextAllocation() {
+	if snapshot.Profile.SupportsBoundedTextAllocation() {
 		if snapshot.AllocationVersion != aicapability.MiniTextAllocationV1 || snapshot.TaskBudget == (aicapability.TextTaskBudget{}) {
 			return preparedTextSkill{}, governed.ErrNotDispatched
 		}
@@ -86,13 +96,14 @@ func (p *workbenchPlanner) admitTextSkill(ctx context.Context, scope aiworkbench
 		return nil, aiworkbench.ErrTextSkillUnavailable
 	}
 	release()
-	route, err := p.routes.Resolve(fresh, aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchChatPlan, ChatTextSkill: true})
+	route, err := p.routes.Resolve(textSkillContext(fresh), textSkillRoute(scope.OrganizationID))
 	if err != nil {
 		return nil, aiworkbench.ErrUnavailable
 	}
 	snapshot := aicapability.TextProfileSnapshot{Profile: route.Profile}
-	if route.Profile.SupportsMiniTextAllocation() {
+	if route.Profile.SupportsBoundedTextAllocation() {
 		task := textTaskBudget(a.agent.config.Limits, route.Profile)
+		task.ModelCalls = min(task.ModelCalls, 1)
 		var points int64
 		if route.Profile.BillingMode != aicapability.ModelUsageOnly {
 			points, err = a.agent.availableAgentModelPoints(fresh, agent.ExecutionIdentity{
@@ -102,6 +113,13 @@ func (p *workbenchPlanner) admitTextSkill(ctx context.Context, scope aiworkbench
 				points = 0
 			} else if err != nil {
 				return nil, err
+			}
+			boundedMini := route.Profile.PlatformMiniUSD() && route.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{})
+			if route.Profile.PlatformEnterpriseText() || boundedMini {
+				task.CostMicros = min(task.CostMicros, route.TextPurposeSpendLimits.MaximumCostMicros)
+				if limit := route.TextPurposeSpendLimits.MaximumMicropoints; limit > 0 {
+					points = min(points, limit)
+				}
 			}
 		}
 		snapshot.TaskBudget = task
@@ -178,7 +196,7 @@ func (p *workbenchPlanner) replyWithTextSkill(ctx context.Context, cmd aiworkben
 		}
 	}
 	var reply aiworkbench.PlanTerminal
-	_, err = p.text.GenerateWithGates(governed.WithSkillFence(fresh), prepared.input, prepared.quote, func(raw string) error {
+	_, err = p.text.GenerateWithGates(governed.WithSkillFence(textSkillContext(fresh)), prepared.input, prepared.quote, func(raw string) error {
 		var err error
 		reply, err = parseTextSkillReply(raw)
 		return err

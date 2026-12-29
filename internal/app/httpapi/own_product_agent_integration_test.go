@@ -94,7 +94,7 @@ func ownContentFixtureProposal(t *testing.T, r *http.Request, fields ...string) 
 	for _, field := range fields {
 		value := "Reviewed own product title"
 		if field == "description" {
-			value = "Saved own product description"
+			value = "Description of the saved product"
 		}
 		if field == "selling_points" {
 			value = `["Saved own product"]`

@@ -35,6 +35,7 @@ type RoutePolicy struct {
 	PlatformTextOrganization         string                              `json:"-"`
 	CredentialOwner                  string                              `json:"-"`
 	ApprovedResponseWireDigest       string                              `json:"-"`
+	ChatTextSkillReady               bool                                `json:"-"`
 	ProductPlanningReady             bool                                `json:"-"`
 	TextPurposeSpendLimits           aicapability.TextPurposeSpendLimits `json:"-"`
 	StrictProductPlanningBounds      aicapability.PlanningTokenBounds    `json:"-"`
@@ -151,7 +152,7 @@ func NewOrganizationRouteResolver(credentials credential.SecretReader, policies 
 	}
 	frozen := make(map[RouteKey]RoutePolicy, len(policies))
 	for key, policy := range policies {
-		if policy.CredentialOwner != "" || policy.ProductPlanningReady || policy.Profile.UsesProductPlanning() ||
+		if policy.CredentialOwner != "" || policy.ChatTextSkillReady || policy.ProductPlanningReady || policy.Profile.UsesProductPlanning() ||
 			policy.ProjectSellingPointsPublished || policy.ProjectSellingPointsReady || policy.ProjectSellingPointsProofVersion != "" || policy.Profile.HasProjectSellingPointsVersion() || policy.Profile.BillingMode != "" || key.OrganizationID == "" || len(key.OrganizationID) > 128 ||
 			policy.TextCapacity != (aicapability.TextCapacityEvidence{}) || policy.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{}) ||
 			!aicapability.SupportsObservedUsageFailure(key.Operation) ||
@@ -252,6 +253,18 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 	platformOpenAI := policy.Profile.AdapterPolicyVersion == aicapability.PlatformOpenAITextPolicy
 	platformPreset := policy.Profile.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy || sharedVision && policy.Profile.ProviderID != "openai" && !platformBailian
 	ownedText := policy.Profile.OwnedEnterpriseText()
+	sharedDecision := SupportsSharedDecision(policy.Profile, input.Operation)
+	if sharedDecision {
+		_, validFormat := matchDecision(input.Operation, input.DecisionFormat)
+		if r.current == nil || input.ChatPlainReply || input.ChatTextSkill || input.ChatProjectStep || input.ChatGeneralProduct || input.ChatGeneralProductFacts || input.ProductPlanning ||
+			input.ModelPurpose != "" || input.Image != nil || len(input.Images) != 0 || input.DirectImagePlanning ||
+			(input.Profile != (aicapability.ModelProfile{}) || input.DecisionFormat != "") && (!validFormat || input.Profile != policy.Profile) {
+			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+		}
+	}
+	if policy.ChatTextSkillReady && (r.current == nil || input.Operation != aicapability.OperationAIWorkbenchChatPlan || !input.ChatTextSkill) {
+		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+	}
 	if policy.Profile.PlatformTextPolicy() && (r.current == nil ||
 		ownedText && (policy.CredentialOwner != "" || policy.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{})) ||
 		!ownedText && policy.CredentialOwner != credential.PlatformOwner ||
@@ -260,8 +273,8 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		policy.AdmittedCredentialVersion != policy.Profile.CredentialVersion || policy.AdmittedEndpointIdentityDigest != policy.Profile.EndpointIdentityDigest ||
 		!ValidRouteProfile(policy.Profile, input.Operation) || policy.Profile.OutputSchemaVersion == aicapability.PlainReplyOutput ||
 		policy.Profile.PromptVersion == agentconfig.ScopedContentPromptVersion ||
-		input.ChatTextSkill || input.ChatProjectStep || input.ProductPlanning || input.ChatGeneralProduct || input.ChatGeneralProductFacts ||
-		input.Profile.HasProjectSellingPointsVersion() || input.DecisionFormat != "" || input.Image != nil || len(input.Images) != 0 || input.DirectImagePlanning) {
+		input.ChatTextSkill && !policy.ChatTextSkillReady || input.ChatProjectStep || input.ProductPlanning || input.ChatGeneralProduct || input.ChatGeneralProductFacts ||
+		input.Profile.HasProjectSellingPointsVersion() || input.DecisionFormat != "" && !sharedDecision || input.Image != nil || len(input.Images) != 0 || input.DirectImagePlanning) {
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
 	policy.Profile = policy.ShapeProfile()
@@ -572,6 +585,9 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 	if p.UsesSharedMiniPolicy() && (operation == aicapability.OperationProductAgentDecision || p.HasProductTitleVersion()) {
 		return operation == aicapability.OperationProductAgentDecision && p.SharedProductTitleShape()
 	}
+	if p.ClaimsSharedDecision(operation) {
+		return SupportsSharedDecision(p, operation)
+	}
 	if p.PlatformTextPolicy() {
 		if p.ValidateShape() != nil || !credential.IsRegisteredConnection(p.ConnectionID) || p.MaximumCompletionTokens > 4096 ||
 			!p.OwnedEnterpriseText() && !p.PlatformOpenAIShape() && !p.PlatformBailianShape() && !p.PlatformPresetShape() ||
@@ -759,6 +775,9 @@ func platformMiniUSD(p aicapability.ModelProfile) bool {
 func ValidRouteProfile(p aicapability.ModelProfile, operation aicapability.Operation) bool {
 	if aicapability.SharedVisionPolicy(p.AdapterPolicyVersion) {
 		return ValidRouteShape(p, operation)
+	}
+	if p.ClaimsSharedDecision(operation) {
+		return SupportsSharedDecision(p, operation)
 	}
 	if operation == aicapability.OperationProductAgentDecision && p.UsesSharedMiniPolicy() {
 		return p.IsSharedProductTitle()

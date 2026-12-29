@@ -15,7 +15,7 @@ import {isVisionPreset} from "./model-unavailable-reasons";
 import panel from "./model-workspace.module.css";
 
 export const defaultsInfo = {
- text: {title:"企业默认文本模型",description:"任务规划和商品文案",Icon:MessagesSquare},
+ text: {title:"企业默认文本模型",description:"Chat 和商品业务",Icon:MessagesSquare},
  multimodal: {title:"图片理解",description:"看图判断与商品分析",Icon:ScanEye},
  "image-generation": {title:"图片生成",description:"补一张缺少的商品图",Icon:ImagePlus},
  search: {title:"联网搜索",description:"Chat 查询公开资料",Icon:Globe2},
@@ -65,6 +65,13 @@ export function countableImageChoice(choice:{selected?:unknown;option?:unknown})
  return !!(choice.selected||choice.option);
 }
 
+// The planning row still carries the original plain-chat fallback. Only an
+// existing override is editable (clear only) when unified Chat is enabled.
+export function purposeSettings(rows:ModelPurposeRow[]) {
+ const unified=rows.some(row=>row.purpose==="commerce.goal.decision");
+ return {unified,rows:unified?rows.filter(row=>row.purpose!=="aiworkbench_chat_plan"||row.specified):rows};
+}
+
 export function purposeUnconfigured(row:ModelPurposeRow) {
  if(row.separateTitleSettings)return Object.values(row.separateTitleSettings).some(item=>!item.current);
  // A general text default can be returned for reference even when it cannot serve commerce.
@@ -105,20 +112,23 @@ export function PurposeShortcut({scope,text,image,category,plainChat,imageDefaul
   queryFn:({signal})=>readWorkspace(scope,"/enterprise/registered-chat",currentRegisteredChat,{signal}),
   enabled:!!plainChat,retry:false,gcTime:0,refetchOnWindowFocus:false});
  if(!usePurposes&&!useImages&&!plainChat)return null;
- const rows=usePurposes?normal.data?.view.rows.filter(row=>(!category||category===row.category)&&(!imageDefaults||row.category!=="image-generation"))??[]:[];
+ const catalog=usePurposes?normal.data?.view.rows??[]:[];
+ const settings=purposeSettings(catalog);
+ const rows=settings.rows.filter(row=>(!category||category===row.category)&&(!imageDefaults||row.category!=="image-generation"));
  const selections=useImages?images.data?.view.choices.filter(row=>
   (!category||(row.purpose==="product.image.planning"?"multimodal":"image-generation")===category)
   &&countableImageChoice(row))??[]:[];
  const override=plainChat?chat.data?.view.current:undefined;
- const hasPlan=rows.some(row=>row.purpose==="aiworkbench_chat_plan");
- const separate=plainChat&&(!!override||!hasPlan);
+ const plan=catalog.find(row=>row.purpose==="aiworkbench_chat_plan");
+ const separate=plainChat&&(!!override||settings.unified||!plan);
+ const fallback=settings.unified&&separate&&!override?plan?.current:undefined;
  const pinned=rows.filter(row=>row.specified).length+selections.filter(row=>row.selected).length+Number(!!override);
  const generation=rows.find(row=>row.purpose==="image.generation.default"&&!row.specified);
  const total=rows.length+selections.length+Number(!!separate);
- const unconfigured=rows.filter(row=>row!==generation&&purposeUnconfigured(row)).length+Number(!!separate&&!override);
- const follow=rows.filter(purposeFollowsDefault).length+selections.filter(row=>!row.selected).length;
- const attention=rows.filter(row=>purposeNeedsAttention(row,!!plainChat&&!override)).length+
-  selections.filter(row=>row.unavailable).length+Number(!!separate&&!!override&&!override.ready);
+ const unconfigured=rows.filter(row=>row!==generation&&purposeUnconfigured(row)).length+Number(!!separate&&!override&&!fallback);
+ const follow=rows.filter(purposeFollowsDefault).length+selections.filter(row=>!row.selected).length+Number(!!fallback&&!plan?.specified);
+ const attention=rows.filter(row=>purposeNeedsAttention(row,!!plainChat&&!override&&!settings.unified)).length+
+  selections.filter(row=>row.unavailable).length+Number(!!separate&&(override?!override.ready:!!fallback&&!fallback.plainChatReady));
  const loaded=(!usePurposes||normal.isSuccess&&!normal.isFetching)&&(!useImages||images.isSuccess&&!images.isFetching)&&
   (!plainChat||chat.isSuccess&&!chat.isFetching);
  const failed=usePurposes&&normal.isError||useImages&&images.isError||plainChat&&chat.isError;

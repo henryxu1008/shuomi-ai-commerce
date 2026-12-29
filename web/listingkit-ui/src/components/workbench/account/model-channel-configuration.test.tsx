@@ -1178,6 +1178,89 @@ const sharedMini={...a,plainChatReady:true,billingMode:"platform_points",price:{
 }};
 const noDedicatedChat={revision:"NONE",channels:[],models:[]};
 
+it("keeps a previous shared Chat planning pin visible and only lets an administrator remove it",async()=>{
+ const client=prepare(), user=userEvent.setup(), writes:unknown[]=[];
+ const pinned={...sharedMini,plainChatReady:undefined,model:"previous-planner",price:{...sharedMini.price,model:"previous-planner"}};
+ const inherited={...b,model:"inherited",billingMode:"usage_only",source:"enterprise"};
+ const chat={purpose:"commerce.goal.decision",category:"text",specified:false,current:inherited};
+ const read=vi.fn(async(url:string,init?:RequestInit)=>{
+  const organizationId=scope.organizationId;
+  if(init?.method==="POST"){
+   writes.push([url,JSON.parse(String(init.body))]);
+   return Response.json({organizationId,actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key"),revision:"r2",purpose:chatPlan,reference:null});
+  }
+  const plan={purpose:chatPlan,category:"text",specified:!writes.length,current:writes.length?inherited:pinned,default:inherited};
+  const options=url.endsWith("/options/"+chatPlan);
+  return Response.json({organizationId,view:{revision:writes.length?"r2":"r1",rows:options?[plan]:[chat,plan],options:options?[pinned,inherited]:[]}});
+ });
+ vi.stubGlobal("fetch",read);
+ render(<QueryClientProvider client={client}>
+  <PurposeShortcut scope={scope} text/>
+  <EnterpriseModelPurposes scope={scope} member="member" disabled={false} presentation="workspace" conversationRoute="SELECTED" onSaved={async()=>{}}/>
+ </QueryClientProvider>);
+ const legacy=within(await screen.findByRole("region",{name:"原任务规划设置"}));
+ expect(legacy.getByText("previous-planner")).toBeVisible();
+ expect(legacy.queryByRole("button",{name:/设置任务规划/})).toBeNull();
+ expect(screen.queryByRole("button",{name:/Chat 专项设置/})).toBeNull();
+ expect(screen.getByRole("button",{name:"单独指定 1"})).toBeVisible();
+ await user.click(legacy.getByRole("button",{name:"取消原任务规划指定"}));
+ const dialog=within(screen.getByRole("dialog"));
+ const confirm=await dialog.findByRole("button",{name:"确认取消指定"});
+ await waitFor(()=>expect(confirm).toBeEnabled());
+ expect(dialog.queryByRole("radio")).toBeNull();
+ expect(dialog.queryByRole("searchbox")).toBeNull();
+ expect(writes).toHaveLength(0);
+ await user.click(confirm);
+ await waitFor(()=>expect(screen.queryByRole("region",{name:"原任务规划设置"})).toBeNull());
+ expect(writes).toEqual([[expect.stringMatching(/model-purposes\/select$/),{expectedMemberId:"member",purpose:chatPlan,expectedRevision:"r1",reference:null,clear:true}]]);
+ expect(screen.getByRole("link",{name:"按业务选模型"})).toHaveTextContent("1 项跟随默认 · 0 项单独指定");
+ expect(screen.getByRole("button",{name:"全部 1"})).toBeVisible();
+ client.clear();
+});
+
+it("keeps ordinary Chat selection available without an independent planning chooser before shared activation",async()=>{
+ const client=prepare(),user=userEvent.setup(),chat={purpose:"commerce.goal.decision",category:"text",specified:false};
+ const plan={purpose:chatPlan,category:"text",specified:false,current:sharedMini};
+ const read=vi.fn(async(url:string)=>Response.json({organizationId:scope.organizationId,
+  view:url.endsWith("/registered-chat")?noDedicatedChat:{revision:"r1",rows:[chat,plan],options:[]}}));
+ vi.stubGlobal("fetch",read);
+ render(<QueryClientProvider client={client}>
+  <EnterpriseModelPurposes scope={scope} member="member" disabled={false} presentation="workspace" conversationRoute="UNSELECTED" plainChat onSaved={async()=>{}}/>
+ </QueryClientProvider>);
+ const plain=within(await screen.findByRole("region",{name:"普通聊天"}));
+ await waitFor(()=>expect(plain.getByText(sharedMini.model)).toBeVisible());
+ expect(screen.queryByText(/普通聊天与任务规划/)).toBeNull();
+ expect(screen.queryByRole("button",{name:/设置任务规划/})).toBeNull();
+ await user.type(screen.getByRole("searchbox"),"任务规划");
+ expect(screen.queryByRole("button",{name:/设置.*任务规划/})).toBeNull();
+ client.clear();
+});
+
+it.each([["product.research.decision","市场调研"],["product.selection.decision","商品选品"]])(
+ "shows qualified platform and owned models for %s with payer-specific labels",async(purpose,label)=>{
+ const client=prepare(),user=userEvent.setup();
+ const owned={...b,model:"qualified-owned",billingMode:"usage_only",source:"enterprise"};
+ const platform={...sharedMini,plainChatReady:undefined,model:"qualified-platform",price:{...sharedMini.price,model:"qualified-platform"}};
+ const current={...owned,model:"missing-purpose",ready:false,reason:"OPEN_CONSUMER_MISSING",quote:undefined,billingMode:undefined};
+ const row={purpose,category:"text",specified:false,current,default:current};
+ const read=vi.fn(async(url:string,init?:RequestInit)=>{
+  expect(init?.method??"GET").toBe("GET");
+  return Response.json({organizationId:scope.organizationId,view:{revision:"r1",rows:[row],options:url.endsWith("/options/"+purpose)?[platform,owned]:[]}});
+ });
+ vi.stubGlobal("fetch",read);
+ render(<QueryClientProvider client={client}>
+  <EnterpriseModelPurposes scope={scope} member="member" disabled={false} presentation="workspace" onSaved={async()=>{}}/>
+ </QueryClientProvider>);
+ const business=within(await screen.findByRole("region",{name:label}));
+ expect(business.getByText(/当前型号.*平台.*自有/)).toBeVisible();
+ await user.click(business.getByRole("button",{name:"设置"+label}));
+ const dialog=within(screen.getByRole("dialog"));
+ expect(await dialog.findByRole("radio",{name:/qualified-owned.*企业向服务商付费/})).toBeEnabled();
+ expect(dialog.getByRole("radio",{name:/qualified-platform.*硕米点数扣除/})).toBeEnabled();
+ await user.click(dialog.getByRole("button",{name:"取消"}));
+ client.clear();
+});
+
 it("keeps unconfigured purposes separate from invalid choices and exposes broken steps immediately",async()=>{
  const client=prepare(),user=userEvent.setup();
  const rows=[

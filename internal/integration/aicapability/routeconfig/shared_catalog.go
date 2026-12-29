@@ -25,6 +25,7 @@ type SharedCatalog struct {
 	ManualImageOrganization    string
 	ProductVisionOrganization  string
 	ProductVisionLimits        agent.Limits
+	DecisionLimits             agent.Limits
 	ContentTitleOnly           bool
 	ExplicitTitleOrganizations []string
 	TitleMaximumTokens         int64
@@ -41,6 +42,8 @@ type SharedCatalog struct {
 	// The common platform defaults alone do not grant an explicit model choice.
 	ImagePurposeAccess func(context.Context, string, d.ModelBindingReference, d.ModelBindingReference) error
 }
+
+func (c *SharedCatalog) FullCategoryOnly() bool { return c != nil && c.PurposeEnabled == nil }
 
 func (c *SharedCatalog) PurposeAllowed(_ string, p string) bool {
 	return !c.ContentTitleOnly || aicapability.PurposeOperation(p) != aicapability.OperationProductContentDecision || p == aicapability.ContentTitle
@@ -888,6 +891,14 @@ func qualifyStrictProductPlanning(def Definition, profile aicapability.ModelProf
 	return bounds
 }
 
+type planningSourceKey struct{}
+
+// WithWorkbenchPlanningSource binds a single server-selected consumer to
+// the planning read. It is ignored by other operations and ordinary replies.
+func WithWorkbenchPlanningSource(ctx context.Context, source string) context.Context {
+	return context.WithValue(ctx, planningSourceKey{}, source)
+}
+
 // SharedTextReader preserves each opened Agent's existing prompt/schema and
 // smaller budget. All operations obtain their chosen model from one current.
 type SharedTextReader struct{ Service d.SharedCategoryReader }
@@ -914,7 +925,17 @@ func (r SharedTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey)
 	var q d.ModelQualification
 	var digest string
 	var err error
-	if key.Operation == aicapability.OperationCommerceGoalDecision {
+	source, scoped := ctx.Value(planningSourceKey{}).(string)
+	planning := scoped && key.Operation == aicapability.OperationAIWorkbenchChatPlan && !key.ChatPlainReply
+	if planning {
+		service, ok := r.Service.(interface {
+			ReadWorkbenchPlanning(context.Context, string, string) (d.ModelQualification, string, error)
+		})
+		if !ok || key.ModelPurpose != "" || source == "" {
+			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+		}
+		q, digest, err = service.ReadWorkbenchPlanning(ctx, key.OrganizationID, source)
+	} else if key.Operation == aicapability.OperationCommerceGoalDecision {
 		service, ok := r.Service.(interface {
 			CommerceDecisionRoute(context.Context, string) (d.ModelQualification, string, error)
 		})
@@ -967,6 +988,7 @@ func (r SharedTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey)
 		bailianOrganization = key.OrganizationID
 	}
 	return governed.RoutePolicy{PlatformTextOrganization: bailianOrganization, TextPurposeSpendLimits: q.TextPurposeSpendLimits[string(key.Operation)], StrictProductPlanningBounds: strictBounds, CredentialOwner: q.CredentialOwner, Profile: p, TextCapacity: q.TextCapacities[string(key.Operation)],
+		ChatTextSkillReady:               planning && source == string(aicapability.OperationCommerceGoalDecision),
 		ProductPlanningReady:             q.ProductPlanningReady && key.Operation == aicapability.OperationAIWorkbenchChatPlan,
 		ProjectSellingPointsPublished:    q.ProjectSellingPointsPublished,
 		ProjectSellingPointsReady:        q.ProjectSellingPointsReady,

@@ -487,6 +487,12 @@ type PlainReplyMessage struct {
 }
 
 // PlainMessages is the common ordered input for quoting, usage and dispatch.
+// UsesPlainMessages selects the exact same transcript for quote, identity
+// and wire. A saved skill supplies no conversation history.
+func (input TextInputIdentity) UsesPlainMessages() bool {
+	return input.ChatPlainReply || input.ChatTextSkill && input.Profile.UnifiedEnterpriseText()
+}
+
 // Only this server-side constructor assigns roles.
 func (input TextInputIdentity) PlainMessages() []PlainReplyMessage {
 	messages := make([]PlainReplyMessage, 0, 2*len(input.PlainHistory)+2)
@@ -585,14 +591,23 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 			input.ChatProjectStep || input.ChatGeneralProduct || input.ChatGeneralProductFacts) {
 		return TextQuote{}, ErrTextEnvelope
 	}
+	sharedDecision := input.Profile.IsSharedDecision(input.Operation)
+	if input.Profile.ClaimsSharedDecision(input.Operation) && !sharedDecision {
+		return TextQuote{}, ErrTextEnvelope
+	}
 	if input.Profile.PlatformTextPolicy() && (!input.Profile.UnifiedEnterpriseText() ||
-		input.Budget != (TextBudgetRequest{}) && input.Budget.AllocationVersion != MiniTextAllocationV1 || input.ChatTextSkill ||
-		input.Operation != OperationAIWorkbenchChatPlan && input.Operation != OperationProductContentDecision && input.Operation != OperationProductAgentDecision &&
+		input.Budget != (TextBudgetRequest{}) && input.Budget.AllocationVersion != MiniTextAllocationV1 ||
+		!sharedDecision && input.Operation != OperationAIWorkbenchChatPlan && input.Operation != OperationProductContentDecision && input.Operation != OperationProductAgentDecision &&
 			!(input.Operation == OperationAIWorkbenchStoreRoute && input.Profile.StoreIntentContract() &&
 				input.Budget.AllocationVersion == MiniTextAllocationV1 && input.TaskBudget.ModelCalls == 1 && input.Budget.ModelCallsRemaining == 1)) {
 		return TextQuote{}, ErrTextEnvelope
 	}
-	if input.Profile.AdapterPolicyVersion == OwnedDecisionPolicy {
+	if sharedDecision {
+		if input.DecisionFormat == "" || input.BusinessTaskID != "" || input.ModelPurpose != "" || input.EstimateApproval != "" ||
+			input.Budget != (TextBudgetRequest{}) || input.TaskBudget != (TextTaskBudget{}) || input.ChatProjectStep || input.ChatGeneralProduct || input.ChatGeneralProductFacts || input.ChatTextSkill {
+			return TextQuote{}, ErrTextEnvelope
+		}
+	} else if input.Profile.AdapterPolicyVersion == OwnedDecisionPolicy {
 		if input.DecisionFormat == "" || input.Profile.BillingMode != ModelUsageOnly || (input.Operation != OperationProductSelectionDecision && input.Operation != OperationProductResearchDecision) {
 			return TextQuote{}, ErrTextEnvelope
 		}
@@ -610,7 +625,12 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		(input.Operation == OperationAIWorkbenchChatIntent || input.Operation == OperationAIWorkbenchSkillAuthoring ||
 			input.Operation == OperationAIWorkbenchStoreRoute)
 	miniTextSkill := input.ChatTextSkill && input.Operation == OperationAIWorkbenchChatPlan &&
-		input.Budget.AllocationVersion == MiniTextAllocationV1 && input.Profile.SupportsMiniTextAllocation()
+		input.Budget.AllocationVersion == MiniTextAllocationV1 && input.Profile.SupportsBoundedTextAllocation()
+	if input.ChatTextSkill && input.Profile.PlatformTextPolicy() && (!miniTextSkill || input.ChatPlainReply || input.ChatProjectStep || input.ChatGeneralProduct || input.ChatGeneralProductFacts ||
+		input.ModelPurpose != "" || input.EstimateApproval != "" || input.TaskBudget.ModelCalls != 1 || input.Budget.ModelCallsRemaining != 1 || !input.TaskBudget.ValidFor(input.Profile) ||
+		input.Profile.PromptVersion != "ai-workbench-chat-plan-v4" || input.Profile.OutputSchemaVersion != "ai-workbench-plan-decision-v1") {
+		return TextQuote{}, ErrTextEnvelope
+	}
 	publicGRSaiImageBudget := input.Budget.AllocationVersion == GRSaiPublicProductImageAllocationV1
 	workbenchSkillBudget := input.Budget.AllocationVersion == WorkbenchSkillEstimateV1
 	projectPlanBudget := input.Budget.AllocationVersion == WorkbenchProjectPlanEstimateV1
@@ -736,13 +756,13 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		PlainMessages  []PlainReplyMessage `json:",omitempty"`
 	}{input.OrganizationID, input.ActorID, input.MemberID, input.Operation,
 		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.TaskBinding, input.Image, input.Images, input.ModelPurpose, json.RawMessage(input.DecisionFormat), nil, nil}
-	if input.ChatPlainReply {
+	if input.UsesPlainMessages() {
 		if !input.Profile.RegisteredPlainChatProfile() && !input.Profile.UnifiedEnterpriseText() {
 			envelope.ResponseFormat = json.RawMessage(PlainReplyFormat)
 		}
 		envelope.System, envelope.Prompt = "", ""
 		envelope.PlainMessages = input.PlainMessages()
-	} else if input.Profile.UnifiedEnterpriseText() {
+	} else if input.Profile.UnifiedEnterpriseText() && !sharedDecision {
 		envelope.System += PlatformTextJSONInstruction
 		envelope.ResponseFormat = json.RawMessage(`{"type":"json_object"}`)
 	}

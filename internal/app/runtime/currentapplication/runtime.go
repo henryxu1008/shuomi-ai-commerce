@@ -1277,6 +1277,9 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 		}
 		if cfg.ProductAgent != nil && cfg.ProductAgent.Enabled {
 			sharedCatalog.ContentTitleOnly = cfg.ProductAgent.ContentTitleOnly
+			if cfg.ProductAgent.OwnedResearchSelection {
+				sharedCatalog.DecisionLimits = cfg.ProductAgent.Limits()
+			}
 			if org := cfg.ProductAgent.ProductVisionOrganization; org != "" {
 				sharedCatalog.ProductVisionOrganization = org
 				sharedCatalog.ProductVisionLimits = cfg.ProductAgent.Limits()

@@ -42,7 +42,7 @@ func (p *workbenchPlanner) checkStrictProductPlanningDispatch(ctx context.Contex
 	if model.Budget.StrictProductPlanning {
 		return nil // The executor rechecks the exact current qualification.
 	}
-	route, err := p.routes.Resolve(ctx, aicapability.TextInputIdentity{
+	route, err := p.routes.Resolve(productPlanningContext(ctx, command.WorkScope), aicapability.TextInputIdentity{
 		OrganizationID: command.Scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchChatPlan, ProductPlanning: true,
 	})
 	if err != nil {

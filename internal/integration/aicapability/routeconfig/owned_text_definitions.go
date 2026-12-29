@@ -88,3 +88,30 @@ func (s *PlatformChannels) ownedDefinitions(ctx context.Context, org, conn, vers
 	}
 	return r, nil
 }
+
+// CommerceTextReference locates the matching ordinary evidence without
+// enumerating other channels or using the action receipt as a text proof.
+func (c *SharedCatalog) CommerceTextReference(ctx context.Context, org string, e d.CommerceActionConfiguration) (d.ModelBindingReference, error) {
+	var empty d.ModelBindingReference
+	if c == nil || c.Platform == nil || c.Platform.OwnedTextOrganization() != org {
+		return empty, d.ErrNeedsConfiguration
+	}
+	a, err := c.Platform.readOwnedAccount(ctx, org, e.ConnectionID)
+	if err != nil {
+		return empty, err
+	}
+	for _, m := range a.drafts.Models {
+		if m.Version != e.ModelVersion || m.Model != e.Model {
+			continue
+		}
+		proof, err := c.Platform.ownedTextEvidence(ctx, a.target(m), nil)
+		if err != nil {
+			return empty, err
+		}
+		ref := d.OwnedTextReference(org, e.ConnectionID, m.Model, m.Version, proof.Version)
+		if ref.ID != "" {
+			return ref, nil
+		}
+	}
+	return empty, d.ErrNeedsConfiguration
+}

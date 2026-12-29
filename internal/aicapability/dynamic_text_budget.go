@@ -590,7 +590,7 @@ func quoteMiniText(input TextInputIdentity, profileDigest string, envelope []byt
 	plain := budget.AllocationVersion == RegisteredPlainChatAllocationV1 && p.RegisteredPlainChatProfile() && input.PlainReplyPurpose()
 	if !plain && !p.SupportsBoundedTextAllocation() ||
 		(input.Operation != OperationAIWorkbenchChatPlan && input.Operation != OperationProductContentDecision &&
-			!(input.Operation == OperationProductAgentDecision && p.IsSharedProductTitle()) &&
+			!(input.Operation == OperationProductAgentDecision && p.IsSharedProductTitle()) && !p.IsSharedDecision(input.Operation) &&
 			input.Operation != OperationAIWorkbenchChatIntent && input.Operation != OperationAIWorkbenchSkillAuthoring &&
 			input.Operation != OperationAIWorkbenchStoreRoute) ||
 		input.ChatTextSkill && (input.Operation != OperationAIWorkbenchChatPlan || !input.TaskBudget.ValidFor(p)) ||

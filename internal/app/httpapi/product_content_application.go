@@ -327,12 +327,19 @@ func (a *productAgentApplication) workbenchContentRuntime(request agent.Request)
 
 // This is only the entry hint. Each proposal and send resolves the selected fields again.
 func (a *productAgentApplication) contentReadiness(ctx context.Context, org string) governed.RouteReadiness {
+	return a.contentReadinessWithPlanner(ctx, org, nil)
+}
+
+func (a *productAgentApplication) contentReadinessWithPlanner(ctx context.Context, org string, planning func(string) governed.RouteReadiness) governed.RouteReadiness {
 	status := governed.RouteNeedsConfiguration
 	for _, purpose := range aicapability.OperationPurposes(aicapability.OperationProductContentDecision) {
 		if a.config.ContentTitleOnly && purpose != aicapability.ContentTitle {
 			continue
 		}
 		current := a.titleRoutes.Readiness(ctx, aicapability.TextInputIdentity{OrganizationID: org, Operation: aicapability.OperationProductContentDecision, ModelPurpose: purpose})
+		if current == governed.RouteAvailable && planning != nil {
+			current = planning(purpose)
+		}
 		if current == governed.RouteAvailable {
 			return current
 		}

@@ -24,6 +24,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	routeconfiguration "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
@@ -79,17 +80,19 @@ func (m aiWorkbenchModule) PlanningReadiness(ctx context.Context, organizationID
 		m.application.agent == nil || m.application.agent.titleRoutes == nil {
 		return "UNAVAILABLE"
 	}
-	planning := m.application.plan.routes.Readiness(ctx, aicapability.TextInputIdentity{
-		OrganizationID: organizationID, Operation: aicapability.OperationAIWorkbenchChatPlan,
-	})
-	title := governed.RouteReadiness(m.ExecutionReadiness(ctx, organizationID))
-	if planning == governed.RouteUnavailable || title == governed.RouteUnavailable {
-		return string(governed.RouteUnavailable)
+	// An available title planner and an unrelated description executor
+	// cannot be combined into an available task.
+	planning := func(source string) governed.RouteReadiness {
+		return m.application.plan.routes.Readiness(routeconfiguration.WithWorkbenchPlanningSource(ctx, source),
+			aicapability.TextInputIdentity{OrganizationID: organizationID, Operation: aicapability.OperationAIWorkbenchChatPlan})
 	}
-	if planning == governed.RouteAvailable && title == governed.RouteAvailable {
-		return string(governed.RouteAvailable)
+	if m.ExecutionKind() != aiworkbench.ContentTaskKind {
+		if title := m.TitleReadiness(ctx, organizationID); title != string(governed.RouteAvailable) {
+			return title
+		}
+		return string(planning(string(aicapability.OperationProductAgentDecision)))
 	}
-	return string(governed.RouteNeedsConfiguration)
+	return string(m.application.agent.contentReadinessWithPlanner(ctx, organizationID, planning))
 }
 
 func (m aiWorkbenchModule) StoreRouteReadiness(ctx context.Context, organizationID string) string {

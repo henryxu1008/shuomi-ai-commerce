@@ -274,7 +274,8 @@ func canResumeDecision(run agent.Record, frozen agentconfig.Snapshot) bool {
 	if decisionBillingMode(frozen.ExecutionModelProfile) == aicapability.ModelPlatformPoints && s.Usage.CostMicros >= limits.CostMicros {
 		return false
 	}
-	if frozen.ExecutionModelProfile.AdapterPolicyVersion != aicapability.OwnedDecisionPolicy {
+	if profile := frozen.ExecutionModelProfile; profile.AdapterPolicyVersion != aicapability.OwnedDecisionPolicy &&
+		!profile.IsSharedDecision(aicapability.OperationProductResearchDecision) && !profile.IsSharedDecision(aicapability.OperationProductSelectionDecision) {
 		return true
 	}
 	// Without the original inspection, a fresh tool decision and a proposal
