@@ -183,8 +183,12 @@ export function useReviewDraft(id: string, data: ProductTitleProposal | undefine
 
   function write(values:Record<string,string>, scope?:string, base=cloud?.base, clearDraft=false) {
     if (!visible || !target || !version) return;
+    // Chat and listing can edit the same proposal at once. A write in
+    // another editor is not a predecessor of this editor's change.
+    const sending=service?.sending(id);
+    const prior=sending && sending===current?.sync?.change?sending:current?.sync?.prior;
     const sync=service?{change:crypto.randomUUID(),base:base??current?.sync?.base,
-      prior:service.sending(id)??current?.sync?.prior,...clearDraft?{clear:true as const}:{}}:undefined;
+      prior,...clearDraft?{clear:true as const}:{}}:undefined;
     const active=saveDraft({identity:id,target,version,values,scope,updated:Date.now(),sync},entry);
     publish({...visible,active,failed:active.failed,markFailed:false,cloud:sync?{phase:"saving",base:sync.base}:undefined});
   }

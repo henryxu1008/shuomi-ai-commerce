@@ -77,7 +77,6 @@ class ReviewSync {
       if (signal.aborted || !valid() || !navigator.onLine) return {phase:"waiting"};
       try {
         if (!this.owns(id) || entry?.draft.sent) return {phase:"denied"};
-        if (entry?.key && !entry.failed && localStorage.getItem(entry.key)===null) return {phase:"stale"};
         const [userId,organizationId,memberId,proposalId]=JSON.parse(id);
         const [targetId,,,product_key]=JSON.parse(address.target);
         const [base_version,expected_revision,expected_state]=JSON.parse(address.version);
@@ -88,6 +87,15 @@ class ReviewSync {
         const read=()=>send({...detail,action:"read"});
         const change=entry?.draft.sync;
         if (!entry || !change) return {phase:"clean",remote:await read()};
+        // A sibling tab can finish the same upload and retire the local
+        // record first. Only a matching receipt may resolve it without a choice.
+        const retired=()=>entry.key && !entry.failed && localStorage.getItem(entry.key)===null;
+        const reconcile=async():Promise<SyncState>=>{
+          const remote=await read();
+          return remote.mutation_id===change.change && matches(remote,entry.draft)?
+            {phase:"clean",remote}:{phase:"conflict",remote};
+        };
+        if (retired()) return await reconcile();
         let base=change.base;
         if (check || change.prior || base===undefined) {
           const remote=await read();
@@ -97,9 +105,8 @@ class ReviewSync {
           }
           base=remote.draft_version;
         }
-        if (signal.aborted || !valid() || (entry.key && !entry.failed && localStorage.getItem(entry.key)===null)) {
-          return {phase:"waiting",base};
-        }
+        if (signal.aborted || !valid()) return {phase:"waiting",base};
+        if (retired()) return await reconcile();
         this.changes.set(id,change.change);
         const action={...detail,draft_version:base,mutation_id:change.change};
         try {

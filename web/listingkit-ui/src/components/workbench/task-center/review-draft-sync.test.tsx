@@ -205,3 +205,44 @@ it("keeps the private draft and prevents untraceable submission when the browser
     expect(server.values?.title).toBe("已同步的修改");
   } finally {quota.mockRestore()}
 });
+
+it.each([true,false])("reconciles an offline record already retired by another open tab without resending (identical %s)",async same=>{
+  render(page());
+  await screen.findByRole("button",{name:"编辑标题"});
+  offline=true;
+  await begin("本窗口输入");
+  await screen.findByText(/等待同步/);
+  const [{input:prior}]=writes()[0];
+  server={draft_version:"1",mutation_id:same?prior.mutation_id:crypto.randomUUID(),values:{title:same?"本窗口输入":"另一个窗口"}};
+  localStorage.clear();
+  offline=false;connect();
+  if(same){
+    expect(await screen.findByText(/草稿已同步/)).toBeVisible();
+    expect(screen.getByRole("textbox")).toHaveValue("本窗口输入");
+  }else{
+    expect(await screen.findByRole("button",{name:"使用服务器草稿"})).toBeEnabled();
+    expect(screen.getByText(/本窗口输入/)).toBeVisible();
+    expect(screen.getByText(/另一个窗口/)).toBeVisible();
+  }
+  expect(writes()).toHaveLength(1);
+});
+
+it("never borrows an unrelated editor's in-flight change as a predecessor",async()=>{
+  render(<QueryClientProvider client={new QueryClient()}><ReviewDraftSyncProvider>
+    {["one","two"].map(scope=><ProposalSession proposalId={proposal.proposal_id} userId={mock.user} organizationId={mock.org}
+      key={scope} scope={scope} roles={["admin"]} permissions={["listingkit.admin.write"]}
+      onDenied={vi.fn()} onLocked={vi.fn()} onChanged={vi.fn()}/>)}
+  </ReviewDraftSyncProvider></QueryClientProvider>);
+  await waitFor(()=>expect(screen.getAllByRole("button",{name:"编辑标题"})).toHaveLength(2));
+  screen.getAllByRole("button",{name:"编辑标题"}).forEach(button=>fireEvent.click(button));
+  let finish!:()=>void;
+  mock.send.mockImplementationOnce(arg=>new Promise(resolve=>{finish=()=>resolve(exchange(arg))}));
+  const [a,b]=screen.getAllByRole("textbox");
+  fireEvent.change(a,{target:{value:"第一个编辑区"}});
+  await waitFor(()=>expect(writes()).toHaveLength(1));
+  fireEvent.change(b,{target:{value:"第二个编辑区"}});
+  await act(async()=>finish());
+  await screen.findByRole("button",{name:"使用服务器草稿"});
+  expect(server.values?.title).toBe("第一个编辑区");
+  expect(writes()).toHaveLength(2);
+});
