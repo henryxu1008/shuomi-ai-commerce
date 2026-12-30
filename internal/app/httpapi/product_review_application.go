@@ -127,7 +127,7 @@ func (binder productReviewCapabilityBinder) Bind(ctx context.Context, authorizat
 		bearerToken: bearer, actorID: identity.UserID, homeOrganizationID: identity.HomeOrganizationID,
 		effectiveOrganizationID: identity.EffectiveOrganizationID, tokenExpiresAt: identity.TokenExpiresAt,
 	}
-	return context.WithValue(ctx, productReviewCapabilityContextKey{}, capability), nil
+	return context.WithValue(review.WithRenewalBudget(ctx), productReviewCapabilityContextKey{}, capability), nil
 }
 
 type productReviewLiveOrganizationAccess struct {
@@ -158,12 +158,15 @@ func (access *productReviewLiveOrganizationAccess) ResolveLiveRoles(ctx context.
 		BearerToken: capability.bearerToken, RequestedOrganizationID: organizationID,
 	})
 	if err != nil {
-		switch {
-		case errors.Is(err, workbenchcontext.ErrAuthenticationRequired),
-			errors.Is(err, workbenchcontext.ErrOrganizationAccessDenied),
-			errors.Is(err, workbenchcontext.ErrOrganizationAccessRevoked),
-			errors.Is(err, workbenchcontext.ErrOrganizationSuspended):
+		switch e := reviewAccessError(ctx, err); e {
+		case review.ErrForbidden:
 			return nil, sourcing.ErrPublicationForbidden
+		case review.ErrAccessCheckFailed:
+			return nil, sourcing.ErrAccessCheckFailed
+		case review.ErrAccessUnavailable:
+			return nil, sourcing.ErrReadAccessUnavailable
+		case context.Canceled, context.DeadlineExceeded:
+			return nil, e
 		default:
 			return nil, sourcing.ErrSourcePublicationUnavailable
 		}
@@ -178,3 +181,26 @@ func (access *productReviewLiveOrganizationAccess) ResolveLiveRoles(ctx context.
 }
 
 var _ sourcing.LiveOrganizationAccess = (*productReviewLiveOrganizationAccess)(nil)
+
+// An inaccessible subject and a failed read both stop disclosure and writes.
+// Only a single known lookup failure is eligible for an internal recheck.
+func reviewAccessError(ctx context.Context, err error) error {
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case err == nil:
+		return nil
+	case workbenchIdentityRejected(err):
+		return review.ErrForbidden
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return context.DeadlineExceeded
+	case err == authz.ErrRolePolicyReadFailed || err == workbenchcontext.ErrAuthorizationLookupUnavailable:
+		return review.ErrAccessCheckFailed
+	case err == workbenchcontext.ErrAuthorizationReadFailed:
+		return review.ErrAccessUnavailable
+	default:
+		return review.ErrUnavailable
+	}
+}

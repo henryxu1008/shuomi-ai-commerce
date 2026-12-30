@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
 	"github.com/stretchr/testify/require"
 )
@@ -95,4 +96,78 @@ func TestCandidateRenewalReleasesGateAndPreservesAttempt(t *testing.T) {
 	require.False(t, probe.held)
 	require.Zero(t, store.saved)
 	require.Zero(t, store.completed)
+}
+
+func TestAccessRecheckSharesProofBudgetAndNeverReplaysStoreErrors(t *testing.T) {
+	ctx := authidentity.WithAuthenticatedIdentity(context.Background(), authidentity.AuthenticatedIdentity{UserID: "u", TenantID: "o", EffectiveOrganizationID: "o", TokenExpiresAt: time.Now().Add(time.Hour)})
+	for _, tc := range []struct {
+		first, second, want error
+		calls               int
+	}{
+		{accessReadError(ErrAccessUnavailable), nil, nil, 2},
+		{accessReadError(ErrAccessUnavailable), errTransactionProofExpired, ErrUnavailable, 2},
+		{errTransactionProofExpired, accessReadError(ErrAccessUnavailable), ErrAccessUnavailable, 2},
+		{ErrAccessUnavailable, nil, ErrAccessUnavailable, 1}, // not vouched for by an access read
+		{accessReadError(errors.Join(ErrAccessUnavailable, ErrForbidden)), nil, ErrForbidden, 1},
+		{accessReadError(ErrNotFound), nil, ErrNotFound, 1},
+	} {
+		calls := 0
+		_, err := withSourceRenewal(ctx, func(context.Context) (View, error) {
+			calls++
+			if calls == 1 {
+				return View{}, tc.first
+			}
+			return View{}, tc.second
+		})
+		require.ErrorIs(t, err, tc.want)
+		require.Equal(t, tc.calls, calls)
+	}
+}
+
+func TestCandidateAccessOutageReacquiresGateAndSavesOnce(t *testing.T) {
+	service, store, ctx, input := skillCandidateInput(t)
+	calls, held := 0, false
+	service.WithExecutionGate(func(context.Context, ExecutionProvenance) (func(), error) {
+		require.False(t, held)
+		held = true
+		calls++
+		return func() { held = false }, nil
+	})
+	original := service.executionPolicy
+	service.executionPolicy = func(ctx context.Context, e ExecutionProvenance, c reviewproposal.Candidate, human bool) (PolicyProvenance, error) {
+		require.True(t, held)
+		if calls == 1 {
+			return PolicyProvenance{}, ErrAccessUnavailable
+		}
+		return original(ctx, e, c, human)
+	}
+	_, attempted, err := service.CreateFromCandidateWithTransactionAttempt(ctx, "agent:outage", input)
+	require.NoError(t, err)
+	require.True(t, attempted)
+	require.Equal(t, 2, calls)
+	require.False(t, held)
+	require.Equal(t, 1, store.saved)
+	require.Equal(t, 1, store.completed)
+}
+
+func TestRenewalSharedAcrossOriginalRequest(t *testing.T) {
+	ctx := WithRenewalBudget(authidentity.WithAuthenticatedIdentity(context.Background(), authidentity.AuthenticatedIdentity{UserID: "actor", TenantID: "org", EffectiveOrganizationID: "org", TokenExpiresAt: time.Now().Add(time.Minute)}))
+	tried := 0
+	_, err := withSourceRenewal(ctx, func(context.Context) (View, error) {
+		tried++
+		if tried == 1 {
+			return View{}, errRecheckAccess
+		}
+		return View{}, nil
+	})
+	require.NoError(t, err)
+	for _, cause := range []error{errTransactionProofExpired, errRecheckAccess, ErrAccessCheckFailed} {
+		tried = 0
+		_, err = withSourceRenewal(WithRenewalBudget(ctx), func(context.Context) (View, error) {
+			tried++
+			return View{}, cause
+		})
+		require.ErrorIs(t, err, ErrUnavailable)
+		require.Equal(t, 1, tried)
+	}
 }

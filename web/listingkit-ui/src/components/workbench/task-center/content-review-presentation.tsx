@@ -103,17 +103,24 @@ export function ContentComparison({ proposal: p }: { proposal: ProductContentPro
   </section>;
 }
 
-export type CopyDraft={values?:Record<string,string>;update:(values?:Record<string,string>)=>void};
+export type CopyDraft = {
+  values?: Record<string,string>;
+  scope?: string;
+  update: (values?: Record<string,string>, scope?: string) => void;
+};
 
 export function ContentEditor({ values, position, targets, copyDraft, pending, onSave, onCancel, history }: {
   history?:ProductContentProposal["content"];
   copyDraft?:CopyDraft;
   values:ContentValue[]; position?:number; targets?:CopyTargets; pending:boolean; onSave:(values:ContentValue[])=>void; onCancel:()=>void;
 }) {
-  const [scope,setScope]=useState(position?`point-${position}`:"all");
+  const [scope,setScope]=useState(copyDraft?.scope ?? (position?`point-${position}`:"all"));
   const [localEdits,setLocalEdits]=useState<Record<string,string>>({});
   const edits=copyDraft?.values??localEdits;
-  const setEdits=copyDraft?.update??setLocalEdits;
+  function setEdits(values: Record<string,string>, nextScope = scope) {
+    if (copyDraft) copyDraft.update(values, nextScope);
+    else setLocalEdits(values);
+  }
   const [failure,setFailure]=useState("");
   const item=values.find(v=>v.field==="selling_points");
   const points=item&&listItems(item);
@@ -175,7 +182,7 @@ export function ContentEditor({ values, position, targets, copyDraft, pending, o
     onSave(parsed.data);
   }}>
     {!targets&&!position&&(values.length>1||options.length>0)&&<label>修改范围
-      <select className={styles.scopeSelect} value={scope} disabled={pending||changed} onChange={event=>{setScope(event.target.value);setEdits({});setFailure("")}}>
+      <select className={styles.scopeSelect} value={scope} disabled={pending||changed} onChange={event=>{setScope(event.target.value);setEdits({},event.target.value);setFailure("")}}>
         <option value="all">全部内容</option>
         {values.length>1&&values.map(v=><option key={v.field} value={v.field}>只改{contentValueLabels[v.field]}</option>)}
         {options.map((id,i)=><option key={id} value={id}>只改第 {i+1} 条卖点</option>)}

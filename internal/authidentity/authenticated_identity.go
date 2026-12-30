@@ -2,6 +2,7 @@ package authidentity
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -9,6 +10,13 @@ import (
 )
 
 type authenticatedIdentityContextKey struct{}
+
+// Only an explicit upstream gateway or service interruption during a live
+// grant read is a recheck signal. No provider detail or subject is retained.
+var (
+	ErrGrantBadGateway         = errors.New("authorization request failed: HTTP 502")
+	ErrGrantServiceUnavailable = errors.New("authorization request failed: HTTP 503")
+)
 
 // OrganizationGrant preserves roles within the Organization and project that grant them.
 type OrganizationGrant struct {

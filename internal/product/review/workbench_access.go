@@ -14,5 +14,5 @@ func (s *Service) authorizeWorkbench(ctx context.Context, execution *ExecutionPr
 	if s.workbenchAccess == nil || !execution.Valid() {
 		return ErrUnavailable
 	}
-	return s.workbenchAccess(ctx, *execution)
+	return accessReadError(s.workbenchAccess(ctx, *execution))
 }

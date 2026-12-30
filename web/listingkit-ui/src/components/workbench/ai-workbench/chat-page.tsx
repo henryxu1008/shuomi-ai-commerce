@@ -54,6 +54,7 @@ import {routeAvailable,type ContentRevision} from "./content-return";
 import {ChatTaskOrigin} from "./chat-task-origin";
 import {VersionHistory,type RevisionSource} from "./chat-copy-versions";
 import {CopyRestoreSlot} from "./chat-copy-restore";
+import {ReviewDraftContext,useReviewDrafts} from "../task-center/review-draft";
 import {ChatProposalReview,NaturalRevision,type ChatReviewAnchor} from "./chat-proposal-review";
 import type {AppliedOwnCopy} from "../task-center/review-session";
 import {aiTaskSelection,type AITaskSubject} from "@/lib/contracts/ai-workbench";
@@ -956,6 +957,10 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     },
     getNextPageParam: page => page.before || undefined,
     retry: false, staleTime: 0, refetchOnWindowFocus: false });
+  const reviewDrafts = useReviewDrafts(detail.error instanceof AIWorkbenchError &&
+    ["FORBIDDEN","PERMISSION_DENIED","AUTHENTICATION_REQUIRED","UNAUTHORIZED","NOT_FOUND","IDENTITY_CONTEXT_CHANGED",
+      "ORGANIZATION_CONTEXT_CHANGED","ORGANIZATION_ACCESS_REVOKED","ORGANIZATION_ACCESS_DENIED","ORGANIZATION_SUSPENDED",
+      "ORGANIZATION_SELECTION_REQUIRED"].includes(detail.error.code));
   const refetchDetail=detail.refetch;
   useEffect(()=>{if(detail.isSuccess&&!detail.isFetching&&!detail.isError&&!pageRevalidation.current&&verifiedGeneration.current===focusGeneration.current)setHistoryProjectionFresh(true)},[detail.isSuccess,detail.isFetching,detail.isError,detail.dataUpdatedAt]);
   useEffect(()=>{
@@ -2338,6 +2343,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         : item.kind!=="AGENT_SKILL_REF" ? item.Author==="ASSISTANT" && (item.kind===undefined || item.kind==="TEXT") ? <ReplyMarkdown text={item.Content}/> : <p>{item.Content}</p>:null}</> : <p>{canDisplayConversation ?
         "原消息已移出当前页，可在这里核实原审核。" : "会话可读后，可以继续核实原审核。"}</p>}
       {item?.commerceGoalUsage&&goalFresh&&<GoalUsage usage={item.commerceGoalUsage}/>}
+      <ReviewDraftContext.Provider value={reviewDrafts}>
       {renderRevision(rowId,item)}
       {versionByMessage.get(rowId)?.change && <VersionHistory scope={scope} access={authorizationKey} conversation={id}
         key={JSON.stringify([rowId,authorizationKey,versionByMessage.get(rowId)?.anchor.taskId])}
@@ -2371,6 +2377,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         recheckingHistory={!canDisplayConversation || !historyProjectionFresh || detail.isFetching || Boolean(lockedReview && lockedReview.taskId!==review.taskId)}
         outsidePage={!item || Boolean(lockedReview && lockedReview.taskId===review.taskId && !lockedReviewProjected)}
         historyReadAt={detail.dataUpdatedAt} />)}
+      </ReviewDraftContext.Provider>
       {latestFailure && latestFailure.messageId === item?.ID && <p role="status">{textFailureMessage(latestFailure.feedback, false)}</p>}
       {item && Boolean(item.imageCount)&&<div className="flex flex-wrap gap-2" aria-label="消息图片">
         {Array.from({length:item.imageCount??0},(_,index)=><ChatHistoryImage key={index} scope={scope} conversation={id} message={item.ID} index={index}/>)}

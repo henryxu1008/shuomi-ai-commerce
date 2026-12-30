@@ -972,11 +972,20 @@ it("opens the batch review dialog with the selected actual review items",async()
  state.detail.mockResolvedValue({source:{id:source,source:{kind:"own",productKey:"product",version:1}},product:{title:"待审核商品"},images:[]});
  state.target.mockResolvedValue({revision:1,result:{issues:[],ready_for_upload:false}});
  state.publication.mockResolvedValue({sourceId:source,storeId:store});
- render(<ListingPage initialPreparation={prep} initialStore={store} initialStage="review"/>);
+ const page=<ListingPage initialPreparation={prep} initialStore={store} initialStage="review"/>;
+ const view=render(page);
  await userEvent.click(await screen.findByLabelText("选择 待审核商品"));
  await userEvent.click(screen.getByRole("button",{name:"批量审核通过"}));
  expect(await screen.findByRole("dialog",{name:"批量审核通过"})).toBeInTheDocument();
  expect(screen.getByText("实际批量提案 1 件")).toBeInTheDocument();expect(state.write).not.toHaveBeenCalled();
+ const pending={route:"review-decision",organizationId:"org-a",userId:"actor-a",key:prep,command:{proposalId:store,sourceId:source,recordId:prep,productKey:"product",baseVersion:"1",input:{action:"accept",expected_revision:"1"}}};
+ state.context.pendingSupplyIntent=pending;
+ view.rerender(<ListingPage {...page.props}/>);
+ await userEvent.click(within(screen.getByRole("dialog",{name:"批量审核通过"})).getByRole("button",{name:"关闭弹窗"}));
+ expect(screen.queryByRole("dialog",{name:"批量审核通过"})).toBeNull();
+ expect(screen.getByRole("button",{name:"查看审核回执"})).toBeEnabled();
+ expect(state.context.pendingSupplyIntent).toBe(pending);
+ expect(state.write).not.toHaveBeenCalled();
 });
 it("reloads the full-batch projection when the source filter changes",async()=>{
  render(<ListingPage initialPreparation={prep} initialStore={store}/>);await screen.findByText("完整批次");

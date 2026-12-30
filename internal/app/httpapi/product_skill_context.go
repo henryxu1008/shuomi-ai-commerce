@@ -15,6 +15,12 @@ type productSkillContext struct{ application *productAgentApplication }
 
 func (a *productAgentApplication) skillPrincipal(ctx context.Context, expected agent.ExecutionIdentity) (d.Principal, error) {
 	identity, e := a.currentModeIdentity(ctx)
+	if e != nil && !errors.Is(e, review.ErrForbidden) && !errors.Is(e, agentconfig.ErrForbidden) {
+		if ctx.Err() != nil {
+			return d.Principal{}, ctx.Err()
+		}
+		return d.Principal{}, d.ErrUnavailable
+	}
 	if e != nil || identity != expected {
 		return d.Principal{}, d.ErrForbidden
 	}
@@ -95,7 +101,13 @@ func (a *productAgentApplication) acquireSkillReview(ctx context.Context, p revi
 		return nil, review.ErrConflict
 	}
 	current, e := a.currentModeIdentity(ctx)
-	if e != nil || current.OrganizationID != p.Scope.OrganizationID {
+	if e != nil {
+		if errors.Is(e, agentconfig.ErrForbidden) {
+			return nil, review.ErrForbidden
+		}
+		return nil, e
+	}
+	if current.OrganizationID != p.Scope.OrganizationID {
 		return nil, review.ErrForbidden
 	}
 	origin := agent.ExecutionIdentity{OrganizationID: p.Scope.OrganizationID, ActorID: p.Scope.ActorID, MemberID: snapshot.MemberID}

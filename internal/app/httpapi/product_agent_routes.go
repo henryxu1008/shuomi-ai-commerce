@@ -228,7 +228,12 @@ func productAgentRoutesForSource(a *productAgentApplication, content, own bool) 
 				return
 			}
 			ctx = authidentity.WithAuthenticatedIdentity(ctx, i)
-			if !authz.AllowedOrganization(ctx, a.authorizer, i.UserID, i.EffectiveOrganizationID, i.Roles, authz.PermissionWorkbenchAgentUse) {
+			allowed, checkErr := authz.AuthorizeOrganization(ctx, a.authorizer, i.UserID, i.EffectiveOrganizationID, i.Roles, authz.PermissionWorkbenchAgentUse)
+			if checkErr != nil && (spec.action == "read" || spec.action == "review") {
+				writeProductAgentError(c, reviewAccessError(ctx, checkErr))
+				return
+			}
+			if checkErr != nil || !allowed {
 				writeProductAgentError(c, agentconfig.ErrForbidden)
 				return
 			}
@@ -425,9 +430,9 @@ func productAgentRoutesForSource(a *productAgentApplication, content, own bool) 
 					writeProductAgentError(c, err)
 					return
 				}
-				view, e := a.reviews.CreateFromCandidate(ctx, "agent:"+record.State.RunID, input)
+				view, attempted, e := a.reviews.CreateFromCandidateWithTransactionAttempt(ctx, "agent:"+record.State.RunID, input)
 				if e != nil {
-					writeProductAgentError(c, e)
+					writeProductAgentReviewError(c, e, attempted)
 					return
 				}
 				c.Header("Cache-Control", "no-store")
@@ -574,6 +579,17 @@ func writeProductAgentRunError(c *gin.Context, err error, runMayExist bool) {
 	writeProductAgentError(c, err)
 }
 
+// A deadline after the Review transaction began is not evidence of a
+// rejected submission. Keep the existing run key for the receipt lookup.
+func writeProductAgentReviewError(c *gin.Context, err error, attempted bool) {
+	if attempted && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"code": "OUTCOME_UNKNOWN"})
+		return
+	}
+	writeProductAgentError(c, err)
+}
+
 func writeProductAgentError(c *gin.Context, err error) {
 	for _, e := range []error{agentconfig.ErrInvalid, agentconfig.ErrForbidden, agentconfig.ErrNotFound, agentconfig.ErrConflict, agentconfig.ErrChanged, agentconfig.ErrNotEnabled, agentconfig.ErrArchived, agentconfig.ErrDefault, agentconfig.ErrDefinition, agentconfig.ErrRevision, agentconfig.ErrPrecondition, agentconfig.ErrUnavailable} {
 		if errors.Is(err, e) {
@@ -613,6 +629,18 @@ func writeProductAgentError(c *gin.Context, err error) {
 		status, code = 403, "FORBIDDEN"
 	case errors.Is(err, collection.ErrNotFound), errors.Is(err, collection.ErrConflict), errors.Is(err, agent.ErrConflict), errors.Is(err, review.ErrConflict):
 		status, code = 409, "AGENT_CONFLICT"
+	default:
+		switch c.FullPath() {
+		case productAgentBase + "/:request_key", productAgentBase + "/:request_key/review",
+			productContentAgentBase + "/:request_key", productContentAgentBase + "/:request_key/review",
+			ownContentAgentBase + "/:request_key", ownContentAgentBase + "/:request_key/review":
+			switch reviewHistoryError(err, nil) {
+			case context.Canceled, context.DeadlineExceeded:
+				status, code = http.StatusGatewayTimeout, "DEADLINE_EXCEEDED"
+			case review.ErrAccessUnavailable, review.ErrAccessCheckFailed:
+				code = "DEPENDENCY_UNAVAILABLE"
+			}
+		}
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(status, gin.H{"code": code})

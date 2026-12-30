@@ -38,17 +38,25 @@ func (a *aiWorkbenchApplication) checkGeneralConversation(ctx context.Context, s
 		return ctx, aiworkbench.Conversation{}, "", aiworkbench.ErrNotFound
 	}
 	fresh := authidentity.WithAuthenticatedIdentity(ctx, identity)
-	conversation, err := a.store.Get(fresh, scope, id)
+	conversation, err := a.readGeneralConversation(fresh, scope, id, allowArchived)
 	if err != nil {
 		return fresh, conversation, "", err
 	}
-	if conversation.BusinessScope == nil || conversation.BusinessScope.Kind != "general" || !allowArchived && conversation.Archived {
-		return fresh, conversation, "", aiworkbench.ErrNotFound
-	}
-	if _, ok := a.authorizedConversation(fresh, scope, conversation); !ok {
-		return fresh, conversation, "", aiworkbench.ErrNotFound
-	}
 	return fresh, conversation, identity.EffectiveMemberID, nil
+}
+
+func (a *aiWorkbenchApplication) readGeneralConversation(ctx context.Context, scope aiworkbench.Scope, id string, allowArchived bool) (aiworkbench.Conversation, error) {
+	conversation, err := a.store.Get(ctx, scope, id)
+	if err != nil {
+		return conversation, err
+	}
+	if conversation.BusinessScope == nil || conversation.BusinessScope.Kind != "general" || !allowArchived && conversation.Archived {
+		return conversation, aiworkbench.ErrNotFound
+	}
+	if _, ok := a.authorizedConversation(ctx, scope, conversation); !ok {
+		return conversation, aiworkbench.ErrNotFound
+	}
+	return conversation, nil
 }
 
 func (a *aiWorkbenchApplication) chatImageReadiness(c *gin.Context, ctx context.Context, scope aiworkbench.Scope) {

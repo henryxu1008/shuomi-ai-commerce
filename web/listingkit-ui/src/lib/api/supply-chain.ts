@@ -34,7 +34,7 @@ export async function confirmShopifyDraftMedia(scope:SupplyScope,input:ShopifyMe
  return result;
 }
 
-export type SupplyIntent=Readonly<SupplyScope & { key:string; route:"create-color-split"|"cancel-upload-plan"|"create-upload-plan"|"continue-upload-plan"|"shein-shelf-confirm"|"save-completion-draft"|"transfer"|"save-target"|"approve"|"create-operation"|"resolve-upload"|"review-decision"|"review-apply"; command:unknown; lookupOnly?:true }>;
+export type SupplyIntent=Readonly<SupplyScope & { key:string; route:"create-color-split"|"cancel-upload-plan"|"create-upload-plan"|"continue-upload-plan"|"shein-shelf-confirm"|"save-completion-draft"|"transfer"|"save-target"|"approve"|"create-operation"|"resolve-upload"|"review-decision"|"review-apply"; command:unknown; lookupOnly?:true; reviewMemberId?:string }>;
 // An existing unresolved local command is retained without assigning a URL
 // namespace. Only an explicit matching page purpose may look up its key.
 export function requiresDraftPurpose(intent:SupplyIntent){

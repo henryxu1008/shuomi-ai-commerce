@@ -25,7 +25,7 @@ export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,inte
  const pendingSource=pending?.draftSourceId??(pending?.command as {sourceId?:string;request?:{sourceId?:string}}|undefined)?.sourceId??(pending?.command as {request?:{sourceId?:string}}|undefined)?.request?.sourceId;
  const unresolvedPurpose=!!pending&&requiresDraftPurpose(pending);
  const purposeMismatch=unresolvedPurpose?scope.draftKind!=="local"||!scope.draftSourceId:(pending?.draftKind??"official")!==(scope.draftKind??"official");
- const foreign=!!pending && (pending.userId!==scope.userId||pending.organizationId!==scope.organizationId||purposeMismatch||!!scope.draftSourceId&&pendingSource!==scope.draftSourceId);
+ const foreign=!!pending && (pending.reviewMemberId!==undefined&&pending.reviewMemberId!==context.effectiveMemberId||pending.userId!==scope.userId||pending.organizationId!==scope.organizationId||purposeMismatch||!!scope.draftSourceId&&pendingSource!==scope.draftSourceId);
  const decision=pending?.route==="review-decision"?supplyReviewDecisionCommandSchema.parse(pending.command):undefined;
  const review=decision??(pending?.route==="review-apply"?supplyReviewApplyCommandSchema.parse(pending.command):undefined);
  const reviewAction=decision?.input.action??(review?"apply" as const:undefined);
@@ -53,7 +53,9 @@ export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,inte
   pending?.route==="continue-upload-plan"?!!plan&&(!plan.counts.upload||submit):
   pending?.route==="create-operation"?submit||operationInputSchema.parse(pending.command).action!=="upload":
   pending?.route!=="cancel-upload-plan");
- const retryReview=!!(reviewAction && missing?.proposal && canRepeatReviewAction(missing.proposal,reviewAction,context.permissions,scope.userId));
+ // A receipt lookup can settle an unbound pending command. Its edits must
+ // never be displayed or resubmitted on the strength of a new membership.
+ const retryReview=!!(pending?.reviewMemberId && pending.reviewMemberId===context.effectiveMemberId && reviewAction && missing?.proposal && canRepeatReviewAction(missing.proposal,reviewAction,context.permissions,scope.userId));
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;abort.current?.abort()}},[]);
  useEffect(()=>context.registerOrganizationSwitchGuard(()=>!active.current),[context]);
  async function recheckAccess(){
@@ -73,7 +75,7 @@ export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,inte
   finally{active.current=false;if(alive.current)setBusy(false)}
  }
  async function dispatch(intent:SupplyIntent,verify:boolean){
-  if(foreign||!alive.current||active.current||intent.userId!==scope.userId||intent.organizationId!==scope.organizationId)return;
+  if(foreign||intent.reviewMemberId!==undefined&&intent.reviewMemberId!==context.effectiveMemberId||!alive.current||active.current||intent.userId!==scope.userId||intent.organizationId!==scope.organizationId)return;
   if(requiresDraftPurpose(intent)&&!verify)return;
   if(latest.current.scope!==recoveryScope||latest.current.pending!==pending||pending&&(!recoveryAllowed||pending!==intent))return;
   setMissing(undefined);
@@ -106,6 +108,12 @@ export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,inte
     result=proposal;
    }
    if(!context.setPendingSupplyIntent(null,intent)){setError("BROWSER_STORAGE_UNAVAILABLE");return}
+   // A confirmed bulk action can advance before React commits the cleared
+   // slot. Reflect only this successful compare-and-clear, never another
+   // member's state. The next item must still claim the same storage slot.
+   if(intent.route==="review-decision" && !verify && latest.current.scope===recoveryScope && latest.current.pending===intent){
+    latest.current={scope:recoveryScope,pending:null};
+   }
    saved.current(result,intent);
    return result;
   }catch(failure){
@@ -158,7 +166,10 @@ export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,inte
  }
  function execute(route:SupplyIntent["route"],command:unknown,preparedKey?:string,lookupOnly?:true){
   if(pending||active.current||!context.supplyIntentReady)return;
-  const intent=parseSupplyIntent(JSON.stringify({...scope,key:preparedKey??crypto.randomUUID(),route,command,lookupOnly}));
+  const reviewing=route==="review-decision"||route==="review-apply";
+  const reviewMemberId=reviewing?context.effectiveMemberId:undefined;
+  if(reviewing&&!reviewMemberId){setError("IDENTITY_CONTEXT_CHANGED");return}
+  const intent=parseSupplyIntent(JSON.stringify({...scope,key:preparedKey??crypto.randomUUID(),route,command,lookupOnly,reviewMemberId}));
   if(!intent){setError("INVALID_REQUEST");return}return dispatch(intent,false);
  }
  const canRetry=!denied&&!!sameRequest&&!!pending&&recoveryAllowed&&!foreign&&!pending.lookupOnly&&!requiresDraftPurpose(pending)&&!repeatOnly&&

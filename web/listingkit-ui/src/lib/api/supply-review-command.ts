@@ -51,7 +51,14 @@ export async function supplyReviewCommand(intent:SupplyIntent,signal?:AbortSigna
   return p;
  }catch(e){
   if(e instanceof SupplyAPIError)throw e;
-  if(e instanceof ProductTitleReviewError)throw new SupplyAPIError(e.outcome==="unknown"?"OUTCOME_UNKNOWN":e.status===401?"AUTHENTICATION_REQUIRED":e.status===403?"PERMISSION_DENIED":e.status===409?"REVISION_CONFLICT":e.status>=500?"DEPENDENCY_UNAVAILABLE":"INVALID_REQUEST",e.status);
+  if(e instanceof ProductTitleReviewError){
+   if(e.outcome==="unknown")throw new SupplyAPIError("OUTCOME_UNKNOWN",e.status);
+   if(e.status===409&&["IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED","ORGANIZATION_SELECTION_REQUIRED"].includes(e.code)){
+    throw new SupplyAPIError(e.code,e.status);
+   }
+   const codes:Record<number,string>={401:"AUTHENTICATION_REQUIRED",403:"PERMISSION_DENIED",404:"NOT_FOUND",409:"REVISION_CONFLICT",504:"DEADLINE_EXCEEDED"};
+   throw new SupplyAPIError(codes[e.status]??(e.status>=500?"DEPENDENCY_UNAVAILABLE":"INVALID_REQUEST"),e.status);
+  }
   throw new SupplyAPIError("OUTCOME_UNKNOWN",503);
  }
 }

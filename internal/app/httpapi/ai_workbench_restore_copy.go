@@ -128,14 +128,14 @@ func (a *aiWorkbenchApplication) restoreCopy(c *gin.Context, ctx context.Context
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}
-	for _, permission := range []string{authz.PermissionWorkbenchChatUse, authz.PermissionWorkbenchTaskRead} {
+	for _, permission := range []string{authz.PermissionWorkbenchChatUse, authz.PermissionWorkbenchTaskRead, authz.PermissionWorkbenchChatRead} {
 		ctx, err = a.scopeIdentity(ctx, scope, permission)
 		if err != nil {
 			writeAIWorkbenchError(c, err)
 			return
 		}
 	}
-	ctx, conversation, _, err := a.checkGeneralConversation(ctx, scope, b.ConversationID, authz.PermissionWorkbenchChatRead, true)
+	conversation, err := a.readGeneralConversation(ctx, scope, b.ConversationID, true)
 	if err != nil {
 		writeAIWorkbenchError(c, err)
 		return
@@ -161,7 +161,11 @@ func (a *aiWorkbenchApplication) restoreCopy(c *gin.Context, ctx context.Context
 	if r := src.Generated; r != nil {
 		ids = append(ids, r.AssistantMessageID)
 	}
-	all := a.chatReviewLinksForAssistantIDs(ctx, scope, b.ConversationID, ids)
+	all, err := a.readChatReviewLinks(ctx, scope, b.ConversationID, ids)
+	if err != nil {
+		writeAIWorkbenchError(c, err)
+		return
+	}
 	links := all[b.AssistantMessageID]
 	if len(links) != 1 || links[0].TaskID != id || links[0].ProposalID != task.ProposalID || links[0].ReviewID != b.ReviewID || links[0].Summary == nil || links[0].Summary.VersionChange == nil {
 		writeAIWorkbenchError(c, aiworkbench.ErrProposalStale)
@@ -193,7 +197,7 @@ func (a *aiWorkbenchApplication) restoreCopy(c *gin.Context, ctx context.Context
 			return
 		}
 	}
-	view, err := a.taskView(ctx, scope, task, true)
+	view, err := a.taskViewWithProjection(ctx, scope, task, true, nil, true)
 	if err != nil {
 		writeAIWorkbenchError(c, err)
 		return

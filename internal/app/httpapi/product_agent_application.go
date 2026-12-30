@@ -540,18 +540,16 @@ func freshLiveWorkbenchIdentity(ctx context.Context, resolver organizationIdenti
 			HomeOrganizationID: capability.homeOrganizationID, TokenExpiresAt: capability.tokenExpiresAt},
 			BearerToken: capability.bearerToken, RequestedOrganizationID: capability.effectiveOrganizationID})
 	if err != nil {
-		if workbenchIdentityRejected(err) {
-			return authidentity.AuthenticatedIdentity{}, review.ErrForbidden
-		}
-		return authidentity.AuthenticatedIdentity{}, review.ErrUnavailable
+		return authidentity.AuthenticatedIdentity{}, reviewAccessError(ctx, err)
 	}
 	if identity.UserID != original.UserID || identity.TenantID != original.TenantID ||
-		identity.EffectiveOrganizationID != original.TenantID || !agent.ValidID(identity.EffectiveMemberID) {
+		identity.EffectiveOrganizationID != original.TenantID || !agent.ValidID(identity.EffectiveMemberID) ||
+		original.EffectiveMemberID != "" && original.EffectiveMemberID != identity.EffectiveMemberID {
 		return authidentity.AuthenticatedIdentity{}, review.ErrForbidden
 	}
 	permissionAllowed, err := authz.AuthorizeOrganization(ctx, authorizer, identity.UserID, identity.EffectiveOrganizationID, identity.Roles, permission)
 	if err != nil {
-		return authidentity.AuthenticatedIdentity{}, review.ErrUnavailable
+		return authidentity.AuthenticatedIdentity{}, reviewAccessError(ctx, err)
 	}
 	if !permissionAllowed {
 		return authidentity.AuthenticatedIdentity{}, review.ErrForbidden
@@ -586,7 +584,22 @@ func freshLiveAgentIdentity(ctx context.Context, resolver organizationIdentityRe
 		return authidentity.AuthenticatedIdentity{}, agent.ErrUnavailable
 	}
 	identity, err := resolver.Resolve(ctx, httproute.OrganizationAccessPolicyLiveWrite, workbenchcontext.ResolveInput{Identity: authidentity.AuthenticatedIdentity{UserID: capability.actorID, HomeOrganizationID: capability.homeOrganizationID, TokenExpiresAt: capability.tokenExpiresAt}, BearerToken: capability.bearerToken, RequestedOrganizationID: capability.effectiveOrganizationID})
-	if err != nil || identity.UserID != original.UserID || identity.TenantID != original.TenantID || identity.EffectiveOrganizationID != original.TenantID || !agent.ValidID(identity.EffectiveMemberID) || !authz.AllowedOrganization(ctx, authorizer, "", identity.EffectiveOrganizationID, identity.Roles, authz.PermissionLocalAgentWrite) || !authz.AllowedOrganization(ctx, authorizer, identity.UserID, identity.EffectiveOrganizationID, identity.Roles, authz.PermissionWorkbenchAgentUse) {
+	if err != nil {
+		return authidentity.AuthenticatedIdentity{}, reviewAccessError(ctx, err)
+	}
+	if identity.UserID != original.UserID || identity.TenantID != original.TenantID ||
+		identity.EffectiveOrganizationID != original.TenantID || !agent.ValidID(identity.EffectiveMemberID) ||
+		original.EffectiveMemberID != "" && original.EffectiveMemberID != identity.EffectiveMemberID {
+		return authidentity.AuthenticatedIdentity{}, review.ErrForbidden
+	}
+	allowed, err := authz.AuthorizeOrganization(ctx, authorizer, "", identity.EffectiveOrganizationID, identity.Roles, authz.PermissionLocalAgentWrite)
+	if err == nil && allowed {
+		allowed, err = authz.AuthorizeOrganization(ctx, authorizer, identity.UserID, identity.EffectiveOrganizationID, identity.Roles, authz.PermissionWorkbenchAgentUse)
+	}
+	if err != nil {
+		return authidentity.AuthenticatedIdentity{}, reviewAccessError(ctx, err)
+	}
+	if !allowed {
 		return authidentity.AuthenticatedIdentity{}, review.ErrForbidden
 	}
 	return identity, nil

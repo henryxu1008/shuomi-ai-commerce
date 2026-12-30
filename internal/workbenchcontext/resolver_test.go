@@ -195,6 +195,21 @@ func TestResolverMapsGrantDependencyFailureWithoutExposingProviderError(t *testi
 	}
 }
 
+func TestGrantFailureRetainsOnlySafeCause(t *testing.T) {
+	for _, tc := range []struct{ cause, want error }{
+		{errors.New("transport unavailable"), ErrAuthorizationDependencyUnavailable},
+		{context.Canceled, context.Canceled},
+		{context.DeadlineExceeded, context.DeadlineExceeded},
+	} {
+		loader := &grantLoaderStub{err: tc.cause}
+		resolver := NewResolver(loader, "project-1", "v1", nil)
+		_, err := resolver.Resolve(context.Background(), httproute.OrganizationAccessPolicyLiveWrite, ResolveInput{Identity: authidentity.AuthenticatedIdentity{UserID: "user-1", TokenExpiresAt: time.Now().Add(time.Minute)}, BearerToken: "fixture"})
+		if !errors.Is(err, tc.want) || !errors.Is(err, ErrAuthorizationDependencyUnavailable) || tc.want != ErrAuthorizationReadFailed && errors.Is(err, ErrAuthorizationReadFailed) {
+			t.Fatalf("unexpected access lookup classification for %v: %v", tc.cause, err)
+		}
+	}
+}
+
 func equalStrings(got, want []string) bool {
 	if len(got) != len(want) {
 		return false
@@ -359,6 +374,30 @@ func TestResolverBusinessReadsRequireSelectedOrganization(t *testing.T) {
 
 			if !errors.Is(err, tt.wantError) {
 				t.Fatalf("Resolve() error = %v, want %v", err, tt.wantError)
+			}
+		})
+	}
+}
+
+func TestActualGrantReaderDoesNotRenewInvalidOrTimedOutGrants(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		client AuthorizationClient
+		want   error
+	}{
+		{"client missing", nil, ErrAuthorizationDependencyUnavailable},
+		{"temporary", &authorizationClientStub{err: authidentity.ErrGrantServiceUnavailable}, ErrAuthorizationReadFailed},
+		{"gateway", &authorizationClientStub{err: authidentity.ErrGrantBadGateway}, ErrAuthorizationReadFailed},
+		{"malformed", &authorizationClientStub{grants: []authidentity.OrganizationGrant{{}}}, ErrAuthorizationDependencyUnavailable},
+		{"generic", &authorizationClientStub{err: errors.New("bad response")}, ErrAuthorizationDependencyUnavailable},
+		{"deadline", &authorizationClientStub{err: context.DeadlineExceeded}, context.DeadlineExceeded},
+		{"canceled", &authorizationClientStub{err: context.Canceled}, context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resolver := NewResolver(NewGrantResolver(tc.client, nil), "project-1", "v1", nil)
+			_, err := resolver.Resolve(context.Background(), httproute.OrganizationAccessPolicyLiveWrite, ResolveInput{Identity: authidentity.AuthenticatedIdentity{UserID: "user-1", TokenExpiresAt: time.Now().Add(time.Minute)}, BearerToken: "fixture"})
+			if !errors.Is(err, tc.want) || errors.Is(err, ErrAuthorizationReadFailed) != (tc.want == ErrAuthorizationReadFailed) {
+				t.Fatalf("unexpected grant reader classification: %v", err)
 			}
 		})
 	}

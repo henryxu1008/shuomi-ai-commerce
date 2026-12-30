@@ -6,11 +6,12 @@ import type { SupplyIntent } from "./supply-chain";
 
 const storageKey="listingkit.supply.intent";
 const identity=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/);
-const envelope=z.object({userId:identity,organizationId:identity,draftKind:z.enum(["local","official"]).optional(),draftSourceId:collectionID.optional(),key:collectionID,route:z.enum(["create-color-split","cancel-upload-plan","create-upload-plan","continue-upload-plan","shein-shelf-confirm","save-completion-draft","transfer","save-target","approve","create-operation","review-decision","review-apply","resolve-upload"]),command:z.unknown(),lookupOnly:z.literal(true).optional()}).strict();
+const envelope=z.object({userId:identity,organizationId:identity,draftKind:z.enum(["local","official"]).optional(),draftSourceId:collectionID.optional(),key:collectionID,route:z.enum(["create-color-split","cancel-upload-plan","create-upload-plan","continue-upload-plan","shein-shelf-confirm","save-completion-draft","transfer","save-target","approve","create-operation","review-decision","review-apply","resolve-upload"]),command:z.unknown(),lookupOnly:z.literal(true).optional(),reviewMemberId:identity.optional()}).strict();
 export function parseSupplyIntent(raw:string|null):SupplyIntent|null{
  if(!raw || new TextEncoder().encode(raw).length>SUPPLY_MAX_BYTES)return null;
  try{
   const value=envelope.safeParse(JSON.parse(raw));if(!value.success)return null;
+  if(value.data.reviewMemberId && value.data.route!=="review-decision" && value.data.route!=="review-apply")return null;
   const schema=supplyIntentRequestSchema(value.data.route);const command=schema?.safeParse(value.data.command);if(!command?.success)return null;
   if(value.data.draftKind==="local" && value.data.route!=="save-target")return null;
   if(value.data.route==="save-target" && value.data.draftKind!==undefined && (value.data.draftKind==="local")!==!!(command.data && "localTrial" in command.data && command.data.localTrial))return null;

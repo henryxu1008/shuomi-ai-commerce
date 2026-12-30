@@ -50,7 +50,7 @@ func (s *Service) authorize(ctx context.Context, write, admin bool) (Scope, erro
 	a := Scope{i.EffectiveOrganizationID, i.UserID, s.auth.IsTenantAdmin("", i.Roles)}
 	allowed, err := authz.AuthorizeOrganization(ctx, s.auth, "", i.EffectiveOrganizationID, i.Roles, authz.PermissionLocalAgentWrite)
 	if err != nil {
-		return Scope{}, ErrUnavailable
+		return Scope{}, roleReadError(ctx, err)
 	}
 	if !allowed || admin && !a.Admin {
 		return Scope{}, ErrForbidden
@@ -249,8 +249,10 @@ func validID(id string) bool {
 	return err == nil && parsed.String() == id && parsed != uuid.Nil
 }
 func (s *Service) Get(ctx context.Context, id string) (View, error) {
-	ctx, cancel := context.WithTimeout(ctx, Timeout)
-	defer cancel()
+	return withSourceRenewal(ctx, func(ctx context.Context) (View, error) { return s.getOnce(ctx, id) })
+}
+
+func (s *Service) getOnce(ctx context.Context, id string) (View, error) {
 	a, err := s.authorize(ctx, false, false)
 	if err != nil {
 		return View{}, err
@@ -282,8 +284,10 @@ func (s *Service) FindAgentReview(ctx context.Context, runID string) (View, bool
 	if s == nil || ctx == nil || !ValidKey(runID) {
 		return View{}, false, ErrInvalid
 	}
-	ctx, cancel := context.WithTimeout(ctx, Timeout)
-	defer cancel()
+	return withLookupRenewal(ctx, func(ctx context.Context) (View, bool, error) { return s.findAgentReviewOnce(ctx, runID) })
+}
+
+func (s *Service) findAgentReviewOnce(ctx context.Context, runID string) (View, bool, error) {
 	scope, err := s.authorize(ctx, false, false)
 	if err != nil {
 		return View{}, false, err
@@ -313,14 +317,20 @@ func (s *Service) FindAgentTaskReviewState(ctx context.Context, runID string) (s
 	defer cancel()
 	identity, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
 	if !ok || !ValidKey(identity.UserID) || !ValidKey(identity.EffectiveOrganizationID) ||
-		identity.TenantID != identity.EffectiveOrganizationID || !time.Now().Before(identity.TokenExpiresAt) ||
-		!authz.AllowedOrganization(ctx, s.auth, identity.UserID, identity.EffectiveOrganizationID, identity.Roles, authz.PermissionWorkbenchTaskRead) {
+		identity.TenantID != identity.EffectiveOrganizationID || !time.Now().Before(identity.TokenExpiresAt) {
+		return "", false, ErrForbidden
+	}
+	allowed, err := authz.AuthorizeOrganization(ctx, s.auth, identity.UserID, identity.EffectiveOrganizationID, identity.Roles, authz.PermissionWorkbenchTaskRead)
+	if err != nil {
+		return "", false, roleReadError(ctx, err)
+	}
+	if !allowed {
 		return "", false, ErrForbidden
 	}
 	scope := Scope{Org: identity.EffectiveOrganizationID, Actor: identity.UserID}
 	record, found, err := s.findAgentReview(ctx, scope, runID)
 	if err != nil || !found {
-		return "", found, err
+		return "", found, taskReviewReadError(err)
 	}
 	return record.State, true, nil
 }
@@ -409,7 +419,13 @@ func (s *Service) Apply(ctx context.Context, key, id string, in ApplyInput) (Vie
 }
 func (s *Service) change(ctx context.Context, key, id, kind string, input any, admin, sourceRead bool, mutate func(context.Context, Tx, *Record, Scope) error) (View, error) {
 	return withSourceRenewal(ctx, func(ctx context.Context) (View, error) {
-		return s.changeOnce(ctx, key, id, kind, input, admin, sourceRead, mutate)
+		v, err := s.changeOnce(ctx, key, id, kind, input, admin, sourceRead, mutate)
+		// A rejection needs no source access. Never replay it without the
+		// live comparison required for a renewed human authorization.
+		if !sourceRead && err == errRecheckAccess {
+			return View{}, ErrAccessUnavailable
+		}
+		return v, err
 	})
 }
 

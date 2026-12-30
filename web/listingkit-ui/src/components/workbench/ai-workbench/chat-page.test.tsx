@@ -115,6 +115,8 @@ it.each([
 it.each([
   {result:"linked"},
   {result:"different proposal"},
+  {result:"unsaved review after conversation read failure"},
+  {result:"revoked conversation after editing"},
   {result:"session expired", status:401, code:"AUTHENTICATION_REQUIRED", notice:"登录状态已失效"},
   {result:"access revoked", status:403, code:"ORGANIZATION_ACCESS_REVOKED", notice:"当前企业访问已撤销"},
   {result:"organization changed", status:409, code:"ORGANIZATION_CONTEXT_CHANGED", notice:"企业上下文已变化"},
@@ -148,7 +150,8 @@ it.each([
       id:taskId, proposalId:result === "different proposal" ? reviewId : operationId, conversationId, kind:"product.title.optimize", reviewId,
       projectionAvailable:true, chatOrigin:{messageId:messages[0].ID, before:2},
     }};
-    if (conversationUnavailable && chatBlocked === "error") throw new Error("conversation read unavailable");
+    if (conversationUnavailable && result === "revoked conversation after editing") throw new AIWorkbenchError("ORGANIZATION_ACCESS_REVOKED");
+    if (conversationUnavailable && (chatBlocked === "error" || result === "unsaved review after conversation read failure")) throw new Error("conversation read unavailable");
     if (conversationUnavailable && chatBlocked === "scope") {
       return {conversation, messages:[], proposals:[], before:"", scopeUnavailable:true};
     }
@@ -173,10 +176,14 @@ it.each([
     if (receipts.length && url.endsWith(reviewId)) return Response.json({...titleProposalFixture(), state:"accepted", revision:"2"});
     return Response.json(url.startsWith("/api/product/text-proposals/") ? titleProposalFixture() : {});
   });
-  if (notice) fixture.context.permissions.push("listingkit.admin.write");
+  const revoked = result === "revoked conversation after editing";
+  const editing = revoked || result === "unsaved review after conversation read failure";
+  if (notice || editing) fixture.context.permissions.push("listingkit.admin.write");
+  const member=fixture.context.effectiveMemberId;
   vi.stubGlobal("fetch", fetchReview);
   try {
-    render(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable /></QueryClientProvider>);
+    const conversationPage=()=><QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable /></QueryClientProvider>;
+    const view=render(conversationPage());
     const request = (await screen.findByText("核对原标题")).parentElement!;
     expect(within(request).getByRole("link", {name:"查看已确认任务"})).toHaveAttribute("href", `/workbench/ai/tasks/${taskId}`);
     const source = useAssistantAnchor ? screen.getAllByText("同一段回复")[0].parentElement!.parentElement! : request;
@@ -187,6 +194,35 @@ it.each([
       for (const message of screen.getAllByText("同一段回复")) {
         const reply = message.parentElement!.parentElement!;
         if (reply !== source) expect(within(reply).queryByText("Suggested title")).not.toBeInTheDocument();
+      }
+      if (editing) {
+        fireEvent.click(within(source).getByRole("button",{name:"编辑标题"}));
+        fireEvent.change(within(source).getByRole("textbox"),{target:{value:"还没有提交的标题"}});
+        conversationUnavailable = true;
+        await act(async () => window.dispatchEvent(new Event("focus")));
+        await screen.findByText("会话不可用");
+        expect(screen.queryByDisplayValue("还没有提交的标题")).toBeNull();
+        expect(screen.queryByText("Suggested title")).toBeNull();
+        conversationUnavailable = false;
+        fireEvent.click(screen.getByRole("button",{name:"重试"}));
+        await waitFor(()=>expect(screen.getByRole("button",{name:"查看商品建议"})).toBeEnabled());
+        fireEvent.click(screen.getByRole("button",{name:"查看商品建议"}));
+        if (revoked) {
+          await screen.findByRole("button",{name:"编辑标题"});
+          expect(screen.queryByDisplayValue("还没有提交的标题")).toBeNull();
+          return;
+        }
+        expect(await screen.findByDisplayValue("还没有提交的标题")).toBeVisible();
+        expect(writes).toHaveLength(0);
+        expect(fixture.request.mock.calls.filter(([request])=>request.route==="task-read")).toHaveLength(2);
+        for(const next of ["other-member",member]){
+          fixture.context.effectiveMemberId=next;
+          view.rerender(conversationPage());
+          await waitFor(()=>expect(screen.getByRole("button",{name:"查看商品建议"})).toBeEnabled());
+          fireEvent.click(screen.getByRole("button",{name:"查看商品建议"}));
+          await screen.findByRole("button",{name:"编辑标题"});
+          expect(screen.queryByDisplayValue("还没有提交的标题")).toBeNull();
+        }
       }
       if (notice) {
         fireEvent.click(within(source).getByRole("button",{name:"接受提案"}));
@@ -237,7 +273,8 @@ it.each([
       expect(fetchReview.mock.calls.some(([url]) => url.startsWith("/api/product/text-proposals/"))).toBe(false);
     }
   } finally {
-    if (notice) fixture.context.permissions.pop();
+    fixture.context.effectiveMemberId=member;
+    if (notice || editing) fixture.context.permissions.pop();
     vi.unstubAllGlobals();
   }
 });
@@ -5144,7 +5181,7 @@ it.each(["continue","previous","restore","restore unknown","restore unknown deni
       await screen.findByRole("button",{name:"编辑内容"});
       if(scenario==="restore permission retry"){
         const previous=Object.getOwnPropertyDescriptor(fixture.context,"retry");
-        Object.assign(fixture.context,{retry:async()=>({user:{id:"user-a"},effectiveOrganizationId:"org-a",selectionRequired:false,organizations:[{id:"org-a",roles:fixture.context.roles}]})});
+        Object.assign(fixture.context,{retry:async()=>({user:{id:"user-a"},effectiveOrganizationId:"org-a",effectiveMemberId:fixture.context.effectiveMemberId,selectionRequired:false,organizations:[{id:"org-a",roles:fixture.context.roles}]})});
         try{
           fireEvent.click(screen.getByRole("button",{name:"接受提案"}));
           fireEvent.click(await screen.findByRole("button",{name:"核实本次操作"}));

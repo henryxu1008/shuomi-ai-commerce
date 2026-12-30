@@ -10,19 +10,18 @@ import { Button } from "@/components/ui/button";
 import { canRepeatReviewAction, contentValueLabels, ValueDisplay } from "./content-review-presentation";
 import { readProductReviewReceipt, applyProductTitleProposal, decideProductTitleProposal, fetchProductTitleProposal, ProductTitleReviewError } from "@/lib/api/product-title-review-client";
 import { ConsoleState } from "../console/console-page";
+import { inaccessible, reviewAccessDenied as denied, reviewTarget, sameReviewVersion, useReviewDraft } from "./review-draft";
 import { TitleReviewControls, TitleReviewDetail } from "./title-review-detail";
 import type { ContentValue, ProductContentProposal, ProductTitleProposal } from "@/lib/api/product-title-review";
 import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
 
 const queryPolicy = { gcTime: 0, staleTime: 0, retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false, refetchInterval: false } as const;
 const errorCode = (error: unknown) => error instanceof ProductTitleReviewError ? error.code : "DEPENDENCY_UNAVAILABLE";
-const denied = (error: unknown) => error instanceof ProductTitleReviewError && (error.code === "IDENTITY_CONTEXT_CHANGED" || error.status === 401 || error.status === 403 || error.code.startsWith("ORGANIZATION_"));
-
-type Intent = { product: ProductTitleProposal["input"]; originalState: ProductTitleProposal["state"] } & ({ kind: "decision"; request: Omit<Parameters<typeof decideProductTitleProposal>[0], "signal"> } | { kind: "apply"; request: Omit<Parameters<typeof applyProductTitleProposal>[0], "signal"> });
+type Intent = { target: string; product: ProductTitleProposal["input"]; originalState: ProductTitleProposal["state"] } & ({ kind: "decision"; request: Omit<Parameters<typeof decideProductTitleProposal>[0], "signal"> } | { kind: "apply"; request: Omit<Parameters<typeof applyProductTitleProposal>[0], "signal"> });
 
 function canRetry(intent: Intent, proposal: ProductTitleProposal, permissions: string[], userId: string) {
   if (intent.request.input.expected_revision !== proposal.revision || intent.originalState !== proposal.state ||
-      intent.product.product_key !== proposal.input.product_key || intent.product.base_version !== proposal.input.base_version) return false;
+      intent.target !== reviewTarget(proposal) || intent.product.base_version !== proposal.input.base_version) return false;
   const action = intent.kind === "apply" ? "apply" : intent.request.input.action;
   return canRepeatReviewAction(proposal,action,permissions,userId);
 }
@@ -45,7 +44,7 @@ export type AppliedOwnCopy = AppliedOwnTitle | AppliedOwnDescription;
 type AppliedContentAction = (proposal: ProductContentProposal) => ReactNode;
 type AppliedCopyAction = (adopted: AppliedOwnCopy) => ReactNode;
 
-export function ProposalSession({ proposalId, organizationId, scope, userId, roles, permissions, onLocked, onDenied, onChanged, titleReportAvailable = false, interactionLocked = false, recoveryOnly = false, suspended=false, acceptsProposal, renderAppliedCopyAction, renderAppliedContentAction }: {
+type ProposalSessionProps = {
   proposalId: string; organizationId: string; scope: string; userId: string; roles: string[]; permissions:string[];
   onLocked: (locked: boolean) => void; onDenied: (error: unknown) => void; onChanged: (proposal: ProductTitleProposal) => void;
   titleReportAvailable?:boolean;
@@ -55,14 +54,21 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
   acceptsProposal?: (proposal: ProductTitleProposal) => boolean;
   renderAppliedCopyAction?: AppliedCopyAction;
   renderAppliedContentAction?: AppliedContentAction;
-}) {
+};
+
+export function ProposalSession(props: ProposalSessionProps) {
+  const { effectiveMemberId } = useWorkbenchContext();
+  const authority = JSON.stringify([props.userId, props.organizationId, effectiveMemberId, props.proposalId,
+    [...props.roles].sort(), [...props.permissions].sort()]);
+  return <AuthorizedReview key={authority} {...props} authority={authority} />;
+}
+
+function AuthorizedReview({ authority, proposalId, organizationId, scope, userId, roles, permissions, onLocked, onDenied, onChanged, titleReportAvailable = false, interactionLocked = false, recoveryOnly = false, suspended=false, acceptsProposal, renderAppliedCopyAction, renderAppliedContentAction }: ProposalSessionProps & { authority: string }) {
   const [read, setRead] = useState(0);
-  // A focus check unmounts the editor. Keep only this session's unsaved
-  // restoration fields, never the confirmation dialog or a persisted draft.
-  const [draft,setDraft]=useState<{key:string;values:Record<string,string>}>();
   const queryClient = useQueryClient();
   const [accessError, setAccessError] = useState<unknown>();
   const [writeError, setWriteError] = useState<unknown>();
+  const [citationProblem, setCitationProblem] = useState<{error?:unknown}>();
   const [pending, setPending] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   const [operation, setOperation] = useState<Intent>();
@@ -74,31 +80,30 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
   const abort = useRef<AbortController | undefined>(undefined);
   const latestScope = useRef(scope);
   useLayoutEffect(() => { latestScope.current = scope; }, [scope]);
-  const queryKey = ["workbench", scope, "title-proposal", proposalId, read];
-  const query = useQuery({ ...queryPolicy, queryKey, enabled:!suspended, queryFn: ({ signal }) => fetchProductTitleProposal({ userId, organizationId, proposalId, signal }) });
+  const queryKey = ["workbench", scope, "title-proposal", proposalId, read, authority];
+  const query = useQuery({ ...queryPolicy, queryKey, enabled:!suspended, refetchOnReconnect: !pending, queryFn: ({ signal }) => fetchProductTitleProposal({ userId, organizationId, proposalId, signal }) });
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; abort.current?.abort(); }; }, []);
   useEffect(() => { if (query.isError && denied(query.error)) onDenied(query.error); }, [query.isError, query.error, onDenied]);
-  const data = query.data && (!acceptsProposal || acceptsProposal(query.data)) ? query.data : undefined;
-  const draftKey=data?.policy==="product-content-review-v1"&&data.restored_from?
-    JSON.stringify([userId,organizationId,roles,permissions,data.proposal_id,data.revision,data.state,data.restored_from]):undefined;
-  const copyDraft=draftKey?{
-    values:draft?.key===draftKey?draft.values:undefined,
-    update:(values?:Record<string,string>)=>setDraft(values?{key:draftKey,values}:undefined),
-  }:undefined;
+  const data = query.data?.proposal_id === proposalId && (!acceptsProposal || acceptsProposal(query.data)) ? query.data : undefined;
+  const reviewed = !suspended && !recoveryOnly && !interactionLocked && query.isSuccess && query.fetchStatus === "idle";
+  const {copyDraft, previous, discard} = useReviewDraft(authority, reviewed ? data : undefined, userId, permissions,
+    inaccessible(query.error) || inaccessible(writeError) || inaccessible(accessError) || reviewed && !data);
   function reread() {
     if (writing.current) return;
-    setAccessError(undefined); setCheck(undefined);
-    if (!uncertain) setWriteError(undefined);
+    setAccessError(undefined); setCheck(undefined); setCitationProblem(undefined);
+    setWriteError(undefined);
     setRead((old) => old + 1);
   }
   const sameTarget = operation && operation.request.userId === userId && operation.request.organizationId === organizationId &&
     operation.request.proposalId === proposalId;
-  const visible = sameTarget && data && !query.isError && !query.isFetching && !recoveryOnly && !interactionLocked;
   const missing = typeof check === "object" && check.missingIn === scope;
-  const retry = visible && missing && canRetry(operation, data, permissions, userId);
+  const needsRead = check === "failed" || check === "checking" || !missing && (
+    !!writeError && uncertain || writeError instanceof ProductTitleReviewError && (writeError.status === 404 || writeError.status >= 500));
+  const visible = sameTarget && data && reviewed && !citationProblem && !needsRead && canRetry(operation, data, permissions, userId);
+  const retry = visible && missing;
 
   async function verify() {
-    if (!operation || !sameTarget || writing.current || interactionLocked || query.isFetching) return;
+    if (!operation || !sameTarget || writing.current || interactionLocked || query.fetchStatus !== "idle") return;
     writing.current = true;
     setCheck("checking");
     const controller = new AbortController();
@@ -114,6 +119,7 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
         setCheck("failed");
         return;
       }
+      setCitationProblem(undefined);
       if (!receipt.found && current.data.revision === operation.request.input.expected_revision) {
         setCheck({missingIn:scope});
         return;
@@ -121,7 +127,8 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
       // A newer revision also closes this intent. The original expected
       // revision can no longer be applied, regardless of who advanced it.
       setAdvanced(!receipt.found);
-      setOperation(undefined); setDraft(undefined); setWriteError(undefined); setCheck(undefined);
+      if (receipt.found) discard();
+      setOperation(undefined); setWriteError(undefined); setCheck(undefined);
       onLocked(false); onChanged(current.data);
     } catch (error) {
       if (!mounted.current || latestScope.current !== scope) return;
@@ -142,7 +149,7 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
       // A same-key retry can return an earlier committed revision.
       const current = uncertain && latestScope.current === scope ? (await query.refetch({throwOnError:true})).data : next;
       if (!mounted.current) return;
-      setOperation(undefined); setDraft(undefined); onLocked(false);
+      setOperation(undefined); discard(); onLocked(false);
       if (latestScope.current !== scope) { setRead((old) => old + 1); return; }
       if (!uncertain) queryClient.setQueryData(queryKey, next);
       if (current && (!acceptsProposal || acceptsProposal(current))) onChanged(current);
@@ -164,11 +171,11 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
   }
   function decide(action: "accept" | "edit" | "reject", title?: string, content?: ContentValue[]) {
     if (!data || interactionLocked || uncertain || writing.current || query.isFetching) return;
-    void submit({ product: data.input, originalState: data.state, kind: "decision", request: { userId, organizationId, proposalId, idempotencyKey: crypto.randomUUID(), input: action === "edit" ? data.policy === "product-content-review-v1" ? {action,expected_revision:data.revision,content:content??[]} : { action, expected_revision: data.revision, title: title ?? "" } : { action, expected_revision: data.revision } } });
+    void submit({ target: reviewTarget(data), product: data.input, originalState: data.state, kind: "decision", request: { userId, organizationId, proposalId, idempotencyKey: crypto.randomUUID(), input: action === "edit" ? data.policy === "product-content-review-v1" ? {action,expected_revision:data.revision,content:content??[]} : { action, expected_revision: data.revision, title: title ?? "" } : { action, expected_revision: data.revision } } });
   }
   function apply() {
     if (!data || interactionLocked || data.state !== "accepted" || uncertain || writing.current || query.isFetching) return;
-    void submit({ product: data.input, originalState: data.state, kind: "apply", request: { userId, organizationId, proposalId, idempotencyKey: crypto.randomUUID(), input: { expected_revision: data.revision } } });
+    void submit({ target: reviewTarget(data), product: data.input, originalState: data.state, kind: "apply", request: { userId, organizationId, proposalId, idempotencyKey: crypto.randomUUID(), input: { expected_revision: data.revision } } });
   }
   const conflict = writeError && ["stale_product_version", "operation_conflict"].includes(errorCode(writeError)) && !uncertain;
   const authorityError = accessError || (query.isError && denied(query.error) ? query.error : undefined);
@@ -182,22 +189,35 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
       {check === "failed" && <p>暂时无法核实，请稍后再查。</p>}
       {missing && <p>暂未查到原回执，原请求仍可能在处理中。{!retry && "当前无法确认原修订或权限，已暂停重提。"}</p>}
       <div className="flex flex-wrap gap-2">
-        <Button variant="outline" disabled={!sameTarget || pending || check === "checking" || query.isFetching || interactionLocked} onClick={verify}>核实本次操作</Button>
+        <Button variant="outline" disabled={!sameTarget || pending || check === "checking" || query.fetchStatus !== "idle" || interactionLocked} onClick={verify}>核实本次操作</Button>
         {retry && <Button disabled={pending} onClick={()=>void submit(operation)}>重新提交原操作</Button>}
       </div>
     </ConsoleState>}
     {pending ? <p role="status" className="my-4 text-sm">正在提交；停止等待不撤销服务器事实。<Button variant="outline" onClick={() => abort.current?.abort()}>停止等待</Button></p> : null}
     {!recoveryOnly && <>
     <Button variant="outline" className="mt-3" disabled={pending || query.isFetching} onClick={reread}>重新读取当前状态</Button>
-    {query.isPending || query.isFetching ? <ConsoleState kind="loading" title="正在读取提案详情">重新校验访问权限和当前修订。</ConsoleState>
-      : query.isError ? <ReviewError error={query.error} recover={reread} />
-      : conflict ? <ReviewError error={writeError} recover={reread} />
+    {query.isPending || query.fetchStatus !== "idle" ? <ConsoleState kind="loading" title="正在读取提案详情">重新校验访问权限和当前修订。</ConsoleState>
+      : query.isError ? <ReviewError error={query.error} recover={reread} content />
+      : citationProblem ? citationProblem.error ? <ReviewError error={citationProblem.error} content /> :
+        <p role="status">提案修订已变化，请重新读取当前状态。</p>
+      : conflict || needsRead && !uncertain ? <ReviewError error={writeError} recover={reread} />
+      : needsRead ? null
       : data ? <>
+        {!uncertain && previous}
         {writeError && !uncertain ? <ReviewError error={writeError} content={data.policy==="product-content-review-v1"} /> : null}
         {!uncertain ? <TitleReviewControls key={`${data.revision}:${read}`} copyDraft={copyDraft} proposal={data} roles={roles} permissions={permissions} userId={userId} pending={pending || interactionLocked} decide={decide} apply={apply} /> : null}
         <TitleReviewDetail key={JSON.stringify([scope,proposalId,data.revision])} proposal={data} readCitations={async signal => {
-          const fresh = await fetchProductTitleProposal({ userId, organizationId, proposalId, signal });
-          return fresh.revision === data.revision && (!acceptsProposal || acceptsProposal(fresh)) ? fresh.knowledge : undefined;
+          try {
+            const fresh = await fetchProductTitleProposal({ userId, organizationId, proposalId, signal });
+            if (signal.aborted || !mounted.current || latestScope.current !== scope) return;
+            if (sameReviewVersion(data, fresh) && (!acceptsProposal || acceptsProposal(fresh))) return fresh.knowledge;
+            setCitationProblem({});
+          } catch (error) {
+            if (signal.aborted || !mounted.current || latestScope.current !== scope) return;
+            if (inaccessible(error)) discard();
+            if (denied(error)) { setAccessError(error); onDenied(error); }
+            else setCitationProblem({error});
+          }
         }} />
         {titleReportAvailable && !pending && !uncertain && !interactionLocked && !writeError &&
           data.policy==="title-review-v1" && data.owner===userId &&
@@ -271,10 +291,13 @@ export function ReviewError({ error, recover, content }: { error: unknown; recov
     setRecovering(true); const next = await context.retry();
     if (!alive.current) return; setRecovering(false);
     const org = next?.organizations.find((item) => item.id === next.effectiveOrganizationId);
-    if (next && !next.selectionRequired && next.user.id === context.user?.id && org?.id === context.effectiveOrganization?.id && JSON.stringify(org?.roles) === JSON.stringify(context.roles)) recover?.();
+    if (next && !next.selectionRequired && next.effectiveMemberId === context.effectiveMemberId && next.user.id === context.user?.id && org?.id === context.effectiveOrganization?.id && JSON.stringify(org?.roles) === JSON.stringify(context.roles)) recover?.();
   }
-  return <ConsoleState kind="error" title={messages[errorCode(error)] ?? "标题提案请求失败"}>
-    {errorCode(error) === "stale_product_version"
+  return <ConsoleState kind="error" title={messages[errorCode(error)] ??
+    (error instanceof ProductTitleReviewError && error.status === 503 ? "商品文案审核服务暂不可用" : "商品文案审核请求失败")}>
+    {error instanceof ProductTitleReviewError && error.status >= 500
+      ? <p>请稍后重新读取当前状态。无需重新生成文案，系统不会自动重提操作。</p>
+      : errorCode(error) === "stale_product_version"
       ? <p>原建议基于旧版本，未写入当前商品。请核对最新商品资料，只为仍缺少的内容重新发起请求。</p>
       : <p>未取得可用的当前结果。请重新授权读取；不会自动重发写请求。</p>}
     {recover && denied(error) ? <Button variant="outline" disabled={recovering} onClick={restore}>重新加载企业上下文</Button> : null}

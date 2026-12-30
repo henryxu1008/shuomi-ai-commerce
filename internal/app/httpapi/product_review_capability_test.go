@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"errors"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"testing"
 	"time"
 
@@ -99,4 +101,45 @@ func TestProductReviewLiveRolesRejectChangedMembershipWithSameUserAndRoles(t *te
 	resolver := &productReviewResolverStub{value: resolved}
 	_, err = (&productReviewLiveOrganizationAccess{resolver: resolver, now: func() time.Time { return now }}).ResolveLiveRoles(ctx, "org", "actor")
 	require.ErrorIs(t, err, sourcing.ErrPublicationForbidden)
+}
+
+type unavailableReviewRoleReader struct{}
+
+func (unavailableReviewRoleReader) RoleModules(context.Context, string, []string) (map[string][]string, error) {
+	return nil, errors.New("cannot read role policy")
+}
+
+func TestProductReviewAccessFailureIsNotRevocation(t *testing.T) {
+	i := authidentity.AuthenticatedIdentity{TenantID: "org", EffectiveOrganizationID: "org", UserID: "actor", EffectiveMemberID: "member", TokenExpiresAt: time.Now().Add(time.Hour)}
+	ctx, err := (productReviewCapabilityBinder{now: time.Now}).Bind(authidentity.WithAuthenticatedIdentity(context.Background(), i), "Bearer fixture")
+	require.NoError(t, err)
+	permissions, err := authz.NewListingKitAuthorizer(nil, nil)
+	require.NoError(t, err)
+	permissions.SetRolePolicyReader(unavailableReviewRoleReader{})
+	resolver := &productReviewResolverStub{value: i}
+	check := func() (authidentity.AuthenticatedIdentity, error) {
+		return freshLiveAgentIdentity(ctx, resolver, permissions, func(string) bool { return true })
+	}
+	for _, tc := range []struct{ cause, want error }{
+		{workbenchcontext.ErrAuthorizationDependencyUnavailable, review.ErrUnavailable},
+		{workbenchcontext.ErrAuthorizationReadFailed, review.ErrAccessUnavailable},
+		{errors.Join(workbenchcontext.ErrAuthorizationReadFailed, workbenchcontext.ErrOrganizationAccessRevoked), review.ErrForbidden},
+		{workbenchcontext.ErrOrganizationAccessRevoked, review.ErrForbidden},
+		{context.DeadlineExceeded, context.DeadlineExceeded},
+		{errors.New("unknown dependency"), review.ErrUnavailable},
+	} {
+		resolver.err = tc.cause
+		got, e := check()
+		require.Empty(t, got.UserID)
+		require.ErrorIs(t, e, tc.want)
+	}
+	resolver.err = nil
+	resolver.value.Roles = []string{authz.EnterpriseRoleKey("org", 1)}
+	_, err = check()
+	require.ErrorIs(t, err, review.ErrUnavailable)
+	require.NotErrorIs(t, err, review.ErrAccessUnavailable, "an opaque role policy error cannot restart the operation")
+	resolver.value.Roles = []string{"listingkit_admin"}
+	resolver.value.EffectiveMemberID = "other"
+	_, err = check()
+	require.ErrorIs(t, err, review.ErrForbidden)
 }

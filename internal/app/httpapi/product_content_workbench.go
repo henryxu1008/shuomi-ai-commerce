@@ -10,8 +10,25 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
 )
+
+// Keep ownership, absence and corrupted history indistinguishable. Only
+// exact authorization lookup failures and interruption can cross this boundary.
+func reviewHistoryError(err, hidden error) error {
+	switch err {
+	case sourcing.ErrAccessCheckFailed, collection.ErrAccessCheckFailed, review.ErrAccessCheckFailed:
+		return review.ErrAccessCheckFailed
+	case sourcing.ErrReadAccessUnavailable, collection.ErrReadAccessUnavailable, review.ErrAccessUnavailable:
+		return review.ErrAccessUnavailable
+	case context.Canceled, context.DeadlineExceeded:
+		return err
+	default:
+		return hidden
+	}
+}
 
 func (a *productAgentApplication) authorizeWorkbenchReview(ctx context.Context, execution review.ExecutionProvenance) error {
 	if execution.WorkbenchContextRef.Absent() {
@@ -25,6 +42,9 @@ func (a *productAgentApplication) authorizeWorkbenchReview(ctx context.Context, 
 		return review.ErrNotFound
 	}
 	run, found, err := a.store.Lookup(ctx, execution.Scope, execution.Binding, execution.RequestKey)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if err != nil || !found || run.State.RunID != execution.RunID ||
 		run.State.Request.ConfigurationSnapshotRef != execution.Configuration ||
 		run.State.Request.WorkbenchContextRef != execution.WorkbenchContextRef {
@@ -32,8 +52,11 @@ func (a *productAgentApplication) authorizeWorkbenchReview(ctx context.Context, 
 	}
 	_, err = a.workbenchContentContext(ctx, agent.ExecutionIdentity{OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID},
 		execution.WorkbenchContextRef, execution.RequestKey, execution.Binding, workbenchReviewContext)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if err != nil {
-		return review.ErrNotFound
+		return reviewHistoryError(err, review.ErrNotFound)
 	}
 	return nil
 }
@@ -163,7 +186,7 @@ func (a *productAgentApplication) contentWorkbenchInput(ctx context.Context, ide
 	owner := aiworkbench.Scope{OrganizationID: identity.OrganizationID, ActorID: identity.ActorID}
 	f, err := w.authorizedFrozenScope(ctx, owner, ref, false)
 	if err != nil || f.MemberID != identity.MemberID {
-		return nil, agent.ErrUnavailable
+		return nil, reviewHistoryError(err, agent.ErrUnavailable)
 	}
 	command, err := w.store.GetCommand(ctx, owner, ref.CommandKey)
 	if err != nil || command.ScopeRef() != ref || command.AssistantMessageID == "" {
@@ -183,8 +206,11 @@ func (a *productAgentApplication) contentWorkbenchInput(ctx context.Context, ide
 			return nil, agent.ErrUnavailable
 		}
 	}
-	if err != nil || current.TenantID != owner.OrganizationID || current.UserID != owner.ActorID || current.EffectiveMemberID != identity.MemberID || w.authorizeProductHistory(ctx, owner, ref.ConversationID, seq, current) != nil {
-		return nil, agent.ErrUnavailable
+	if err != nil || current.TenantID != owner.OrganizationID || current.UserID != owner.ActorID || current.EffectiveMemberID != identity.MemberID {
+		return nil, reviewHistoryError(err, agent.ErrUnavailable)
+	}
+	if err = w.authorizeProductHistory(ctx, owner, ref.ConversationID, seq, current); err != nil {
+		return nil, reviewHistoryError(err, agent.ErrUnavailable)
 	}
 	input, err := w.contentWorkbenchModelInput(ctx, command)
 	if err != nil {

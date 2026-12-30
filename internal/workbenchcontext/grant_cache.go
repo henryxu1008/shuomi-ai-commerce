@@ -96,7 +96,12 @@ func (resolver *GrantResolver) Load(ctx context.Context, source GrantSource, req
 
 	grants, err := resolver.client.ListOwnProjectAuthorizations(ctx, request.BearerToken, request.Subject, request.ProjectID)
 	if err != nil {
-		return GrantResult{}, fmt.Errorf("%w: live grant lookup failed", ErrAuthorizationDependencyUnavailable)
+		switch err {
+		case authidentity.ErrGrantBadGateway, authidentity.ErrGrantServiceUnavailable:
+			return GrantResult{}, ErrAuthorizationReadFailed
+		default:
+			return GrantResult{}, authorizationReadError(err)
+		}
 	}
 	normalized, err := normalizeGrants(grants, request.ProjectID)
 	if err != nil {

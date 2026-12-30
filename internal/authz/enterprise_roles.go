@@ -37,6 +37,10 @@ func (a *ListingKitAuthorizer) AuthorizeScoped(ctx context.Context, userID, orga
 
 var ErrRolePolicyUnavailable = errors.New("enterprise role policy unavailable")
 
+// ErrRolePolicyReadFailed identifies a failed read, not a missing reader or
+// invalid role/module configuration. Existing callers still fail closed.
+var ErrRolePolicyReadFailed = fmt.Errorf("%w: read failed", ErrRolePolicyUnavailable)
+
 func IsEnterpriseRoleKey(organization, key string) bool {
 	if !authidentity.IsBoundedIdentifier(organization) {
 		return false
@@ -98,7 +102,16 @@ func (a *ListingKitAuthorizer) scopedPolicy(ctx context.Context, organization st
 		}
 		policies, err := a.rolePolicyReader.RoleModules(ctx, organization, keys)
 		if err != nil {
-			return nil, nil, ErrRolePolicyUnavailable
+			if ctx.Err() != nil {
+				return nil, nil, ctx.Err()
+			}
+			if errors.Is(err, context.Canceled) {
+				return nil, nil, context.Canceled
+			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				return nil, nil, context.DeadlineExceeded
+			}
+			return nil, nil, ErrRolePolicyReadFailed
 		}
 		for key, ids := range policies {
 			if !slices.Contains(keys, key) || !ValidModuleIDs(ids) {

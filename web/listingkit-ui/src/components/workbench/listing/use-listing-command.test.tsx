@@ -7,11 +7,12 @@ import {loadSupplyIntent,saveSupplyIntent} from "@/lib/api/supply-intent";
 import {SupplyAPIError,type SupplyIntent,type SupplyScope} from "@/lib/api/supply-chain";
 import {colorSplitPlanFixture,unresolvedLocalTargetFixture,importIds} from "@/test/shein-import-fixture";
 
-const f=vi.hoisted(()=>({context:{retry:vi.fn(),deniedSupplyIntent:null as SupplyIntent|null,setDeniedSupplyIntent:vi.fn(),permissions:[] as string[],pendingSupplyIntent:null as SupplyIntent|null,supplyIntentReady:true,setPendingSupplyIntent:vi.fn<(v:SupplyIntent|null,expected:SupplyIntent|null)=>boolean>(),registerOrganizationSwitchGuard:()=>()=>{}},read:vi.fn(),preview:vi.fn(),write:vi.fn(),saved:vi.fn()}));
+const f=vi.hoisted(()=>({context:{effectiveMemberId:undefined as string|undefined,retry:vi.fn(),deniedSupplyIntent:null as SupplyIntent|null,setDeniedSupplyIntent:vi.fn(),permissions:[] as string[],pendingSupplyIntent:null as SupplyIntent|null,supplyIntentReady:true,setPendingSupplyIntent:vi.fn<(v:SupplyIntent|null,expected:SupplyIntent|null)=>boolean>(),registerOrganizationSwitchGuard:()=>()=>{}},read:vi.fn(),preview:vi.fn(),write:vi.fn(),saved:vi.fn()}));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>f.context}));
 vi.mock("@/lib/api/supply-chain",async original=>({...await original<object>(),supplyCommand:f.write,readSupplyCommand:f.read,previewUploadPlan:f.preview}));
 const actor={userId:"actor",organizationId:"org"};
 beforeEach(()=>{
+ f.context.effectiveMemberId=undefined;
  f.context.deniedSupplyIntent=null;f.context.setDeniedSupplyIntent.mockImplementation(intent=>{f.context.deniedSupplyIntent=intent});
  f.context.retry.mockReset();f.read.mockReset();
  vi.clearAllMocks();sessionStorage.clear();f.context.permissions=["workbench.supply.read","workbench.supply.manage"];f.write.mockReset();
@@ -318,8 +319,9 @@ it.each(["UPLOADED_ORIGINALS_CHANGED", "REVISION_CONFLICT", "DEPENDENCY_UNAVAILA
 
 const recoveryPermissions=["workbench.supply.read","workbench.supply.manage","listingkit.admin.write"];
 function startReview(){
+ f.context.effectiveMemberId="original-member";
  sessionStorage.clear();
- const pending:SupplyIntent={...actor,key:importIds.saved,route:"review-decision",command:{
+ const pending:SupplyIntent={...actor,key:importIds.saved,route:"review-decision",reviewMemberId:"original-member",command:{
   proposalId:importIds.source,sourceId:importIds.source,recordId:importIds.saved,
   productKey:"product",baseVersion:"1",input:{action:"accept",expected_revision:"1"},
  }};
@@ -464,4 +466,77 @@ it("an old selection check cannot start after member access changes",async()=>{
  await act(async()=>{await delayed("transfer",{batchId:importIds.batch,expectedRevision:2,itemIds:[importIds.source]},importIds.saved)});
  expect(f.write).not.toHaveBeenCalled();
  expect(loadSupplyIntent()).toBeNull();
+});
+
+it("scopes a new unresolved review to its originating member across remounts",async()=>{
+ const {pending}=startReview();
+ sessionStorage.clear();f.context.pendingSupplyIntent=null;
+ f.write.mockRejectedValueOnce(new SupplyAPIError("OUTCOME_UNKNOWN",503));
+ const first=renderHook(()=>useListingCommand(actor,f.saved));
+ await act(async()=>{await first.result.current.execute("review-decision",pending.command,pending.key)});
+ first.unmount();
+ expect(loadSupplyIntent()).toEqual(pending);
+ f.context.pendingSupplyIntent=loadSupplyIntent();
+ f.context.effectiveMemberId="replacement-member";
+ const second=renderHook(()=>useListingCommand(actor,f.saved));
+ expect(second.result.current.visible).toBe(false);
+ expect(second.result.current.foreign).toBe(true);
+ await act(async()=>{second.result.current.verify();second.result.current.retry()});
+ expect(f.read).not.toHaveBeenCalled();
+ expect(f.write).toHaveBeenCalledTimes(1);
+ expect(loadSupplyIntent()).toEqual(pending);
+});
+it("cannot repeat a stored review missing its original member after receipt absence",async()=>{
+ const {pending}=startReview();
+ sessionStorage.clear();
+ expect(saveSupplyIntent({...pending,reviewMemberId:undefined})).toBe(true);
+ f.context.pendingSupplyIntent=loadSupplyIntent();
+ const {result}=renderHook(()=>useListingCommand(actor,f.saved));
+ await act(async()=>{result.current.verify()});
+ expect(result.current.canRetry).toBe(false);
+ expect(result.current.edit).toBeUndefined();
+ await act(async()=>{result.current.retry()});
+ expect(f.write).not.toHaveBeenCalled();
+ expect(loadSupplyIntent()).not.toBeNull();
+});
+
+it("does not start an unbound product review when the member is missing",async()=>{
+ const {pending}=startReview();
+ sessionStorage.clear();f.context.pendingSupplyIntent=null;
+ f.context.effectiveMemberId=undefined;
+ const {result}=renderHook(()=>useListingCommand(actor,f.saved));
+ await act(async()=>{await result.current.execute("review-decision",pending.command,pending.key)});
+ expect(f.write).not.toHaveBeenCalled();
+ expect(loadSupplyIntent()).toBeNull();
+ expect(result.current.error).toEqual("IDENTITY_CONTEXT_CHANGED");
+});
+
+it.each(["cleared","other-command","other-member"])("limits the next bulk review to the successful original release (%s)",async variant=>{
+ const {pending,proposal}=startReview();
+ sessionStorage.clear();f.context.pendingSupplyIntent=null;
+ const hold=Promise.withResolvers<typeof proposal>();
+ f.write.mockReturnValueOnce(hold.promise).mockResolvedValueOnce(proposal);
+ const panel=renderHook(()=>useListingCommand(actor,f.saved));
+ const execute=panel.result.current.execute;
+ let first:ReturnType<typeof execute>;
+ act(()=>{first=execute("review-decision",pending.command,pending.key)});
+ panel.rerender();
+ expect(panel.result.current.pending).toEqual(pending);
+ if(variant==="other-member"){
+  f.context.effectiveMemberId="different";
+  panel.rerender();
+ }
+ await act(async()=>{
+  hold.resolve(proposal);
+  const response=await first;
+  if(variant==="other-command"){
+   const competing={...pending,key:importIds.batch};
+   expect(saveSupplyIntent(competing)).toBe(true);
+  }
+  // The bulk panel continues inside the same promise, before React commits
+  // the provider's pending=null render.
+  if(response)await execute("review-decision",{...pending.command as object,proposalId:importIds.batch},importIds.source);
+ });
+ expect(f.write).toHaveBeenCalledTimes(variant==="cleared"?2:1);
+ expect(loadSupplyIntent()?.key).toBe(variant==="cleared"?undefined:variant==="other-command"?importIds.batch:pending.key);
 });

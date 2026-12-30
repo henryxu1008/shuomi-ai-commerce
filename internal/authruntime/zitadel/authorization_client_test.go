@@ -454,6 +454,9 @@ func TestAuthorizationClientRejectsDependencyFailuresWithoutSensitiveResponseDat
 			assert.Contains(t, err.Error(), tt.expectedError)
 			assert.NotContains(t, err.Error(), bearerToken)
 			assert.NotContains(t, err.Error(), tt.responseBody)
+			if tt.status == http.StatusServiceUnavailable {
+				require.Equal(t, authidentity.ErrGrantServiceUnavailable, err)
+			}
 			assert.NotContains(t, err.Error(), "secret-response-body")
 			assert.NotContains(t, err.Error(), "secret-malformed-response-body")
 		})

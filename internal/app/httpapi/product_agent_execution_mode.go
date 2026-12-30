@@ -73,7 +73,14 @@ func (a *productAgentApplication) resolveTitlePolicy(ctx context.Context, proven
 			}
 			roles = current.Roles
 		}
-		if !a.authorizer.IsTenantAdmin("", roles) || !authz.AllowedOrganization(ctx, a.authorizer, identity.ActorID, identity.OrganizationID, roles, authz.PermissionListingKitAdminWrite) {
+		if !a.authorizer.IsTenantAdmin("", roles) {
+			return proof, review.ErrForbidden
+		}
+		allowed, err := authz.AuthorizeOrganization(ctx, a.authorizer, identity.ActorID, identity.OrganizationID, roles, authz.PermissionListingKitAdminWrite)
+		if err != nil {
+			return proof, reviewAccessError(ctx, err)
+		}
+		if !allowed {
 			return proof, review.ErrForbidden
 		}
 	}

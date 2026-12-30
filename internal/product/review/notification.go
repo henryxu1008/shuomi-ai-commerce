@@ -86,14 +86,23 @@ func (s *Service) FindAgentTaskReviewMetadata(ctx context.Context, runID string)
 	}
 	allowed, err := authz.AuthorizeOrganization(ctx, s.auth, i.UserID, i.TenantID, i.Roles, authz.PermissionWorkbenchTaskRead)
 	if err != nil {
-		return TaskStateMetadata{}, false, ErrUnavailable
+		return TaskStateMetadata{}, false, roleReadError(ctx, err)
 	}
 	if !allowed {
 		return TaskStateMetadata{}, false, ErrForbidden
 	}
 	r, found, e := s.findAgentReview(ctx, Scope{Org: i.TenantID, Actor: i.UserID}, runID)
 	if e != nil || !found {
-		return TaskStateMetadata{}, found, e
+		return TaskStateMetadata{}, found, taskReviewReadError(e)
 	}
 	return r.TaskStateMetadata(), true, nil
+}
+
+// Metadata-only paths have no live source proof to renew. Preserve the
+// reason for hiding a task without requesting another attempt.
+func taskReviewReadError(err error) error {
+	if err == errRecheckAccess {
+		return ErrAccessUnavailable
+	}
+	return err
 }

@@ -51,7 +51,12 @@ func (r AuthorizedTaskProjectionReader) Read(ctx context.Context, scope Scope, t
 		out.Run = &run
 		out.Review, _, e = r.ReadReview(ctx, run.State.RunID)
 		if e != nil {
-			return out, ErrUnavailable
+			switch e {
+			case review.ErrAccessUnavailable, review.ErrAccessCheckFailed, context.Canceled, context.DeadlineExceeded:
+				return AuthorizedTaskProjection{}, e
+			default:
+				return AuthorizedTaskProjection{}, ErrUnavailable
+			}
 		}
 	}
 	now := time.Now()

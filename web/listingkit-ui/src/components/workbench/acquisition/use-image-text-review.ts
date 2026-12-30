@@ -1,20 +1,22 @@
 import {useLayoutEffect, useRef, useState, useSyncExternalStore} from "react";
 import {z} from "zod";
-import {decideProductTitleProposal, fetchProductTitleProposal, ProductTitleReviewError} from "@/lib/api/product-title-review-client";
+import {readProductReviewReceipt, decideProductTitleProposal, fetchProductTitleProposal, ProductTitleReviewError} from "@/lib/api/product-title-review-client";
 import {productTitleDecisionSchema, productTitleIDSchema, type ProductContentProposal, type ProductTitleDecisionInput, type ProductTitleProposal} from "@/lib/api/product-title-review";
 import type {ImageSetScope} from "@/lib/api/product-image-set";
 import type {ImageSetRun} from "@/lib/contracts/product-image-set";
+import {inaccessible, reviewReadProblem} from "../task-center/review-draft";
 import {needsDescriptionRewrite} from "../task-center/content-review-presentation";
 
 type ReviewContext = {
   scope: ImageSetScope;
   storage: string;
+  memberId?: string;
   source: ImageSetRun["plan"]["Source"];
   language: string;
   disabled: boolean;
   permissions: readonly string[];
 };
-const commandSchema = z.strictObject({key: productTitleIDSchema, proposalId: productTitleIDSchema, body: productTitleDecisionSchema})
+const commandSchema = z.strictObject({memberId:z.string().trim().min(1),key: productTitleIDSchema, proposalId: productTitleIDSchema, body: productTitleDecisionSchema})
   .refine(({body}) => body.action !== "edit" || "content" in body);
 type Decision = z.infer<typeof commandSchema>;
 const event = "image-text-review";
@@ -40,8 +42,8 @@ function matchesSource(p: ProductTitleProposal, {source, scope, language}: Revie
     (source.EffectiveVersion !== source.OriginalVersion || p.execution.binding.PublicationID === source.OriginalPublicationID) &&
     p.execution_mode?.mode === "default" && !p.policy_adoption;
 }
-function permitted(c: ReviewContext, p: ProductTitleProposal, {proposalId,body}: Decision) {
-  if (c.disabled || !c.permissions.includes("local_agent.write") || !matchesSource(p,c) || p.proposal_id !== proposalId || p.revision !== body.expected_revision ||
+function permitted(c: ReviewContext, p: ProductTitleProposal, {memberId,proposalId,body}: Decision) {
+  if (c.memberId !== memberId || c.disabled || !c.permissions.includes("local_agent.write") || !matchesSource(p,c) || p.proposal_id !== proposalId || p.revision !== body.expected_revision ||
       p.state === "applied" || p.state === "rejected") return false;
   const admin = c.permissions.includes("listingkit.admin.write");
   if (body.action === "edit") return (admin || c.permissions.includes("local_agent.write") && p.owner === c.scope.userId) &&
@@ -55,12 +57,14 @@ export function useImageTextReview(context: ReviewContext) {
   const key = storage + ":review";
   // A pending decision owns the displayed proposal, independently of the last ID read in another tab.
   const raw = useSyncExternalStore(subscribe, () => readLocal(key), () => null);
-  const pending = parse(raw);
+  const saved = parse(raw);
+  const pending = saved?.memberId === context.memberId ? saved : undefined;
   const blocked = raw !== null && !pending;
   const [draft, setDraft] = useState("");
   const [view, setView] = useState<{raw: string | null; proposal: ProductTitleProposal}>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [lostAccess,setLostAccess] = useState(false);
   const current = useRef<ReviewContext | null>(context);
   useLayoutEffect(() => {
     current.current = context;
@@ -73,7 +77,7 @@ export function useImageTextReview(context: ReviewContext) {
   const proposal = view?.raw === raw && view.proposal.proposal_id === id ? view.proposal : undefined;
 
   function check(expected: string | null) {
-    if (current.current?.storage !== storage || readLocal(key) !== expected) throw Error("原审核记录已变化");
+    if (current.current?.storage !== storage || current.current.memberId !== context.memberId || readLocal(key) !== expected) throw Error("原审核记录已变化");
   }
   function archive(command: Decision, encoded: string) {
     check(encoded);
@@ -90,6 +94,14 @@ export function useImageTextReview(context: ReviewContext) {
     setView(undefined);
     setNotice("");
   }
+  async function lookup(command: Decision, expected: string | null) {
+    check(expected);
+    if (command.memberId !== context.memberId) throw Error("原成员身份已变化");
+    const receipt = await readProductReviewReceipt({...scope, proposalId: command.proposalId,
+      idempotencyKey: command.key, input: command.body});
+    check(expected);
+    return receipt.found;
+  }
   async function fetchReview(target: string, expected: string | null) {
     check(expected);
     const p = await fetchProductTitleProposal({...scope, proposalId: target});
@@ -98,11 +110,13 @@ export function useImageTextReview(context: ReviewContext) {
         p.execution?.scope.OrganizationID !== scope.organizationId || expected && !matchesSource(p,context)) throw Error("无法核实原审核对象");
     return p;
   }
-  async function read() {
+  async function read(committed?: () => void) {
     if (busy || blocked || !productTitleIDSchema.safeParse(id).success) return;
-    setBusy(true); setNotice(""); setView(undefined);
+    setBusy(true); setNotice(""); setView(undefined); setLostAccess(false);
     try {
+      const found = pending && await lookup(pending,raw);
       const p = await fetchReview(id,raw);
+      if (found && BigInt(p.revision) <= BigInt(pending.body.expected_revision)) throw Error("审核修订尚未更新");
       if (pending && raw && BigInt(p.revision) > BigInt(pending.body.expected_revision)) {
         // The owner advances revision on each decision. A later revision closes
         // this exact retry, but does not prove who sent the earlier request.
@@ -112,7 +126,8 @@ export function useImageTextReview(context: ReviewContext) {
           return true;
         });
         check(cleared ? null : raw);
-        setNotice(cleared ? "审核修订已变化，原决定不能再提交。请重新核对当前译文与审核状态。"
+        if (cleared && found) committed?.();
+        setNotice(cleared && found ? "已核实原审核操作，请确认当前译文和审核状态。" : cleared ? "审核修订已变化，原决定不能再提交。请重新核对当前译文与审核状态。"
           : "审核修订已变化，原决定不能再提交。请在支持安全提交的浏览器中等待其他页面处理完成后再核实。");
         setView({raw:cleared ? null : raw, proposal:p});
       } else {
@@ -121,19 +136,21 @@ export function useImageTextReview(context: ReviewContext) {
       }
       setDraft(id);
       localStorage.setItem(storage+":proposal",id);
-    } catch {
-      setNotice("审核记录暂不可读，请保留原编号核实当前身份、企业与权限。");
+    } catch (error) {
+      setLostAccess(inaccessible(error));
+      setNotice(reviewReadProblem(error) ? reviewReadProblem(error)+"请稍后重新读取，无需重新生成译文。" : "审核记录暂不可读，请保留原编号核实当前身份、企业与权限。");
     } finally { setBusy(false); }
   }
-  async function submit(body?: ProductTitleDecisionInput) {
+  async function submit(body?: ProductTitleDecisionInput, committed?: () => void) {
     if (busy || !proposal || blocked || !navigator.locks) return;
-    const command = pending ?? commandSchema.safeParse({key:crypto.randomUUID(), proposalId:id, body}).data;
+    const command = pending ?? commandSchema.safeParse({memberId:context.memberId, key:crypto.randomUUID(), proposalId:id, body}).data;
     if (!command || !permitted(context,proposal,command)) return;
     setBusy(true); setNotice(""); setView(undefined);
     try {
       await navigator.locks.request(key,{ifAvailable:true},async lock => {
         if (!lock) throw Error("其他页面正在处理原审核");
         check(raw);
+        if (pending && await lookup(pending,raw)) throw Error("原审核已有回执，请重新核实");
         const fresh = pending ? await fetchReview(id,raw) : proposal;
         if (!current.current || !permitted(current.current,fresh,command) ||
             JSON.stringify(fresh) !== JSON.stringify(proposal)) throw Error("审核内容或权限已变化");
@@ -154,16 +171,18 @@ export function useImageTextReview(context: ReviewContext) {
         if (receipt.proposal_id !== id || !matchesSource(receipt,context) ||
             BigInt(receipt.revision) <= BigInt(command.body.expected_revision)) throw Error("尚未取得原回执");
         archive(command,encoded);
+        committed?.();
         setDraft(id);
         const p = await fetchReview(id,null);
         setView({raw:null,proposal:p});
       });
-    } catch {
-      setNotice(readLocal(key) !== null ? "审核结果待核实，请核实原操作，不要生成新译文。" : "请重新读取审核译文，核对原编号与当前权限。");
+    } catch (error) {
+      setLostAccess(inaccessible(error));
+      setNotice(reviewReadProblem(error)+(readLocal(key) !== null ? "审核结果待核实，请核实原操作，不要生成新译文。" : "请重新读取审核译文，核对原编号与当前权限。"));
     } finally { setBusy(false); }
   }
-  const writable = typeof navigator !== "undefined" && !!navigator.locks && context.permissions.includes("local_agent.write");
+  const writable = !!context.memberId && typeof navigator !== "undefined" && !!navigator.locks && context.permissions.includes("local_agent.write");
   const retryable = writable && !!pending && !!proposal && permitted(context,proposal,pending);
-  return {writable, id, select, raw, pending, blocked, notice, busy, read, submit, proposal, retryable,
+  return {writable, id, select, raw, pending, blocked, notice, busy, read, submit, proposal, retryable, inaccessible:lostAccess,
     matches: !!proposal && matchesSource(proposal,context) && !proposal.apply_receipt};
 }
