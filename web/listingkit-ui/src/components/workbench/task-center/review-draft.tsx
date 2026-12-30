@@ -91,6 +91,15 @@ export function useReviewDraft(id: string, data: ProductTitleProposal | undefine
     submitted.current = undefined;
   },[retire]);
 
+  function editCommitted(key: string) {
+    const held = editors.get(id);
+    const record = [submitted.current,held?.active,...(held?.others ?? [])].find(entry => {
+      const sent = entry?.draft.sent;
+      return sent && "key" in sent && sent.key === key;
+    });
+    if (record && record === submitted.current) discard();
+    else retire(record);
+  }
   function imageCommitted(key: string) {
     const sent = submitted.current?.draft.sent;
     if (sent && "image" in sent && sent.image === key) discard();
@@ -162,6 +171,6 @@ export function useReviewDraft(id: string, data: ProductTitleProposal | undefine
       </p>)}
     </details>)}
   </> : null;
-  return { copyDraft, previous, discard, ready, blocked, markSent, unsent, imageCommitted,
+  return { copyDraft, previous, discard, ready, blocked, markSent, unsent, imageCommitted, editCommitted,
     original: listing ? undefined : request, listing: listing ? request : undefined };
 }

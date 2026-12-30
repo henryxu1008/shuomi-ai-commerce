@@ -373,3 +373,33 @@ it("a receipt for revision one cannot retire another tab's draft for revision tw
   expect(await screen.findByDisplayValue("新版未交稿")).toBeVisible();
   expect(calls.decide).toHaveBeenCalledOnce();
 });
+
+it("checking an earlier accept cannot remove a pending edit at the next revision", async () => {
+  calls.decide.mockRejectedValue(failure(503,"unavailable"));
+  calls.receipt.mockResolvedValue({found:true});
+  const originalClient = client;
+  const first = render(session());
+  await click("接受提案");
+  await screen.findByText("结果待核实");
+  client = new QueryClient();
+  calls.get.mockResolvedValue({...proposal,state:"accepted",revision:"2",after:"已接受标题"});
+  const other = render(session());
+  await edit();
+  await click("保存为待审核提案");
+  await within(other.container).findByText("结果待核实");
+  const secondKey = calls.decide.mock.calls[1][0].idempotencyKey;
+  close(other);
+  client = originalClient;
+  await click("重新读取当前状态");
+  await screen.findByText("已接受标题");
+  await click("核实本次操作");
+  await waitFor(()=>expect(calls.receipt).toHaveBeenCalledOnce());
+  await waitFor(()=>expect(calls.get).toHaveBeenCalledTimes(4));
+  close(first);
+  render(session());
+  await screen.findByText("结果待核实");
+  await click("核实本次操作");
+  await waitFor(()=>expect(calls.receipt).toHaveBeenCalledTimes(2));
+  expect(calls.receipt.mock.calls[1][0].idempotencyKey).toBe(secondKey);
+  expect(calls.decide).toHaveBeenCalledTimes(2);
+});

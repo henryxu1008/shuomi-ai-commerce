@@ -85,7 +85,7 @@ function AuthorizedReview({ authority, proposalId, organizationId, scope, userId
   useEffect(() => { if (query.isError && denied(query.error)) onDenied(query.error); }, [query.isError, query.error, onDenied]);
   const data = query.data?.proposal_id === proposalId && (!acceptsProposal || acceptsProposal(query.data)) ? query.data : undefined;
   const reviewed = !suspended && !recoveryOnly && !interactionLocked && query.isSuccess && query.fetchStatus === "idle";
-  const {copyDraft, previous, discard, ready, blocked, original, markSent, unsent} = useReviewDraft(authority, reviewed && query.isFetchedAfterMount ? data : undefined, userId, permissions,
+  const {copyDraft, previous, editCommitted, ready, blocked, original, markSent, unsent} = useReviewDraft(authority, reviewed && query.isFetchedAfterMount ? data : undefined, userId, permissions,
     [query.error,writeError,accessError,citationProblem?.error].some(reviewDraftRevoked));
   useLayoutEffect(() => {
     if (!original || !data || pending || operation || writing.current) return;
@@ -132,7 +132,9 @@ function AuthorizedReview({ authority, proposalId, organizationId, scope, userId
       // A newer revision also closes this intent. The original expected
       // revision can no longer be applied, regardless of who advanced it.
       setAdvanced(!receipt.found);
-      discard();
+      if (operation.kind === "decision" && operation.request.input.action === "edit") {
+        editCommitted(operation.request.idempotencyKey);
+      }
       setOperation(undefined); setWriteError(undefined); setCheck(undefined);
       onLocked(false); onChanged(current.data);
     } catch (error) {
@@ -156,7 +158,7 @@ function AuthorizedReview({ authority, proposalId, organizationId, scope, userId
       // A same-key retry can return an earlier committed revision.
       const current = uncertain && latestScope.current === scope ? (await query.refetch({throwOnError:true})).data : next;
       if (!mounted.current) return;
-      setOperation(undefined); if (editing) discard(); onLocked(false);
+      setOperation(undefined); if (editing) editCommitted(intent.request.idempotencyKey); onLocked(false);
       if (latestScope.current !== scope) { setRead((old) => old + 1); return; }
       if (!uncertain) queryClient.setQueryData(queryKey, next);
       if (current && (!acceptsProposal || acceptsProposal(current))) onChanged(current);
