@@ -73,6 +73,9 @@ func planningProductDependencies(messages []messageRow, rows []commandRow) ([]*a
 	if err != nil {
 		return nil, err
 	}
+	// Only the product recheck is shared, within this history read. Every
+	// message must still pass its own command and selection checks.
+	seen := make(map[aiworkbench.TaskSelection]struct{})
 	var result []*aiworkbench.TaskSelection
 	for _, m := range messages {
 		row, ok := byID[m.ID]
@@ -89,28 +92,30 @@ func planningProductDependencies(messages []messageRow, rows []commandRow) ([]*a
 		if err != nil {
 			return nil, err
 		}
-		if c.DirectContentAccepted() {
-			result = append(result, c.WorkScope.TaskSelection)
-			continue
-		}
-		var profile aicapability.ModelProfile
-		if len(row.PlannerModelProfile) == 0 || json.Unmarshal(row.PlannerModelProfile, &profile) != nil {
-			return nil, aiworkbench.ErrUnavailable
-		}
-		if profile.PromptVersion == "" {
-			model, err := aicapability.DecodeTextProfileSnapshot(row.PlannerModelProfile)
-			if err != nil {
+		if !c.DirectContentAccepted() {
+			var profile aicapability.ModelProfile
+			if len(row.PlannerModelProfile) == 0 || json.Unmarshal(row.PlannerModelProfile, &profile) != nil {
 				return nil, aiworkbench.ErrUnavailable
 			}
-			profile = model.Profile
-		}
-		if profile.PromptVersion != productContextPromptVersion {
-			continue
+			if profile.PromptVersion == "" {
+				model, err := aicapability.DecodeTextProfileSnapshot(row.PlannerModelProfile)
+				if err != nil {
+					return nil, aiworkbench.ErrUnavailable
+				}
+				profile = model.Profile
+			}
+			if profile.PromptVersion != productContextPromptVersion {
+				continue
+			}
 		}
 		var scope aiworkbench.WorkScope
 		if json.Unmarshal(row.WorkScopeJSON, &scope) != nil || scope.TaskSelection == nil || !scope.TaskSelection.Valid() {
 			return nil, aiworkbench.ErrUnavailable
 		}
+		if _, duplicate := seen[*scope.TaskSelection]; duplicate {
+			continue
+		}
+		seen[*scope.TaskSelection] = struct{}{}
 		result = append(result, scope.TaskSelection)
 	}
 	return result, nil

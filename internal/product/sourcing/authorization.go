@@ -2,6 +2,8 @@ package sourcing
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
@@ -9,6 +11,20 @@ import (
 )
 
 const publicationReadProofTTL = 5 * time.Second
+
+// Only the human verifier can signal expiry of the short proof alone.
+// Wrapped, mixed or unrelated denials must never authorize a new attempt.
+var errReadProofExpired = fmt.Errorf("%w: read proof elapsed", ErrPublicationForbidden)
+
+func IsReadProofExpired(err error) bool { return err == errReadProofExpired }
+
+type sameReadRolesKey struct{}
+
+// RequireSameReadRoles pins a renewed read to the request's roles. A user
+// demoted during a wait might still have Sourcing access but lose Review rights.
+func RequireSameReadRoles(ctx context.Context) context.Context {
+	return context.WithValue(ctx, sameReadRolesKey{}, true)
+}
 
 type publicationReadProofContextKey struct{}
 
@@ -82,8 +98,11 @@ func (a *readProofAuthorizer) Authorize(ctx context.Context) (PublicationScope, 
 		proof.tenantID != proof.effectiveOrganizationID ||
 		!identity.TokenExpiresAt.Equal(proof.identityExpiresAt) ||
 		deadline.After(proof.requestDeadline) || !current.Before(deadline) ||
-		!current.Before(identity.TokenExpiresAt) || !current.Before(proof.proofExpiresAt) {
+		!current.Before(identity.TokenExpiresAt) {
 		return PublicationScope{}, ErrPublicationForbidden
+	}
+	if !current.Before(proof.proofExpiresAt) {
+		return PublicationScope{}, errReadProofExpired
 	}
 	return PublicationScope{OrganizationID: proof.effectiveOrganizationID, ActorID: proof.actorID}, nil
 }
@@ -126,6 +145,14 @@ func (a *ContextAuthorizer) Authorize(ctx context.Context) (PublicationScope, er
 	roles, err := a.live.ResolveLiveRoles(ctx, identity.EffectiveOrganizationID, identity.UserID)
 	if err != nil {
 		return PublicationScope{}, err
+	}
+	if ctx.Value(sameReadRolesKey{}) == true {
+		before, live := slices.Clone(identity.Roles), slices.Clone(roles)
+		slices.Sort(before)
+		slices.Sort(live)
+		if !slices.Equal(before, live) {
+			return PublicationScope{}, ErrPublicationForbidden
+		}
 	}
 	allowed, policyErr := authz.AuthorizeOrganization(ctx, a.permissions, identity.UserID, identity.EffectiveOrganizationID, roles, authz.PermissionProductSourcingWrite)
 	if policyErr != nil {

@@ -1097,3 +1097,80 @@ func TestProductReviewPostgresAtomicFailuresAndLostResponse(t *testing.T) {
 		})
 	}
 }
+
+// The human identity remains valid past the five-second Sourcing proof. Force
+// the locked proposal read, not a slow provider, to consume that short proof.
+func TestProductReviewDelayedSourceRead(t *testing.T) {
+	for _, revoke := range []bool{false, true} {
+		t.Run(fmt.Sprintf("revoke=%t", revoke), func(t *testing.T) {
+			f := newTitleFixture(t)
+			s := f.server(t)
+			v := titleCreate(t, f, "delayed-source-create")
+			path := titleBasePath + "/" + v.ID + "/decisions"
+			key := "delayed-source-accept"
+			body := `{"action":"accept","expected_revision":1}`
+			lock := f.db.Begin()
+			require.NoError(t, lock.Error)
+			defer lock.Rollback()
+			var holder int
+			require.NoError(t, lock.Raw("SELECT pg_backend_pid() FROM product_title_proposals WHERE org=? AND id=? FOR UPDATE", "B", v.ID).Scan(&holder).Error)
+			require.Positive(t, holder)
+			initial := f.grants.live.Load()
+			blocked, release := f.grants.blockLiveCall(initial + 3)
+			released := false
+			defer func() {
+				if !released {
+					close(release)
+				}
+			}()
+			done := make(chan providerResult, 1)
+			go func() {
+				status, _, err := titleRequest(s, "POST", path, "admin", "B", key, body)
+				done <- providerResult{status: status, err: err}
+			}()
+			require.Eventually(t, func() bool {
+				var waiting bool
+				return f.db.Raw("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database() AND ? = ANY(pg_blocking_pids(pid)))", holder).Scan(&waiting).Error == nil && waiting
+			}, 2*time.Second, 20*time.Millisecond)
+			require.Equal(t, initial+2, f.grants.live.Load())
+			<-time.After(5100 * time.Millisecond)
+			require.NoError(t, lock.Rollback().Error)
+			select {
+			case <-blocked:
+				// Reauthorization must not retain a connection or either lock.
+				pool, err := f.db.DB()
+				require.NoError(t, err)
+				require.Zero(t, pool.Stats().InUse)
+				var held int64
+				require.NoError(t, f.db.Raw("SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND database=(SELECT oid FROM pg_database WHERE datname=current_database())").Scan(&held).Error)
+				require.Zero(t, held)
+				f.grants.revoked.Store(revoke)
+				close(release)
+				released = true
+			case early := <-done:
+				t.Fatalf("no live access recheck after delayed source read; HTTP %d (%v)", early.status, early.err)
+			case <-time.After(3 * time.Second):
+				t.Fatal("timed out waiting for a fresh source grant")
+			}
+			result := <-done
+			require.NoError(t, result.err)
+			var ops int64
+			if revoke {
+				require.Equal(t, http.StatusForbidden, result.status)
+				f.grants.revoked.Store(false)
+				require.Equal(t, "pending", titleCall(t, s, "GET", titleBasePath+"/"+v.ID, "admin", "B", "", "", 200).State)
+			} else {
+				require.Equal(t, http.StatusOK, result.status)
+				again := titleCall(t, s, "POST", path, "admin", "B", key, body, 200)
+				require.Equal(t, "accepted", again.State)
+				require.EqualValues(t, 2, again.Revision)
+			}
+			require.NoError(t, f.db.Table("product_title_operations").Where("operation_key=?", key).Count(&ops).Error)
+			if revoke {
+				require.Zero(t, ops)
+			} else {
+				require.EqualValues(t, 1, ops)
+			}
+		})
+	}
+}
