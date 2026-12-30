@@ -446,11 +446,9 @@ func requireTitleHoldReleased(t *testing.T, db *gorm.DB, org string, before map[
 	t.Helper()
 	after := snapshotOrganizationResourceLedger(t, db, org)
 	const prefix = "saas_organization_resource_"
-	for _, name := range []string{prefix + "debts", "saas_member_ai_point_limits"} {
-		require.Equal(t, before[name], after[name])
-	}
+	require.Equal(t, before["saas_member_ai_point_limits"], after["saas_member_ai_point_limits"])
 	// No other activity is present in this isolated tenant. Only the
-	// bucket timestamp may change, and the month may have been created.
+	// bucket timestamp may change. A refund can create zero debt and month rows.
 	balances := func(s string) []map[string]any {
 		var rows []map[string]any
 		require.NoError(t, json.Unmarshal([]byte(s), &rows))
@@ -460,6 +458,10 @@ func requireTitleHoldReleased(t *testing.T, db *gorm.DB, org string, before map[
 		return rows
 	}
 	require.Equal(t, balances(before[prefix+"buckets"]), balances(after[prefix+"buckets"]))
+	require.Empty(t, balances(before[prefix+"debts"]))
+	debt := balances(after[prefix+"debts"])
+	require.Len(t, debt, 1)
+	require.EqualValues(t, 0, debt[0]["amount"])
 	for _, row := range balances(after["saas_member_ai_point_months"]) {
 		require.EqualValues(t, 0, row["consumed"])
 		require.EqualValues(t, 0, row["reserved"])
