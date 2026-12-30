@@ -1,4 +1,4 @@
-import { completedResponse } from "../completed-response";
+import { completedResponse, observeReads, readJSON } from "../completed-response";
 import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
@@ -14,6 +14,7 @@ const diagnosticPath = `/api/listing/shein-records/${fixture.recordId}/offline-d
 test.beforeEach(async ({ context }) => { await context.addCookies(fixture.sessions.owner); });
 
 async function openReport(page: Page) {
+  await observeReads(page, fixture.origin);
   const response = completedResponse(page, diagnosticPath);
   await page.goto(pagePath);
   const actual = await response;
@@ -21,7 +22,7 @@ async function openReport(page: Page) {
   expect(actual.request().method()).toBe("GET");
   expect(actual.request().headers().authorization).toBeUndefined();
   expect(actual.request().headers()["x-expected-organization-id"]).toBe("200");
-  const payload = await actual.json();
+  const payload = await readJSON(actual);
   expect(payload.diagnostic_only).toBe(true);
   expect(payload.action).toBe("publish");
   expect(payload.offline_checks.blockers.length).toBeGreaterThan(0);
@@ -41,7 +42,7 @@ test("actual browser → BFF → Go → isolated PG: refresh, digest, action and
   await page.getByRole("button", { name: "重新检查", exact: true }).click();
   const refresh = await response;
   expect(new URL(refresh.url()).searchParams.has("expected_digest")).toBe(false);
-  expect((await refresh.json()).input.actual_digest).toBe(first.input.actual_digest);
+  expect((await readJSON(refresh)).input.actual_digest).toBe(first.input.actual_digest);
   response = completedResponse(page, diagnosticPath);
   await page.getByRole("button", { name: "复核同一内容" }).click();
   expect(new URL((await response).url()).searchParams.get("expected_digest")).toBe(first.input.actual_digest);
@@ -49,7 +50,7 @@ test("actual browser → BFF → Go → isolated PG: refresh, digest, action and
   await page.getByLabel("检查动作").selectOption("save_draft");
   const draft = await response;
   expect(new URL(draft.url()).searchParams.has("expected_digest")).toBe(false);
-  expect((await draft.json()).action).toBe("save_draft");
+  expect((await readJSON(draft)).action).toBe("save_draft");
   response = completedResponse(page, diagnosticPath);
   await selectWorkbenchOrganization(page, "100");
   expect((await response).status()).toBe(404);

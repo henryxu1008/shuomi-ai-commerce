@@ -1,4 +1,4 @@
-import { completedResponse } from "../completed-response";
+import { completedResponse, observeReads, readJSON } from "../completed-response";
 import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Response } from "@playwright/test";
@@ -13,11 +13,12 @@ const projection = (page: Page) => completedResponse(page, "/api/workbench/compl
 async function payload(response: Response) {
   expect(response.status()).toBe(200);
   expect(response.request().headers().authorization).toBeUndefined();
-  const data = parseCompletedWorkList(await response.json());
+  const data = parseCompletedWorkList(await readJSON(response));
   expect(data).not.toBeNull();
   return data!;
 }
 async function openCompleted(page: Page, width = 1440) {
+  await observeReads(page, fixture.origin);
   await page.setViewportSize({ width, height: 900 });
   const completed = projection(page);
   await page.goto(`${fixture.origin}/workbench/ai/tasks/completed/history`);
@@ -48,7 +49,7 @@ for (const width of [1440, 390]) {
     await result.click();
     const report = await diagnostic; expect(report.status()).toBe(200);
     expect(report.request().headers()["x-expected-organization-id"]).toBe("200");
-    expect((await report.json()).diagnostic_only).toBe(true);
+    expect((await readJSON(report)).diagnostic_only).toBe(true);
     await expect(page.getByText("发现需要处理的问题")).toBeVisible();
     const returned = projection(page);
     await page.getByRole("link", { name: "返回历史工作记录" }).click();
@@ -105,7 +106,7 @@ test("actual late HTTP body cannot reintroduce organization 200 into 100", async
   let captured!: () => void;
   const caught = new Promise<void>((resolve) => { captured = resolve; });
   await page.route("**/api/workbench/completed-work?*", async (route) => {
-    if (route.request().headers()["x-expected-organization-id"] !== "200") return route.continue();
+    if (route.request().headers()["x-expected-organization-id"] !== "200") return route.fallback();
     const response = await route.fetch(); captured(); await gate;
     await route.fulfill({ response }).catch(() => { /* the old request is cancelled */ });
   });
@@ -125,7 +126,7 @@ for (const [identity, code, status] of [["revoked", "撤销", 403], ["store", "�
   test(`actual Go ${identity} after a valid result hides selection`, async ({ page, context }, info) => {
     await payload(await openCompleted(page)); await rows(page).first().click();
     await context.addCookies(fixture.sessions[identity]);
-    const response = page.waitForResponse(r => new URL(r.url()).pathname === "/api/workbench/completed-work");
+    const response = projection(page);
     await page.getByRole("button", { name: "刷新记录" }).click();
     expect((await response).status()).toBe(status);
     await expect(page.getByRole("main").getByRole("alert")).toContainText(code);
