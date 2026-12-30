@@ -17,16 +17,17 @@ import (
 )
 
 func main() {
-	target := flag.String("target", "", "fixed target: run, review, project-stops, invocation-provider-rejection, invocation-billing-mode, invocation-direct-settlement, invocation-shared-dispatch, invocation-platform-verification, platform-verification-price-fence, managed-model-channels, owned-grsai-product-image, owned-toapis-product-image, platform-grsai-product-image, platform-grsai-text, platform-openai-text, platform-bailian-text, provider-preset-registration, platform-text-setup-registration, enterprise-bailian-catalog-registration, retained-content-workbench, or retained-content-review")
+	target := flag.String("target", "", "fixed target: run, review, review-drafts, review-drafts-check, project-stops, invocation-provider-rejection, invocation-billing-mode, invocation-direct-settlement, invocation-shared-dispatch, invocation-platform-verification, platform-verification-price-fence, managed-model-channels, owned-grsai-product-image, owned-toapis-product-image, platform-grsai-product-image, platform-grsai-text, platform-openai-text, platform-bailian-text, provider-preset-registration, platform-text-setup-registration, enterprise-bailian-catalog-registration, retained-content-workbench, or retained-content-review")
 	anchorFile := flag.String("retained-anchor", "", "private fixed-target maintenance anchor for retained content only")
 	flag.Parse()
 	retained := *target == productagentruntime.RetainedContentWorkbench || *target == productagentruntime.RetainedContentReview
+	drafts := *target == productagentruntime.ReviewDraftsTarget || *target == productagentruntime.ReviewDraftsCheckTarget
 	env := "PRODUCT_AGENT_SCHEMA_DSN"
-	if flag.NArg() != 0 || (*target != "run" && *target != "review" && *target != "project-stops" && *target != "invocation-provider-rejection" && *target != "invocation-billing-mode" && *target != productagentruntime.InvocationDirectSettlementTarget && *target != productagentruntime.InvocationSharedDispatchTarget && *target != productagentruntime.InvocationPlatformVerificationTarget && *target != productagentruntime.PlatformVerificationPriceFenceTarget && *target != "managed-model-channels" && *target != "owned-grsai-product-image" && *target != "owned-toapis-product-image" && *target != "platform-grsai-product-image" && *target != "platform-grsai-text" && *target != "platform-openai-text" && *target != "platform-bailian-text" && *target != productagentruntime.ProviderPresetRegistrationTarget && *target != productagentruntime.PlatformTextSetupRegistrationTarget && *target != productagentruntime.EnterpriseBailianCatalogRegistrationTarget && !retained) || retained != (*anchorFile != "") {
+	if flag.NArg() != 0 || (*target != "run" && *target != "review" && !drafts && *target != "project-stops" && *target != "invocation-provider-rejection" && *target != "invocation-billing-mode" && *target != productagentruntime.InvocationDirectSettlementTarget && *target != productagentruntime.InvocationSharedDispatchTarget && *target != productagentruntime.InvocationPlatformVerificationTarget && *target != productagentruntime.PlatformVerificationPriceFenceTarget && *target != "managed-model-channels" && *target != "owned-grsai-product-image" && *target != "owned-toapis-product-image" && *target != "platform-grsai-product-image" && *target != "platform-grsai-text" && *target != "platform-openai-text" && *target != "platform-bailian-text" && *target != productagentruntime.ProviderPresetRegistrationTarget && *target != productagentruntime.PlatformTextSetupRegistrationTarget && *target != productagentruntime.EnterpriseBailianCatalogRegistrationTarget && !retained) || retained != (*anchorFile != "") {
 		fmt.Fprintln(os.Stderr, "requires a supported --target, see --help")
 		os.Exit(2)
 	}
-	if *target == "review" || *target == productagentruntime.RetainedContentReview {
+	if drafts || *target == "review" || *target == productagentruntime.RetainedContentReview {
 		env = "PRODUCT_REVIEW_SCHEMA_DSN"
 	}
 	dsn := os.Getenv(env)
@@ -74,6 +75,8 @@ func main() {
 	var result productagentruntime.Result
 	if retained {
 		result, err = productagentruntime.PrepareRetainedContent(ctx, db, *target, anchor, reviewProbe)
+	} else if drafts {
+		result, err = productagentruntime.PrepareReviewDrafts(ctx, db, *target == productagentruntime.ReviewDraftsCheckTarget)
 	} else if *target == "run" {
 		result, err = productagentruntime.PrepareRun(ctx, db)
 	} else if *target == "project-stops" {

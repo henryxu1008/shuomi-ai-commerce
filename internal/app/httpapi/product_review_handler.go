@@ -19,14 +19,27 @@ import (
 	sigjson "sigs.k8s.io/json"
 )
 
-func productReviewRoutes(s *review.Service, bind func(context.Context, string) (context.Context, error), projections ...productReviewContextProjector) []httproute.Descriptor {
+// The isolated #36 profile retains its original route and database grants.
+func productReviewRoutes(s *review.Service, bind func(context.Context, string) (context.Context, error)) []httproute.Descriptor {
+	return productReviewRoutesForProfile(s, bind, false)
+}
+
+func productAgentReviewRoutes(s *review.Service, bind func(context.Context, string) (context.Context, error), projections ...productReviewContextProjector) []httproute.Descriptor {
+	return productReviewRoutesForProfile(s, bind, true, projections...)
+}
+
+func productReviewRoutesForProfile(s *review.Service, bind func(context.Context, string) (context.Context, error), drafts bool, projections ...productReviewContextProjector) []httproute.Descriptor {
 	base := "/api/product/text-proposals"
-	specs := []struct{ method, path, kind string }{
+	type spec struct{ method, path, kind string }
+	specs := []spec{
 		{"GET", base, "list"}, {"GET", base + "/:proposal_id", "get"},
 		{"POST", base + "/:proposal_id/decisions", "decision"},
 		{"POST", base + "/:proposal_id/apply", "apply"},
 		{"POST", base + "/:proposal_id/decisions/receipt", "decision-receipt"},
 		{"POST", base + "/:proposal_id/apply/receipt", "apply-receipt"},
+	}
+	if drafts {
+		specs = append(specs, spec{"POST", base + "/:proposal_id/draft", "draft"})
 	}
 	routes := make([]httproute.Descriptor, 0, len(specs))
 	for _, spec := range specs {
@@ -54,6 +67,10 @@ func productReviewRoutes(s *review.Service, bind func(context.Context, string) (
 			}
 			if spec.kind == "list" {
 				listProductReviews(c, s)
+				return
+			}
+			if spec.kind == "draft" {
+				productReviewDraft(c, s)
 				return
 			}
 			if len(projections) == 1 && projections[0] != nil {
@@ -165,32 +182,12 @@ func productReviewRequest(c *gin.Context, s *review.Service, kind string) {
 		reviewResponse(c, v, review.ErrInvalid)
 		return
 	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
-	defer c.Request.Body.Close()
-	raw, err := io.ReadAll(c.Request.Body)
-	var ne net.Error
-	if ctx.Err() != nil || errors.As(err, &ne) && ne.Timeout() {
-		reviewResponse(c, v, context.DeadlineExceeded)
+	if _, err = decodeProductReviewBody(c, input, 32<<10); err != nil {
+		reviewResponse(c, v, err)
 		return
-	}
-	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
-		reviewResponse(c, v, review.ErrTooLarge)
-		return
-	}
-	if err == nil {
-		if !validReviewJSONUnicode(raw) {
-			reviewResponse(c, v, review.ErrInvalid)
-			return
-		}
-		var violations []error
-		violations, err = sigjson.UnmarshalStrict(raw, input)
-		if len(violations) > 0 {
-			err = review.ErrInvalid
-		}
 	}
 	keys := c.Request.Header.Values("Idempotency-Key")
-	if err != nil || len(keys) != 1 {
+	if len(keys) != 1 {
 		reviewResponse(c, v, review.ErrInvalid)
 		return
 	}
@@ -217,6 +214,30 @@ func productReviewRequest(c *gin.Context, s *review.Service, kind string) {
 		v, err = s.Apply(ctx, keys[0], c.Param("proposal_id"), apply)
 	}
 	reviewResponse(c, v, err)
+}
+
+func decodeProductReviewBody(c *gin.Context, input any, limit int64) ([]byte, error) {
+	if c.Request.Body == nil {
+		return nil, review.ErrInvalid
+	}
+	body := http.MaxBytesReader(c.Writer, c.Request.Body, limit)
+	defer body.Close()
+	raw, err := io.ReadAll(body)
+	var ne net.Error
+	if c.Request.Context().Err() != nil || errors.As(err, &ne) && ne.Timeout() {
+		return nil, context.DeadlineExceeded
+	}
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return nil, review.ErrTooLarge
+	}
+	if err != nil || !validReviewJSONUnicode(raw) {
+		return nil, review.ErrInvalid
+	}
+	if violations, err := sigjson.UnmarshalStrict(raw, input); err != nil || len(violations) > 0 {
+		return nil, review.ErrInvalid
+	}
+	return raw, nil
 }
 
 // encoding/json replaces malformed string encodings. Reject those encodings

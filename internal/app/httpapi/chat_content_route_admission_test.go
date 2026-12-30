@@ -11,7 +11,7 @@ func TestChatContentRoutesGlobalAdmission(t *testing.T) {
 	routes := append(agentAndPointRoutes(false, false), collectionhttp.Routes(nil, nil)...)
 	routes = append(routes, productAgentProfileRoutes(nil, true)...)
 	routes = append(routes, ownContentAgentRoutes(nil)...)
-	routes = append(routes, productReviewRoutes(nil, nil)...)
+	routes = append(routes, productAgentReviewRoutes(nil, nil)...)
 	routes = append(routes, aiWorkbenchRoutes(nil)...)
 	require.NoError(t, validateCurrentApplicationRoutesInternal(routes, false, false, false, false, false, false, false, currentApplicationOptionalRoutes{ProductAgent: true, ContentOnly: true, Collections: true, AIWorkbench: true}))
 	for i, r := range routes {

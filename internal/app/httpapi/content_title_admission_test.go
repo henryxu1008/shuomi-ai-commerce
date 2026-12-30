@@ -24,7 +24,7 @@ func TestContentTitleOnlyAdmissionUsesExactTrustedProfile(t *testing.T) {
 				routes = append(routes, productAgentRoutes(nil)...)
 			}
 			routes = append(routes, registeredProductAgentRoutes(nil, true)...)
-			routes = append(routes, productReviewRoutes(nil, nil)...)
+			routes = append(routes, productAgentReviewRoutes(nil, nil)...)
 			require.NoError(t, validate(routes, titleOnly))
 			require.Error(t, validate(routes, !titleOnly), "the other profile must not be admitted")
 			missing := append([]httproute.Descriptor(nil), routes[:len(routes)-1]...)

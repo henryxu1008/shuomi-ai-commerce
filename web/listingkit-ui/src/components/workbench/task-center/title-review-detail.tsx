@@ -55,7 +55,7 @@ type ReviewControlProps = {
   decide: (action: "accept" | "edit" | "reject", title?: string, content?: ContentValue[]) => void; apply: () => void;
 };
 export function TitleReviewControls(props: ReviewControlProps) {
-  return props.proposal.policy === "product-content-review-v1" ? <ContentReviewControls {...props} proposal={props.proposal} /> : <TitleOnlyReviewControls {...props} />;
+  return props.proposal.policy === "product-content-review-v1" ? <ContentReviewControls key={props.copyDraft?.recovery} {...props} proposal={props.proposal} /> : <TitleOnlyReviewControls key={props.copyDraft?.recovery} {...props} />;
 }
 function TitleOnlyReviewControls({ proposal, permissions, userId, pending, decide, apply, copyDraft }: ReviewControlProps) {
   const [mode, setMode] = useState<"view" | "edit" | "confirm">(copyDraft?.values ? "edit" : "view");

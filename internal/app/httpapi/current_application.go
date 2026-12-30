@@ -2523,7 +2523,7 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 				admitted = append(admitted, currentApplicationRoute{Method: r.Method, Path: r.Path})
 			}
 		}
-		for _, r := range productReviewRoutes(nil, nil) {
+		for _, r := range productAgentReviewRoutes(nil, nil) {
 			admitted = append(admitted, currentApplicationRoute{Method: r.Method, Path: r.Path})
 		}
 	}

@@ -95,7 +95,7 @@ func buildProductAgentModule(ctx context.Context, productDB *gorm.DB, deps route
 	// Candidate intake returns an ID understood by the existing review UI.
 	// Its original decision/Apply handlers retain their current permission checks.
 	binder := productReviewCapabilityBinder{now: time.Now}
-	for _, route := range productReviewRoutes(a.reviews, binder.Bind, a.projectKnowledge) {
+	for _, route := range productAgentReviewRoutes(a.reviews, binder.Bind, a.projectKnowledge) {
 		previous := route.Handler
 		route.Handler = func(c *gin.Context) {
 			c.Set(productReviewModeProjectorKey, productReviewModeProjector(a.projectReviewMode))

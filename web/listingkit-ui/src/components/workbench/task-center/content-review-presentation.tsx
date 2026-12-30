@@ -104,6 +104,7 @@ export function ContentComparison({ proposal: p }: { proposal: ProductContentPro
 }
 
 export type CopyDraft = {
+  recovery?: string;
   values?: Record<string,string>;
   scope?: string;
   update: (values?: Record<string,string>, scope?: string) => void;

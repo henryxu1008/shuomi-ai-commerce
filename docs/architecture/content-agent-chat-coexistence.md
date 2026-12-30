@@ -119,6 +119,8 @@ S=SELECT，I=INSERT，U=UPDATE。均另需本目标数据库 CONNECT、public sc
 | Product / product_review_runtime | product_source_publications | S |
 | Product / product_review_runtime | product_source_publication_receipts | S |
 
+2026-12-30（#2560）[商品文案审核私有草稿](my-supply-chain-shein.md)在上述六表之外使用 Product 库独立的 public.product_review_drafts。仅增加此单表的精确授权上界，所有者 acquisition_owner，复合主键是 org、actor、member_id、proposal_id。product_review_runtime 可 SELECT、INSERT 和 UPDATE(draft_version,mutation_id,payload)，不能改变主键或删除行。草稿版本是正整数，变更号为 UUID，内容列上限 262144 字节。通过原准备工具的 review-drafts-check 只读检查和 review-drafts 事务安装。沿用原 Review 权限和执行校验，禁止向其他运行角色、PUBLIC 或 #36 试验授权。原六表检查继续生效。独立显式初始化只允许全缺时创建或结构、约束及权限完全匹配时只读复验，拒绝部分安装和漂移，应用请求不建表。保留库更新须核对实际清单，先备份及验证恢复流，回退不能丢失新草稿。
+
 credential updater 的列来自 `SaveCredential` 原 Assign/UpdatedAt，Review updater 来自 `review/repository.go` 的 state/payload，Catalog head 来自 `catalog/repository.go` 的 current_version/publication_id；INSERT 使用原字段/唯一约束，不增加业务写入。各当前 owner 的直接 SQL/GORM 更新列在实现自检时用原隔离 PostgreSQL 角色实际验证。
 
 三目标全缺时才允许原定义创建；三目标全在且 public/schema/owner/结构/约束/索引与当前模型精确一致、角色有效权限恰好匹配时 ALREADY_READY，只读 no-op。存在一或二张、漂移/外来关系/owner、权限超额或原共享表不合格时拒绝。既有部分权限缺失的“完整三表”也不静默补救：报告准确差异，交原安装 owner 单独决定，避免把未知前次提交或第三方安装当成新空安装。实际先 Run 后 Product；第二库失败不回滚第一库已经提交事实，仍保持执行关闭，不删除第一库新表/数据。
