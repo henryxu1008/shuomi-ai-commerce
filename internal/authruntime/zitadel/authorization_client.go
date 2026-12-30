@@ -296,12 +296,25 @@ func (c *AuthorizationClient) listAuthorizationPage(
 	}
 	defer response.Body.Close()
 
+	if organizationID == "" {
+		switch response.StatusCode {
+		case http.StatusBadGateway:
+			return authorizationListResponse{}, authidentity.ErrGrantBadGateway
+		case http.StatusServiceUnavailable:
+			return authorizationListResponse{}, authidentity.ErrGrantServiceUnavailable
+		case http.StatusRequestTimeout, http.StatusGatewayTimeout:
+			return authorizationListResponse{}, context.DeadlineExceeded
+		}
+	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		return authorizationListResponse{}, fmt.Errorf("ZITADEL authorization request failed: HTTP %d", response.StatusCode)
 	}
 
 	responseBody, err := io.ReadAll(io.LimitReader(response.Body, authorizationResponseMaxBytes+1))
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			return authorizationListResponse{}, err
+		}
 		return authorizationListResponse{}, errors.New("ZITADEL authorization response is invalid JSON")
 	}
 	if len(responseBody) > authorizationResponseMaxBytes {

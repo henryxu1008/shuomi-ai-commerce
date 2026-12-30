@@ -14,9 +14,10 @@ import (
 var (
 	// Only lookup failures are eligible for bounded read recovery. Invalid
 	// configuration and malformed grant sets keep the generic dependency error.
-	ErrAuthorizationReadFailed = fmt.Errorf("%w: authorization read failed", ErrAuthorizationDependencyUnavailable)
-	ErrAuthenticationRequired  = errors.New("authentication required")
-	ErrOrganizationSuspended   = errors.New("organization suspended")
+	ErrAuthorizationLookupUnavailable = fmt.Errorf("%w: lookup unavailable", ErrAuthorizationDependencyUnavailable)
+	ErrAuthorizationReadFailed        = fmt.Errorf("%w: authorization read failed", ErrAuthorizationDependencyUnavailable)
+	ErrAuthenticationRequired         = errors.New("authentication required")
+	ErrOrganizationSuspended          = errors.New("organization suspended")
 )
 
 // GrantLoader is the verified ZITADEL grant source needed by request-time
@@ -127,6 +128,9 @@ func (resolver *Resolver) Resolve(
 		TokenExpiresAt:  input.Identity.TokenExpiresAt,
 	})
 	if err != nil {
+		if err == ErrAuthorizationReadFailed {
+			return authidentity.AuthenticatedIdentity{}, err
+		}
 		return authidentity.AuthenticatedIdentity{}, authorizationReadError(err)
 	}
 	grants, err := normalizeGrants(result.Grants, resolver.projectID)
@@ -174,5 +178,5 @@ func authorizationReadError(err error) error {
 			return fmt.Errorf("%w: %w", ErrAuthorizationDependencyUnavailable, cause)
 		}
 	}
-	return ErrAuthorizationReadFailed
+	return ErrAuthorizationLookupUnavailable
 }

@@ -82,7 +82,7 @@ func TestReadItemDistinguishesRolePolicyFailureFromInvalidPolicy(t *testing.T) {
 	require.NoError(t, err)
 	permissions.SetRolePolicyReader(readPolicyFailure{})
 	_, err = authorizer.Authorize(ctx, PermissionRead)
-	require.Equal(t, ErrReadAccessUnavailable, err)
+	require.Equal(t, ErrAccessCheckFailed, err)
 	permissions.SetRolePolicyReader(readPolicyFailure{malformed: true})
 	_, err = authorizer.Authorize(ctx, PermissionRead)
 	require.Equal(t, ErrUnavailable, err)

@@ -39,6 +39,7 @@ const workbenchSubjectBase = "/api/v1/workbench/chat/subjects"
 const workbenchTaskBase = "/api/v1/workbench/tasks"
 
 const (
+	workbenchTaskDetail             = workbenchTaskBase + "/:task_id"
 	workbenchTaskReview             = workbenchTaskBase + "/:task_id/review"
 	workbenchTaskReviewReceipt      = workbenchTaskBase + "/:task_id/review-receipt"
 	workbenchTaskRestoreCopy        = workbenchTaskBase + "/:task_id/restore-copy"
@@ -339,7 +340,7 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 		status, code = http.StatusServiceUnavailable, "TASK_OUTCOME_UNKNOWN"
 	case err == context.Canceled || err == context.DeadlineExceeded:
 		switch c.FullPath() {
-		case workbenchTaskReview, workbenchTaskReviewReceipt, workbenchTaskRestoreCopy, workbenchTaskRestoreCopyReceipt:
+		case workbenchTaskDetail, workbenchTaskReview, workbenchTaskReviewReceipt, workbenchTaskRestoreCopy, workbenchTaskRestoreCopyReceipt:
 			status, code = http.StatusGatewayTimeout, "DEADLINE_EXCEEDED"
 		}
 	case errors.Is(err, rc.ErrForbidden), errors.Is(err, review.ErrForbidden), errors.Is(err, agentconfig.ErrForbidden):
@@ -691,7 +692,7 @@ func aiWorkbenchRouteDescriptors(a *aiWorkbenchApplication, shopTitleReceipts bo
 		{"POST", workbenchTaskBase + "/cockpit-metrics", authz.PermissionWorkbenchTaskRead, "task-cockpit-metrics", 12 * time.Second},
 		{"GET", workbenchTaskBase + "/scopes", authz.PermissionWorkbenchTaskRead, "task-scope-options", 15 * time.Second},
 		{"GET", workbenchTaskBase, authz.PermissionWorkbenchTaskRead, "list-tasks", 15 * time.Second},
-		{"GET", workbenchTaskBase + "/:task_id", authz.PermissionWorkbenchTaskRead, "get-task", 15 * time.Second},
+		{"GET", workbenchTaskDetail, authz.PermissionWorkbenchTaskRead, "get-task", 15 * time.Second},
 		{"POST", workbenchTaskBase + "/:task_id/start", authz.PermissionWorkbenchAgentUse, "task-start", 2 * time.Minute},
 		{"POST", workbenchTaskBase + "/:task_id/resume", authz.PermissionWorkbenchAgentUse, "task-resume", 2 * time.Minute},
 		{"POST", workbenchTaskRestoreCopy, authz.PermissionWorkbenchAgentUse, "task-restore-copy", 30 * time.Second},

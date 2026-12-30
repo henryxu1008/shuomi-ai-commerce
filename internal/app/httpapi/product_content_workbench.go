@@ -19,6 +19,8 @@ import (
 // exact authorization lookup failures and interruption can cross this boundary.
 func reviewHistoryError(err, hidden error) error {
 	switch err {
+	case sourcing.ErrAccessCheckFailed, collection.ErrAccessCheckFailed, review.ErrAccessCheckFailed:
+		return review.ErrAccessCheckFailed
 	case sourcing.ErrReadAccessUnavailable, collection.ErrReadAccessUnavailable, review.ErrAccessUnavailable:
 		return review.ErrAccessUnavailable
 	case context.Canceled, context.DeadlineExceeded:

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,6 +67,7 @@ func TestReviewScopeIdentityHidesRealDenial(t *testing.T) {
 	require.NoError(t, err)
 	for _, tc := range []struct{ cause, want error }{
 		{workbenchcontext.ErrAuthorizationReadFailed, review.ErrAccessUnavailable},
+		{workbenchcontext.ErrAuthorizationLookupUnavailable, review.ErrAccessCheckFailed},
 		{workbenchcontext.ErrOrganizationAccessRevoked, aiworkbench.ErrNotFound},
 		{workbenchcontext.ErrOrganizationAccessDenied, aiworkbench.ErrNotFound},
 	} {
@@ -117,5 +119,63 @@ func TestWorkbenchReviewActionsSeparateLookupFailureFromUnknownWrite(t *testing.
 		replyCompletedTaskAction(c, workbenchTaskView{}, review.ErrAccessUnavailable, replay)
 		require.Equal(t, 503, w.Code)
 		require.JSONEq(t, `{"code":"TASK_OUTCOME_UNKNOWN"}`, w.Body.String())
+	}
+}
+
+func TestReviewAccessThroughRegisteredHandlers(t *testing.T) {
+	const taskPath = workbenchTaskBase + "/:task_id"
+	id := authidentity.AuthenticatedIdentity{TenantID: "org", EffectiveOrganizationID: "org", EffectiveMemberID: "member", UserID: "actor", TokenExpiresAt: time.Now().Add(time.Minute)}
+	auth, err := authz.NewListingKitAuthorizer(nil, nil)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		cause  error
+		status int
+		code   string
+	}{
+		{context.DeadlineExceeded, 504, "DEADLINE_EXCEEDED"},
+		{context.Canceled, 504, "DEADLINE_EXCEEDED"},
+		{workbenchcontext.ErrAuthorizationReadFailed, 503, "DEPENDENCY_UNAVAILABLE"},
+		{workbenchcontext.ErrAuthorizationLookupUnavailable, 503, "DEPENDENCY_UNAVAILABLE"},
+		{workbenchcontext.ErrOrganizationAccessDenied, 403, "FORBIDDEN"},
+	} {
+		a := &productAgentApplication{resolver: reviewHistoryFailure{tc.cause}, authorizer: auth, config: ProductAgentDependencies{Enabled: true, AllowedOrganizationIDs: []string{"org"}}}
+		routes := aiWorkbenchRoutes(&aiWorkbenchApplication{agent: a, allowedOrganizationIDs: []string{"org"}})
+		routes = append(routes, productAgentRoutesForSource(a, false, false)...)
+		routes = append(routes, productAgentRoutesForSource(a, true, false)...)
+		routes = append(routes, productAgentRoutesForSource(a, true, true)...)
+		count := 0
+		for _, route := range routes {
+			if route.Path != taskPath && !strings.HasSuffix(route.Path, "/:request_key") && !strings.HasSuffix(route.Path, "/:request_key/review") {
+				continue
+			}
+			if route.Module != "product-agent" && route.Path != taskPath {
+				continue
+			}
+			count++
+			t.Run(route.Method+route.Path+"/"+tc.code, func(t *testing.T) {
+				r := gin.New()
+				r.Handle(route.Method, route.Path, route.Handler)
+				path := strings.NewReplacer(":task_id", uuid.NewString(), ":operation_id", uuid.NewString(), ":item_id", uuid.NewString(), ":request_key", uuid.NewString()).Replace(route.Path)
+				req := httptest.NewRequest(route.Method, path, nil)
+				req.Header.Set("Authorization", "Bearer fixture")
+				req = req.WithContext(authidentity.WithAuthenticatedIdentity(req.Context(), id))
+				w := httptest.NewRecorder()
+				r.ServeHTTP(w, req)
+				require.Equal(t, tc.status, w.Code, w.Body.String())
+				require.JSONEq(t, `{"code":"`+tc.code+`"}`, w.Body.String())
+			})
+		}
+		require.Equal(t, 7, count)
+	}
+}
+
+func TestDirectReviewTransactionInterruptionRequiresReceiptLookup(t *testing.T) {
+	for _, err := range []error{context.Canceled, context.DeadlineExceeded} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		writeProductAgentReviewError(c, err, true)
+		require.Equal(t, http.StatusServiceUnavailable, w.Code)
+		require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		require.JSONEq(t, `{"code":"OUTCOME_UNKNOWN"}`, w.Body.String())
 	}
 }

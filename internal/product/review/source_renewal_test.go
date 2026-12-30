@@ -149,3 +149,25 @@ func TestCandidateAccessOutageReacquiresGateAndSavesOnce(t *testing.T) {
 	require.Equal(t, 1, store.saved)
 	require.Equal(t, 1, store.completed)
 }
+
+func TestRenewalSharedAcrossOriginalRequest(t *testing.T) {
+	ctx := WithRenewalBudget(authidentity.WithAuthenticatedIdentity(context.Background(), authidentity.AuthenticatedIdentity{UserID: "actor", TenantID: "org", EffectiveOrganizationID: "org", TokenExpiresAt: time.Now().Add(time.Minute)}))
+	tried := 0
+	_, err := withSourceRenewal(ctx, func(context.Context) (View, error) {
+		tried++
+		if tried == 1 {
+			return View{}, errRecheckAccess
+		}
+		return View{}, nil
+	})
+	require.NoError(t, err)
+	for _, cause := range []error{errTransactionProofExpired, errRecheckAccess, ErrAccessCheckFailed} {
+		tried = 0
+		_, err = withSourceRenewal(WithRenewalBudget(ctx), func(context.Context) (View, error) {
+			tried++
+			return View{}, cause
+		})
+		require.ErrorIs(t, err, ErrUnavailable)
+		require.Equal(t, 1, tried)
+	}
+}

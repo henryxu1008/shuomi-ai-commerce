@@ -5,9 +5,9 @@ import {contentProposalFixture} from "@/test/product-content-review-fixture";
 import {parseProductTitleProposal} from "@/lib/api/product-title-review";
 import {ProductTitleReviewError} from "@/lib/api/product-title-review-client";
 
-const f=vi.hoisted(()=>({read:vi.fn(),decide:vi.fn(),panel:vi.fn(),context:{roles:[] as string[],permissions:["local_agent.write","listingkit.admin.write"]}}));
+const f=vi.hoisted(()=>({read:vi.fn(),decide:vi.fn(),receipt:vi.fn(),panel:vi.fn(),context:{effectiveMemberId:"m1",roles:[] as string[],permissions:["local_agent.write","listingkit.admin.write"]}}));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>f.context}));
-vi.mock("@/lib/api/product-title-review-client",async original=>({...await original<typeof import("@/lib/api/product-title-review-client")>(),fetchProductTitleProposal:f.read,decideProductTitleProposal:f.decide}));
+vi.mock("@/lib/api/product-title-review-client",async original=>({...await original<typeof import("@/lib/api/product-title-review-client")>(),fetchProductTitleProposal:f.read,decideProductTitleProposal:f.decide,readProductReviewReceipt:f.receipt}));
 vi.mock("./product-agent-panel",()=>({ProductAgentPanel:(props:unknown)=>{f.panel(props);return <p>原文本确认与执行入口</p>}}));
 function proposal(state="accepted",language="en",title="Fabric storage box"){
  const p=contentProposalFixture(),selection={targetLanguage:language,title:true,sellingPoints:true};
@@ -17,7 +17,7 @@ function proposal(state="accepted",language="en",title="Fabric storage box"){
 const p=proposal();
 const base={scope:{userId:"owner",organizationId:"B",kind:"acquisition" as const,contextId:p.proposal_id},source:{ContextKind:"acquisition" as const,ProductID:p.input.product_key,OperationID:p.proposal_id,OriginalPublicationID:"publication",OriginalVersion:"1",EffectiveVersion:"1"},language:"en",templateKey:"template:1",taskIds:["detail"],disabled:false};
 const storage=`image-text:owner:B:acquisition:${p.proposal_id}:1:template:1:en`;
-beforeEach(()=>{Object.defineProperty(navigator,"locks",{configurable:true,value:{request:async (_key:string,_opts:LockOptions,action:LockGrantedCallback<unknown>)=>action({} as Lock)}});vi.clearAllMocks();localStorage.clear();f.context.permissions=["local_agent.write","listingkit.admin.write"];f.read.mockResolvedValue(p);f.decide.mockResolvedValue({})});
+beforeEach(()=>{Object.defineProperty(navigator,"locks",{configurable:true,value:{request:async (_key:string,_opts:LockOptions,action:LockGrantedCallback<unknown>)=>action({} as Lock)}});vi.clearAllMocks();localStorage.clear();f.context.effectiveMemberId="m1";f.context.permissions=["local_agent.write","listingkit.admin.write"];f.read.mockResolvedValue(p);f.decide.mockResolvedValue({});f.receipt.mockReset().mockResolvedValue({proposal_id:p.proposal_id,found:false})});
 afterEach(()=>{cleanup();localStorage.clear()});
 async function read(){fireEvent.change(screen.getByRole("combobox",{name:"图片文字方式"}),{target:{value:"reviewed"}});fireEvent.change(screen.getByLabelText("文案审核编号"),{target:{value:p.proposal_id}});fireEvent.click(screen.getByRole("button",{name:"读取审核译文"}));await screen.findByText("本次图片文案 · 最多两条")}
 it("freezes only an exact accepted Review reference after explicit human confirmation, with no product Apply",async()=>{
@@ -60,7 +60,7 @@ it("retains the original review command on UNKNOWN and permits only same-key exp
  render(<ImageTextCopy {...base} onChange={vi.fn()}/>);await read();
  const accept=screen.getByRole("button",{name:"接受提案"});fireEvent.click(accept);
  await waitFor(()=>expect(f.decide).toHaveBeenCalledTimes(1));
- const raw=localStorage.getItem(storage+":review");expect(raw).toBeTruthy();
+ const raw=localStorage.getItem(storage+":review");expect(JSON.parse(raw!)).toMatchObject({memberId:"m1"});
  const verify=await screen.findByRole("button",{name:"核实原审核操作"});fireEvent.click(verify);
  const button=await retry();expect(f.decide).toHaveBeenCalledTimes(1);fireEvent.click(button);
  await waitFor(()=>expect(f.decide).toHaveBeenCalledTimes(2));
@@ -85,7 +85,7 @@ it("archives the exact rejected translation before allowing an explicit new conf
 });
 
 const other="33333333-3333-4333-8333-333333333333";
-const command={key:"22222222-2222-4222-8222-222222222222",proposalId:p.proposal_id,body:{action:"accept",expected_revision:"2"}};
+const command={memberId:"m1",key:"22222222-2222-4222-8222-222222222222",proposalId:p.proposal_id,body:{action:"accept",expected_revision:"2"}};
 const verify=()=>screen.findByRole("button",{name:"核实原审核操作"});
 const retry=()=>screen.findByRole("button",{name:/^重试(接受译文|拒绝译文|保存原编辑)$/});
 function restore(body:unknown=command.body){
@@ -110,6 +110,8 @@ it.each(["accept","reject","edit"])("recovers %s on A instead of the last propos
  expect(button).toHaveAccessibleName(({accept:"重试接受译文",reject:"重试拒绝译文",edit:"重试保存原编辑"}[action]));
  if(action==="edit")expect(screen.getAllByText("New plate")[0]).toBeVisible();
  expect(f.read.mock.calls.map(([r])=>r.proposalId)).toEqual([p.proposal_id]);
+ expect(f.receipt).toHaveBeenCalledWith(expect.objectContaining({proposalId:p.proposal_id,idempotencyKey:command.key,input:body,userId:"owner",organizationId:"B"}));
+ expect(f.receipt.mock.invocationCallOrder[0]).toBeLessThan(f.read.mock.invocationCallOrder[0]);
  expect(f.decide).not.toHaveBeenCalled();
  fireEvent.click(button);
  await waitFor(()=>expect(f.decide).toHaveBeenCalledTimes(1));
@@ -348,7 +350,7 @@ it("retains an unsent translation edit during a temporary review outage",async()
  fireEvent.change(screen.getByDisplayValue("Fabric storage box"),{target:{value:"My pending title"}});
  f.read.mockRejectedValueOnce(new ProductTitleReviewError(503,"unavailable",{error:"unavailable"},"rejected"));
  fireEvent.click(screen.getByRole("button",{name:"读取审核译文"}));
- await screen.findByText(/审核记录暂不可读/);
+ await screen.findByText(/审核服务暂不可用/);
  expect(screen.queryByDisplayValue("My pending title")).toBeNull();
  fireEvent.click(screen.getByRole("button",{name:"读取审核译文"}));
  expect(await screen.findByDisplayValue("My pending title")).toBeVisible();
@@ -367,4 +369,46 @@ it("keeps a rejected image translation edit private until the same review is rea
  fireEvent.click(screen.getByRole("button",{name:"读取审核译文"}));
  expect(await screen.findByDisplayValue("My rejected title")).toBeVisible();
  expect(f.decide).toHaveBeenCalledOnce();
+});
+
+it.each(["failed lookup","receipt but stale revision","receipt found late"])("protects the original decision on %s",async reason=>{
+ const {raw}=restore();
+ if(reason==="failed lookup")f.receipt.mockRejectedValueOnce(new ProductTitleReviewError(503,"unavailable",{error:"unavailable"},"unknown"));
+ if(reason==="receipt but stale revision")f.receipt.mockResolvedValueOnce({proposal_id:p.proposal_id,found:true});
+ fireEvent.click(await verify());
+ if(reason==="receipt found late"){
+   const button=await retry();
+   f.receipt.mockResolvedValueOnce({proposal_id:p.proposal_id,found:true});
+   fireEvent.click(button);
+ }
+ await waitFor(()=>expect(screen.getByRole("button",{name:"核实原审核操作"})).toBeEnabled());
+ expect(f.receipt).toHaveBeenCalled();
+ expect(screen.queryByRole("button",{name:"重试接受译文"})).toBeNull();
+ expect(localStorage.getItem(storage+":review")).toBe(raw);
+ expect(f.decide).not.toHaveBeenCalled();
+ if(reason==="failed lookup")expect(f.read).not.toHaveBeenCalled();
+});
+it("closes a verified image text decision only on a fresh authorized revision",async()=>{
+ const {raw}=restore();
+ f.receipt.mockResolvedValueOnce({proposal_id:p.proposal_id,found:true});
+ f.read.mockResolvedValue({...proposal("accepted"),revision:"3"});
+ fireEvent.click(await verify());
+ await waitFor(()=>expect(localStorage.getItem(storage+":review")).toBeNull());
+ expect(localStorage.getItem(storage+":review-history:"+command.key)).toBe(raw);
+ expect(screen.getByText(/已核实原审核操作/)).toBeVisible();
+ expect(screen.getByRole("checkbox",{name:"确认目标语言图片文案"})).not.toBeChecked();
+ expect(f.decide).not.toHaveBeenCalled();
+});
+
+it("does not reveal or replay a pending image decision for a replacement membership",async()=>{
+ const {raw,view}=restore({action:"edit",expected_revision:"2",content:[{field:"title",value:"Member only"},{field:"selling_points",value:'["Holds everyday items"]'}]});
+ fireEvent.click(await verify());
+ await retry();
+ f.context.effectiveMemberId="m2";
+ view.rerender(<ImageTextCopy {...base} onChange={vi.fn()}/>);
+ expect(screen.queryByText("Member only")).toBeNull();
+ expect(screen.queryByText("核实原审核操作")).toBeNull();
+ expect(screen.queryByText("重试保存原编辑")).toBeNull();
+ expect(localStorage.getItem(storage+":review")).toBe(raw);
+ expect(f.decide).not.toHaveBeenCalled();
 });

@@ -13,6 +13,7 @@ import (
 const publicationReadProofTTL = 5 * time.Second
 
 // The live grant provider failed before admitting a source read.
+var ErrAccessCheckFailed = fmt.Errorf("%w: permission check failed", ErrSourcePublicationUnavailable)
 var ErrReadAccessUnavailable = fmt.Errorf("%w: access read failed", ErrSourcePublicationUnavailable)
 
 // Only the human verifier can signal expiry of the short proof alone.
@@ -163,7 +164,7 @@ func (a *ContextAuthorizer) Authorize(ctx context.Context) (PublicationScope, er
 			return PublicationScope{}, ctx.Err()
 		}
 		if policyErr == authz.ErrRolePolicyReadFailed {
-			return PublicationScope{}, ErrReadAccessUnavailable
+			return PublicationScope{}, ErrAccessCheckFailed
 		}
 		if policyErr == context.Canceled || policyErr == context.DeadlineExceeded {
 			return PublicationScope{}, policyErr

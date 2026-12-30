@@ -12,6 +12,7 @@ import (
 
 // ErrReadAccessUnavailable identifies only an unavailable permissions lookup.
 // A missing item, denied membership or invalid policy does not produce it.
+var ErrAccessCheckFailed = fmt.Errorf("%w: permission check failed", ErrUnavailable)
 var ErrReadAccessUnavailable = fmt.Errorf("%w: read access lookup failed", ErrUnavailable)
 
 type ContextAuthorizer struct {
@@ -53,9 +54,12 @@ func (a *ContextAuthorizer) Authorize(ctx context.Context, permission string) (S
 		switch err {
 		case context.Canceled, context.DeadlineExceeded:
 			return err
-		case lookup:
+		case lookup, sourcing.ErrAccessCheckFailed:
 			if !a.now().Before(identity.TokenExpiresAt) {
 				return ErrForbidden
+			}
+			if err != sourcing.ErrReadAccessUnavailable {
+				return ErrAccessCheckFailed
 			}
 			return ErrReadAccessUnavailable
 		default:

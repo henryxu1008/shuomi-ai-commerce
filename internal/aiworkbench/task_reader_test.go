@@ -40,6 +40,7 @@ func TestTaskProjectionPreservesOnlyIdentifiedReviewOutage(t *testing.T) {
 	task := BusinessTask{Scope: scope, ExecutionRequestKey: req.Key, ExecutionRequest: raw}
 	for _, tc := range []struct{ read, want error }{
 		{review.ErrAccessUnavailable, review.ErrAccessUnavailable},
+		{review.ErrAccessCheckFailed, review.ErrAccessCheckFailed},
 		{errors.Join(review.ErrAccessUnavailable, review.ErrForbidden), ErrUnavailable},
 		{review.ErrUnavailable, ErrUnavailable},
 		{review.ErrNotFound, ErrUnavailable},

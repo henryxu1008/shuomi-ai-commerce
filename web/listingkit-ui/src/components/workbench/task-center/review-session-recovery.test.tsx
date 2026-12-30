@@ -150,3 +150,21 @@ it("offers only a fresh read when the review service did not send the edit", asy
   expect(calls.decide).toHaveBeenCalledOnce();
   expect(calls.receipt).not.toHaveBeenCalled();
 });
+
+it.each(["timeout","denied","new revision"])("blocks stale editing when a citation reread reports %s",async reason=>{
+  const p={...proposal,knowledge:{status:"available",originAgentRunId:proposal.proposal_id,citations:[]}};
+  calls.get.mockResolvedValue(p);
+  render(session());
+  await edit();
+  if(reason==="new revision")calls.get.mockResolvedValueOnce({...p,revision:"2"});
+  else calls.get.mockRejectedValueOnce(reason==="timeout"?failure(504,"deadline_exceeded"):failure(403,"permission_denied"));
+  await click("查看知识出处");
+  await waitFor(()=>expect(screen.queryByRole("textbox")).toBeNull());
+  expect(screen.queryByText("Original title")).toBeNull();
+  expect(screen.queryByText("保存为待审核提案")).toBeNull();
+  if(reason==="timeout"){
+    await click("重新读取当前状态");
+    expect(await screen.findByDisplayValue("未提交标题")).toBeVisible();
+  }
+  expect(calls.decide).not.toHaveBeenCalled();
+});

@@ -313,10 +313,8 @@ func (s *Service) FindAgentTaskReviewState(ctx context.Context, runID string) (s
 	if s == nil || ctx == nil || !ValidKey(runID) {
 		return "", false, ErrInvalid
 	}
-	return withLookupRenewal(ctx, func(ctx context.Context) (string, bool, error) { return s.findAgentTaskStateOnce(ctx, runID) })
-}
-
-func (s *Service) findAgentTaskStateOnce(ctx context.Context, runID string) (string, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	defer cancel()
 	identity, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
 	if !ok || !ValidKey(identity.UserID) || !ValidKey(identity.EffectiveOrganizationID) ||
 		identity.TenantID != identity.EffectiveOrganizationID || !time.Now().Before(identity.TokenExpiresAt) {

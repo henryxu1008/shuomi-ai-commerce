@@ -9,6 +9,14 @@ export const reviewAccessDenied = (error: unknown) => error instanceof ProductTi
 export const inaccessible = (error: unknown) => reviewAccessDenied(error) ||
   error instanceof ProductTitleReviewError && error.status === 404;
 
+export function reviewReadProblem(error: unknown) {
+  if (error instanceof ProductTitleReviewError) {
+    if (error.status === 503) return "商品文案审核服务暂不可用。";
+    if (error.status === 504) return "商品文案审核请求超时。";
+  }
+  return "";
+}
+
 type Draft = { target: string; version: string; values: Record<string,string>; scope?: string };
 type Drafts = Record<string, Draft>;
 
@@ -25,6 +33,11 @@ export function reviewTarget(data: ProductTitleProposal) {
   return JSON.stringify([data.proposal_id, data.owner, data.policy, data.input.product_key,
     data.execution?.runId, data.execution?.binding,
     data.policy === "product-content-review-v1" && [data.content.selection, data.selling_point_position, data.restored_from]]);
+}
+
+export function sameReviewVersion(before: ProductTitleProposal, current: ProductTitleProposal) {
+  return current.revision === before.revision && current.state === before.state &&
+    current.input.base_version === before.input.base_version && reviewTarget(current) === reviewTarget(before);
 }
 
 export function useReviewDraft(id: string, data: ProductTitleProposal | undefined, userId: string,

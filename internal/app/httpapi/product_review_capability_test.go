@@ -137,6 +137,7 @@ func TestProductReviewAccessFailureIsNotRevocation(t *testing.T) {
 	resolver.value.Roles = []string{authz.EnterpriseRoleKey("org", 1)}
 	_, err = check()
 	require.ErrorIs(t, err, review.ErrUnavailable)
+	require.NotErrorIs(t, err, review.ErrAccessUnavailable, "an opaque role policy error cannot restart the operation")
 	resolver.value.Roles = []string{"listingkit_admin"}
 	resolver.value.EffectiveMemberID = "other"
 	_, err = check()

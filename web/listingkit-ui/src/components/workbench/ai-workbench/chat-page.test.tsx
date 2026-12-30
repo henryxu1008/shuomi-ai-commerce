@@ -116,6 +116,7 @@ it.each([
   {result:"linked"},
   {result:"different proposal"},
   {result:"unsaved review after conversation read failure"},
+  {result:"revoked conversation after editing"},
   {result:"session expired", status:401, code:"AUTHENTICATION_REQUIRED", notice:"登录状态已失效"},
   {result:"access revoked", status:403, code:"ORGANIZATION_ACCESS_REVOKED", notice:"当前企业访问已撤销"},
   {result:"organization changed", status:409, code:"ORGANIZATION_CONTEXT_CHANGED", notice:"企业上下文已变化"},
@@ -149,6 +150,7 @@ it.each([
       id:taskId, proposalId:result === "different proposal" ? reviewId : operationId, conversationId, kind:"product.title.optimize", reviewId,
       projectionAvailable:true, chatOrigin:{messageId:messages[0].ID, before:2},
     }};
+    if (conversationUnavailable && result === "revoked conversation after editing") throw new AIWorkbenchError("ORGANIZATION_ACCESS_REVOKED");
     if (conversationUnavailable && (chatBlocked === "error" || result === "unsaved review after conversation read failure")) throw new Error("conversation read unavailable");
     if (conversationUnavailable && chatBlocked === "scope") {
       return {conversation, messages:[], proposals:[], before:"", scopeUnavailable:true};
@@ -174,7 +176,8 @@ it.each([
     if (receipts.length && url.endsWith(reviewId)) return Response.json({...titleProposalFixture(), state:"accepted", revision:"2"});
     return Response.json(url.startsWith("/api/product/text-proposals/") ? titleProposalFixture() : {});
   });
-  const editing = result === "unsaved review after conversation read failure";
+  const revoked = result === "revoked conversation after editing";
+  const editing = revoked || result === "unsaved review after conversation read failure";
   if (notice || editing) fixture.context.permissions.push("listingkit.admin.write");
   const member=fixture.context.effectiveMemberId;
   vi.stubGlobal("fetch", fetchReview);
@@ -202,7 +205,13 @@ it.each([
         expect(screen.queryByText("Suggested title")).toBeNull();
         conversationUnavailable = false;
         fireEvent.click(screen.getByRole("button",{name:"重试"}));
-        fireEvent.click(await screen.findByRole("button",{name:"查看商品建议"}));
+        await waitFor(()=>expect(screen.getByRole("button",{name:"查看商品建议"})).toBeEnabled());
+        fireEvent.click(screen.getByRole("button",{name:"查看商品建议"}));
+        if (revoked) {
+          await screen.findByRole("button",{name:"编辑标题"});
+          expect(screen.queryByDisplayValue("还没有提交的标题")).toBeNull();
+          return;
+        }
         expect(await screen.findByDisplayValue("还没有提交的标题")).toBeVisible();
         expect(writes).toHaveLength(0);
         expect(fixture.request.mock.calls.filter(([request])=>request.route==="task-read")).toHaveLength(2);
@@ -5172,7 +5181,7 @@ it.each(["continue","previous","restore","restore unknown","restore unknown deni
       await screen.findByRole("button",{name:"编辑内容"});
       if(scenario==="restore permission retry"){
         const previous=Object.getOwnPropertyDescriptor(fixture.context,"retry");
-        Object.assign(fixture.context,{retry:async()=>({user:{id:"user-a"},effectiveOrganizationId:"org-a",selectionRequired:false,organizations:[{id:"org-a",roles:fixture.context.roles}]})});
+        Object.assign(fixture.context,{retry:async()=>({user:{id:"user-a"},effectiveOrganizationId:"org-a",effectiveMemberId:fixture.context.effectiveMemberId,selectionRequired:false,organizations:[{id:"org-a",roles:fixture.context.roles}]})});
         try{
           fireEvent.click(screen.getByRole("button",{name:"接受提案"}));
           fireEvent.click(await screen.findByRole("button",{name:"核实本次操作"}));

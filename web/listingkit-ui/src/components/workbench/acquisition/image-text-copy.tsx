@@ -41,7 +41,7 @@ export function ImageTextCopy(props:Props){
 function ScopedCopy(props:Props&{storage:string}){
  const {scope,source,language,taskIds,ownItemId,disabled,onChange,storage}=props;
  const context=useWorkbenchContext();
- const review=useImageTextReview({storage,scope,source,language,disabled,permissions:context.permissions});
+ const review=useImageTextReview({storage,scope,source,language,disabled,permissions:context.permissions,memberId:context.effectiveMemberId});
  const {proposal,id:proposalId,pending,matches}=review;
  const draft=useReviewDraft(JSON.stringify([storage,proposalId]),matches&&!review.raw?proposal:undefined,scope.userId,
    context.permissions,review.inaccessible||!!proposal&&!matches);
@@ -130,13 +130,13 @@ function ScopedCopy(props:Props&{storage:string}){
    {expanded&&!reviewing&&!disabled&&(scope.kind==="acquisition"||ownSource)&&<ProductAgentPanel enabled operationId={scope.kind==="supply"?ownItemId!:scope.contextId} productKey={source.ProductID} catalogVersion={source.EffectiveVersion} ownSource={ownSource} imageTranslation={imageTranslation}/>}
    <div className="flex flex-wrap items-end gap-2">
     <label className="block min-w-0 text-sm">文案审核编号<Input aria-label="文案审核编号" value={proposalId} disabled={busy||reviewing||disabled} onChange={e=>{review.select(e.target.value);invalidate()}}/></label>
-    <Button variant="outline" disabled={busy||review.blocked||!isAcquisitionUUID(proposalId)} onClick={()=>{invalidate();void review.read()}}>读取审核译文</Button>
+    <Button variant="outline" disabled={busy||review.blocked||!isAcquisitionUUID(proposalId)} onClick={()=>{invalidate();void review.read(draft.discard)}}>读取审核译文</Button>
    </div>
-   {review.blocked&&<p role="alert">原审核记录暂不可读，已暂停提交。请检查当前浏览器的存储权限。</p>}
+   {review.blocked&&<p role="alert">原审核记录暂不可读，已暂停提交。请核对原成员身份和浏览器存储权限。</p>}
    {pending&&<div className="space-y-2 wrap-anywhere">
     <p role="status">原操作 · {({accept:"接受",reject:"拒绝",edit:"编辑"})[pending.body.action]}译文 · 审核 {pending.proposalId} · 修订 {pending.body.expected_revision}</p>
-    <p>核实只读取原审核，不会再次提交。未看到变更也可能已经受理。</p>
-    <Button disabled={busy} variant="outline" onClick={()=>{invalidate();void review.read()}}>核实原审核操作</Button>
+    <p>核实只查询原操作回执和当前审核内容，不会再次提交。未看到变更也可能已经受理。</p>
+    <Button disabled={busy} variant="outline" onClick={()=>{invalidate();void review.read(draft.discard)}}>核实原审核操作</Button>
    </div>}
    {review.notice&&<p role="status">{review.notice}</p>}
    {proposal?.policy==="product-content-review-v1"&&<>

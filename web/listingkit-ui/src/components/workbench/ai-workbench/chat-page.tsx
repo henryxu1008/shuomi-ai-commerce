@@ -958,7 +958,9 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     getNextPageParam: page => page.before || undefined,
     retry: false, staleTime: 0, refetchOnWindowFocus: false });
   const reviewDrafts = useReviewDrafts(detail.error instanceof AIWorkbenchError &&
-    ["FORBIDDEN","PERMISSION_DENIED","AUTHENTICATION_REQUIRED","UNAUTHORIZED","NOT_FOUND","IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED"].includes(detail.error.code));
+    ["FORBIDDEN","PERMISSION_DENIED","AUTHENTICATION_REQUIRED","UNAUTHORIZED","NOT_FOUND","IDENTITY_CONTEXT_CHANGED",
+      "ORGANIZATION_CONTEXT_CHANGED","ORGANIZATION_ACCESS_REVOKED","ORGANIZATION_ACCESS_DENIED","ORGANIZATION_SUSPENDED",
+      "ORGANIZATION_SELECTION_REQUIRED"].includes(detail.error.code));
   const refetchDetail=detail.refetch;
   useEffect(()=>{if(detail.isSuccess&&!detail.isFetching&&!detail.isError&&!pageRevalidation.current&&verifiedGeneration.current===focusGeneration.current)setHistoryProjectionFresh(true)},[detail.isSuccess,detail.isFetching,detail.isError,detail.dataUpdatedAt]);
   useEffect(()=>{

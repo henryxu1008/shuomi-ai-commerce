@@ -127,7 +127,7 @@ func (binder productReviewCapabilityBinder) Bind(ctx context.Context, authorizat
 		bearerToken: bearer, actorID: identity.UserID, homeOrganizationID: identity.HomeOrganizationID,
 		effectiveOrganizationID: identity.EffectiveOrganizationID, tokenExpiresAt: identity.TokenExpiresAt,
 	}
-	return context.WithValue(ctx, productReviewCapabilityContextKey{}, capability), nil
+	return context.WithValue(review.WithRenewalBudget(ctx), productReviewCapabilityContextKey{}, capability), nil
 }
 
 type productReviewLiveOrganizationAccess struct {
@@ -161,6 +161,8 @@ func (access *productReviewLiveOrganizationAccess) ResolveLiveRoles(ctx context.
 		switch e := reviewAccessError(ctx, err); e {
 		case review.ErrForbidden:
 			return nil, sourcing.ErrPublicationForbidden
+		case review.ErrAccessCheckFailed:
+			return nil, sourcing.ErrAccessCheckFailed
 		case review.ErrAccessUnavailable:
 			return nil, sourcing.ErrReadAccessUnavailable
 		case context.Canceled, context.DeadlineExceeded:
@@ -194,7 +196,9 @@ func reviewAccessError(ctx context.Context, err error) error {
 		return context.Canceled
 	case errors.Is(err, context.DeadlineExceeded):
 		return context.DeadlineExceeded
-	case err == workbenchcontext.ErrAuthorizationReadFailed || err == authz.ErrRolePolicyReadFailed:
+	case err == authz.ErrRolePolicyReadFailed || err == workbenchcontext.ErrAuthorizationLookupUnavailable:
+		return review.ErrAccessCheckFailed
+	case err == workbenchcontext.ErrAuthorizationReadFailed:
 		return review.ErrAccessUnavailable
 	default:
 		return review.ErrUnavailable

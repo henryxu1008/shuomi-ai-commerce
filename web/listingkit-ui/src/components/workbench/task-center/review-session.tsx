@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { canRepeatReviewAction, contentValueLabels, ValueDisplay } from "./content-review-presentation";
 import { readProductReviewReceipt, applyProductTitleProposal, decideProductTitleProposal, fetchProductTitleProposal, ProductTitleReviewError } from "@/lib/api/product-title-review-client";
 import { ConsoleState } from "../console/console-page";
-import { inaccessible, reviewAccessDenied as denied, reviewTarget, useReviewDraft } from "./review-draft";
+import { inaccessible, reviewAccessDenied as denied, reviewTarget, sameReviewVersion, useReviewDraft } from "./review-draft";
 import { TitleReviewControls, TitleReviewDetail } from "./title-review-detail";
 import type { ContentValue, ProductContentProposal, ProductTitleProposal } from "@/lib/api/product-title-review";
 import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
@@ -68,6 +68,7 @@ function AuthorizedReview({ authority, proposalId, organizationId, scope, userId
   const queryClient = useQueryClient();
   const [accessError, setAccessError] = useState<unknown>();
   const [writeError, setWriteError] = useState<unknown>();
+  const [citationProblem, setCitationProblem] = useState<{error?:unknown}>();
   const [pending, setPending] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   const [operation, setOperation] = useState<Intent>();
@@ -89,7 +90,7 @@ function AuthorizedReview({ authority, proposalId, organizationId, scope, userId
     inaccessible(query.error) || inaccessible(writeError) || inaccessible(accessError) || reviewed && !data);
   function reread() {
     if (writing.current) return;
-    setAccessError(undefined); setCheck(undefined);
+    setAccessError(undefined); setCheck(undefined); setCitationProblem(undefined);
     setWriteError(undefined);
     setRead((old) => old + 1);
   }
@@ -98,7 +99,7 @@ function AuthorizedReview({ authority, proposalId, organizationId, scope, userId
   const missing = typeof check === "object" && check.missingIn === scope;
   const needsRead = check === "failed" || check === "checking" || !missing && (
     !!writeError && uncertain || writeError instanceof ProductTitleReviewError && (writeError.status === 404 || writeError.status >= 500));
-  const visible = sameTarget && data && reviewed && !needsRead && canRetry(operation, data, permissions, userId);
+  const visible = sameTarget && data && reviewed && !citationProblem && !needsRead && canRetry(operation, data, permissions, userId);
   const retry = visible && missing;
 
   async function verify() {
@@ -118,6 +119,7 @@ function AuthorizedReview({ authority, proposalId, organizationId, scope, userId
         setCheck("failed");
         return;
       }
+      setCitationProblem(undefined);
       if (!receipt.found && current.data.revision === operation.request.input.expected_revision) {
         setCheck({missingIn:scope});
         return;
@@ -196,6 +198,8 @@ function AuthorizedReview({ authority, proposalId, organizationId, scope, userId
     <Button variant="outline" className="mt-3" disabled={pending || query.isFetching} onClick={reread}>重新读取当前状态</Button>
     {query.isPending || query.fetchStatus !== "idle" ? <ConsoleState kind="loading" title="正在读取提案详情">重新校验访问权限和当前修订。</ConsoleState>
       : query.isError ? <ReviewError error={query.error} recover={reread} content />
+      : citationProblem ? citationProblem.error ? <ReviewError error={citationProblem.error} content /> :
+        <p role="status">提案修订已变化，请重新读取当前状态。</p>
       : conflict || needsRead && !uncertain ? <ReviewError error={writeError} recover={reread} />
       : needsRead ? null
       : data ? <>
@@ -203,8 +207,17 @@ function AuthorizedReview({ authority, proposalId, organizationId, scope, userId
         {writeError && !uncertain ? <ReviewError error={writeError} content={data.policy==="product-content-review-v1"} /> : null}
         {!uncertain ? <TitleReviewControls key={`${data.revision}:${read}`} copyDraft={copyDraft} proposal={data} roles={roles} permissions={permissions} userId={userId} pending={pending || interactionLocked} decide={decide} apply={apply} /> : null}
         <TitleReviewDetail key={JSON.stringify([scope,proposalId,data.revision])} proposal={data} readCitations={async signal => {
-          const fresh = await fetchProductTitleProposal({ userId, organizationId, proposalId, signal });
-          return fresh.revision === data.revision && (!acceptsProposal || acceptsProposal(fresh)) ? fresh.knowledge : undefined;
+          try {
+            const fresh = await fetchProductTitleProposal({ userId, organizationId, proposalId, signal });
+            if (signal.aborted || !mounted.current || latestScope.current !== scope) return;
+            if (sameReviewVersion(data, fresh) && (!acceptsProposal || acceptsProposal(fresh))) return fresh.knowledge;
+            setCitationProblem({});
+          } catch (error) {
+            if (signal.aborted || !mounted.current || latestScope.current !== scope) return;
+            if (inaccessible(error)) discard();
+            if (denied(error)) { setAccessError(error); onDenied(error); }
+            else setCitationProblem({error});
+          }
         }} />
         {titleReportAvailable && !pending && !uncertain && !interactionLocked && !writeError &&
           data.policy==="title-review-v1" && data.owner===userId &&

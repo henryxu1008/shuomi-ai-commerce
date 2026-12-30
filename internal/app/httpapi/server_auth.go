@@ -268,6 +268,8 @@ func writeWorkbenchContextError(c *gin.Context, err error) {
 	code := "DEPENDENCY_UNAVAILABLE"
 	message := "Workbench authorization is temporarily unavailable"
 	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		status, code, message = http.StatusGatewayTimeout, "DEADLINE_EXCEEDED", "Request deadline exceeded"
 	case errors.Is(err, workbenchcontext.ErrAuthenticationRequired):
 		status = http.StatusUnauthorized
 		code = "AUTHENTICATION_REQUIRED"

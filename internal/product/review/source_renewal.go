@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
 )
 
@@ -19,6 +20,9 @@ var errTransactionProofExpired = errors.New("transaction source proof elapsed")
 // an explicit pre-write authorization site can request a new attempt. A store,
 // publisher or composite error with the same public cause is never replayed.
 var ErrAccessUnavailable = fmt.Errorf("%w: access lookup failed", ErrUnavailable)
+
+// ErrAccessCheckFailed is a known failed lookup without a retry signal.
+var ErrAccessCheckFailed = fmt.Errorf("%w: access check failed", ErrUnavailable)
 var errRecheckAccess = fmt.Errorf("%w: before write", ErrAccessUnavailable)
 
 func roleReadError(ctx context.Context, err error) error {
@@ -26,8 +30,6 @@ func roleReadError(ctx context.Context, err error) error {
 		return ctx.Err()
 	}
 	switch err {
-	case authz.ErrRolePolicyReadFailed:
-		return errRecheckAccess
 	case context.Canceled, context.DeadlineExceeded:
 		return err
 	default:
@@ -46,10 +48,21 @@ func renewableRead(err error) bool {
 	return err == errTransactionProofExpired || err == errRecheckAccess
 }
 
+type renewalKey struct{}
+
+// WithRenewalBudget shares one renewal across reads and writes in one
+// request, including parallel or nested calls. It never carries grants.
+func WithRenewalBudget(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(renewalKey{}).(*atomic.Bool); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, renewalKey{}, new(atomic.Bool))
+}
+
 // The entire attempt (including Store.Run and the execution gate) must unwind
 // before any fresh live authorization. Both attempts share the same deadline.
 func withSourceRenewal[T any](ctx context.Context, attempt func(context.Context) (T, error)) (T, error) {
-	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	ctx, cancel := context.WithTimeout(WithRenewalBudget(ctx), Timeout)
 	defer cancel()
 	result, err := attempt(ctx)
 	if !renewableRead(err) {
@@ -65,6 +78,13 @@ func withSourceRenewal[T any](ctx context.Context, attempt func(context.Context)
 	}
 	if !ok || !time.Now().Before(identity.TokenExpiresAt) {
 		return zero, ErrForbidden
+	}
+	used := ctx.Value(renewalKey{}).(*atomic.Bool)
+	if !used.CompareAndSwap(false, true) {
+		if err == errRecheckAccess {
+			return zero, ErrAccessUnavailable
+		}
+		return zero, ErrUnavailable
 	}
 	result, err = attempt(sourcing.RequireSameReadRoles(ctx))
 	if renewableRead(err) && ctx.Err() != nil {

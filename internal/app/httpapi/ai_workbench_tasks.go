@@ -630,7 +630,9 @@ func (a *aiWorkbenchApplication) getTask(c *gin.Context, ctx context.Context, sc
 		writeAIWorkbenchError(c, err)
 		return
 	}
-	view, err := a.taskView(ctx, scope, task, true)
+	// List projections may omit details. A content detail read must not
+	// turn a failed permission lookup into a missing task or hidden history.
+	view, err := a.taskViewWithProjection(ctx, scope, task, true, nil, task.Kind == aiworkbench.ContentTaskKind)
 	if err != nil {
 		writeAIWorkbenchError(c, err)
 		return
@@ -818,11 +820,11 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 			if errors.Is(actionErr, aiworkbench.ErrRevisionMismatch) || errors.Is(actionErr, agent.ErrConflict) || errors.Is(actionErr, errRetiredSellingPointsPlan) {
 				failureCode = "REVISION_MISMATCH"
 				actionErr = aiworkbench.ErrRevisionMismatch
-			} else {
-				// A second authorization can fail inside Runtime after the
-				// Workbench gate. Keep first response and durable replay aligned.
+			} else if input.Action != aiworkbench.TaskActionReview || (actionErr != context.Canceled && actionErr != context.DeadlineExceeded) {
 				actionErr = aiworkbench.ErrUnavailable
 			}
+			// Before the Review owner is reached a known deadline can be
+			// reported directly. The receipt retains the existing failure class.
 			code = []string{failureCode}
 		}
 	}
