@@ -550,7 +550,7 @@ test("runs admission guard tests when policy files change", () => {
   assert.match(admissionJob, /name: Development Admission Policy Tests/);
   assert.match(
     admissionJob,
-    /run: node --test \.github\/scripts\/pr-scope-guard\.test\.cjs/,
+    /run: node \.github\/scripts\/isolated-node\.cjs admission\s*$/m,
   );
   assert.match(
     notifyJob,

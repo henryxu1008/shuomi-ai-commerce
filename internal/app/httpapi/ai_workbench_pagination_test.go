@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 )
 
@@ -24,19 +25,38 @@ func TestConversationHistoryPagesStayReadableWithinWireLimit(t *testing.T) {
 	store, err := workstore.New(f.owner)
 	require.NoError(t, err)
 	scope := aiworkbench.Scope{OrganizationID: "B", ActorID: "operator"}
-	conversation, _, err := store.Create(context.Background(), scope, uuid.NewString(), aiworkbench.CreateInput{})
+	const member = "member-B-operator"
+	ctx := authidentity.WithAuthenticatedIdentity(t.Context(), authidentity.AuthenticatedIdentity{
+		TenantID: scope.OrganizationID, EffectiveOrganizationID: scope.OrganizationID, UserID: scope.ActorID,
+		EffectiveMemberID: member, TokenExpiresAt: time.Now().Add(time.Hour),
+	})
+	general := aiworkbench.BusinessScope{Version: aiworkbench.BusinessScopeVersion, Kind: "general"}
+	conversation, _, err := store.CreateScoped(ctx, scope, uuid.NewString(), aiworkbench.CreateInput{
+		Selection: &aiworkbench.ScopeSelection{Kind: "general"}, MemberID: member,
+	}, &general, nil)
 	require.NoError(t, err)
-	for sequence := 1; sequence <= 17; sequence++ {
-		require.NoError(t, f.owner.Exec(`INSERT INTO ai_workbench.messages
-			(id, organization_id, owner_user_id, conversation_id, sequence, author_kind, content, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, uuid.NewString(), scope.OrganizationID, scope.ActorID,
-			conversation.ID, sequence, "ASSISTANT", strings.Repeat("A", 16<<10), time.Now().UTC()).Error)
+	// An assistant message without a command receipt is intentionally hidden.
+	// Build complete ordinary turns with the store, without calling a provider.
+	const turns = 17
+	reply := strings.Repeat("A", 16<<10)
+	for turn := range turns {
+		key := uuid.NewString()
+		input := aiworkbench.MessageInput{Content: "prompt " + strconv.Itoa(turn), PlainReply: aiworkbench.PlainReplyVersion}
+		_, _, err := store.AppendUser(ctx, scope, conversation.ID, key, input, func(history []aiworkbench.Message, _ string) (aiworkbench.PreparedPlan, error) {
+			return aiworkbench.PreparedPlan{
+				MemberID: member, InputHash: strings.Repeat("a", 64), ModelProfile: []byte(`{"profile_id":"synthetic-history"}`),
+				Deadline: time.Now().Add(time.Minute), HistoryStartSequence: history[0].Sequence,
+				FrozenScope: &aiworkbench.FrozenScope{Owner: scope, ConversationID: conversation.ID, MemberID: member, Scope: general},
+			}, nil
+		})
+		require.NoError(t, err)
+		_, _, err = store.CompletePlan(ctx, scope, key, aiworkbench.PlanTerminal{Mode: aiworkbench.PlanClarify, AssistantText: reply})
+		require.NoError(t, err)
 	}
-	require.NoError(t, f.owner.Exec(`UPDATE ai_workbench.conversations SET next_sequence = 18 WHERE id = ?`, conversation.ID).Error)
 
 	seen := map[uint64]bool{}
 	before := ""
-	for pageNumber := 0; pageNumber < 17; pageNumber++ {
+	for pageNumber := 0; pageNumber < 2*turns; pageNumber++ {
 		path := "/conversation?limit=50"
 		if before != "" {
 			path += "&before=" + before
@@ -45,7 +65,7 @@ func TestConversationHistoryPagesStayReadableWithinWireLimit(t *testing.T) {
 		c, _ := gin.CreateTestContext(response)
 		c.Request = httptest.NewRequest(http.MethodGet, path, nil)
 		c.Params = gin.Params{{Key: "conversation_id", Value: conversation.ID}}
-		(&aiWorkbenchApplication{store: store}).getConversation(c, context.Background(), scope)
+		(&aiWorkbenchApplication{store: store}).getConversation(c, ctx, scope)
 		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 		require.LessOrEqual(t, response.Body.Len(), 256<<10)
 		var page struct {
@@ -56,10 +76,17 @@ func TestConversationHistoryPagesStayReadableWithinWireLimit(t *testing.T) {
 		require.NotEmpty(t, page.Messages)
 		for _, message := range page.Messages {
 			require.False(t, seen[message.Sequence], "message repeated across page cursor")
-			require.Len(t, message.Content, 16<<10)
+			if message.Sequence%2 == 0 {
+				require.Equal(t, aiworkbench.AuthorAssistant, message.Author)
+				require.Equal(t, reply, message.Content)
+			} else {
+				require.Equal(t, aiworkbench.AuthorUser, message.Author)
+				require.Equal(t, "prompt "+strconv.FormatUint(message.Sequence/2, 10), message.Content)
+			}
 			seen[message.Sequence] = true
 		}
 		if page.Before == "" {
+			require.Positive(t, pageNumber, "17 full-size replies must span pages")
 			break
 		}
 		cursor, err := strconv.ParseUint(page.Before, 10, 64)
@@ -67,7 +94,7 @@ func TestConversationHistoryPagesStayReadableWithinWireLimit(t *testing.T) {
 		require.Equal(t, page.Messages[0].Sequence, cursor, "cursor must include every omitted older message")
 		before = page.Before
 	}
-	require.Len(t, seen, 17)
+	require.Len(t, seen, 2*turns)
 }
 
 func TestConversationHistorySingleCursorReadsOriginalUserMessage(t *testing.T) {

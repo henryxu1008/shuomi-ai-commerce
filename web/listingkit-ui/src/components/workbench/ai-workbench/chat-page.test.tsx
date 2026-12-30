@@ -18,7 +18,7 @@ import { stageProjectPlanGeneration } from "./chat-project-planning";
 const fixture = vi.hoisted(() => ({
   request: vi.fn(), skillRequest:vi.fn(), projectRequest: vi.fn(), templates:vi.fn(), knowledge:vi.fn(), connection:vi.fn(), push: vi.fn(), search: new URLSearchParams(),
   context: { user: { id: "user-a" }, effectiveMemberId:"member-a", effectiveOrganization: { id: "org-a", capabilities: { "workbench.chat.use": true } }, roles: ["listingkit_operator"], permissions: ["product_sourcing.write","local_agent.write","listingkit.image_agent.read","listingkit.image_agent.write","workbench.agent.read","workbench.agent.use","workbench.chat.read","workbench.chat.use","workbench.task.read","workbench.knowledge.read","workbench.store.read","workbench.store.create","workbench.store.update","workbench.store.lifecycle","workbench.source_account.read","workbench.source_account.manage","workbench.organization_member.read","workbench.commercial.read"],
-    projectCenterAvailable:false, marketResearchAvailable:false, aiWorkbenchChatTurnsReady:false, aiWorkbenchChatIntentReadiness:"UNAVAILABLE", aiWorkbenchStoreChoiceSelected:false, aiWorkbenchExecutionKind:undefined as "product.title.optimize"|"product.content.localize"|undefined,aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchAvailable: true, aiWorkbenchGeneralComposeAvailable:false, aiWorkbenchCommerceRouteState:undefined as "SELECTED"|"UNSELECTED"|"UNAVAILABLE"|undefined, aiWorkbenchPlanningReadiness: "AVAILABLE", aiWorkbenchStoreRouteReadiness:"AVAILABLE", aiWorkbenchTitleReadiness: "AVAILABLE", isLoading: false, isSwitching: false, selectionRequired: false, error: null, blockingError: null },
+    projectCenterAvailable:false, marketResearchAvailable:false, aiWorkbenchChatTurnsReady:false, aiWorkbenchChatIntentReadiness:"UNAVAILABLE", aiWorkbenchStoreChoiceSelected:false, aiWorkbenchExecutionKind:undefined as "product.title.optimize"|"product.content.localize"|undefined,aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchAvailable: true, imageDeliveryTasksAvailable:false, aiWorkbenchGeneralComposeAvailable:false, aiWorkbenchCommerceRouteState:undefined as "SELECTED"|"UNSELECTED"|"UNAVAILABLE"|undefined, aiWorkbenchPlanningReadiness: "AVAILABLE", aiWorkbenchStoreRouteReadiness:"AVAILABLE", aiWorkbenchTitleReadiness: "AVAILABLE", isLoading: false, isSwitching: false, selectionRequired: false, error: null, blockingError: null },
 }));
 vi.mock("@/lib/api/ai-workbench", async original => ({ ...await original<typeof import("@/lib/api/ai-workbench")>(), requestAIWorkbench: fixture.request }));
 vi.mock("@/lib/api/skill", async original=>({...await original<object>(),skillRequest:fixture.skillRequest}));
@@ -4206,7 +4206,7 @@ it.each(["exact", "pair", "wrong version", "wrong publication", "wrong actor", "
   }
 );
 
-it.each(["resume","stale","publication","no access","other origin","other task","other member","read only","duplicate","archived","direct","both","late"])(
+it.each(["resume","stale","publication","no access","other origin","other task","other member","other role","other permission","workbench disabled","images enabled","read only","duplicate","archived","direct","both","late"])(
   "handles a one-time title revision from a task (%s)",async scenario=>{
     const {requestContentReturn,contentReturnKey}=await import("./content-return");
     fixture.context.aiWorkbenchExecutionKind="product.content.localize";
@@ -4215,7 +4215,10 @@ it.each(["resume","stale","publication","no access","other origin","other task",
     const messageId="22222222-2222-4222-8222-222222222222";
     const user={userId:"user-a",organizationId:"org-a"};
     if(scenario==="direct")fixture.context.aiWorkbenchPlanningReadiness="UNAVAILABLE";
-    const access=JSON.stringify([scenario==="other member"?"old":fixture.context.effectiveMemberId,fixture.context.roles,fixture.context.permissions]);
+    const access=JSON.stringify([scenario==="other member"?"old":fixture.context.effectiveMemberId,
+      scenario==="other role"?["another-role"]:fixture.context.roles,
+      scenario==="other permission"?["workbench.task.read"]:fixture.context.permissions,
+      scenario!=="workbench disabled",scenario==="images enabled"]);
     if(scenario!=="read only")requestContentReturn(contentReturnKey(user,access,conversationId,messageId,2,taskId));
     fixture.search=new URLSearchParams({sourceMessage:messageId,beforeSource:"2",resumeTitle:taskId});
     if(scenario==="duplicate")fixture.search.append("resumeTitle",taskId);
@@ -4279,7 +4282,7 @@ it.each(["origin first","manual first","original product last"])(
     const taskId="33333333-3333-4333-8333-333333333333";
     const messageId="22222222-2222-4222-8222-222222222222";
     const newer="44444444-4444-4444-8444-444444444444";
-    const access=JSON.stringify([fixture.context.effectiveMemberId,fixture.context.roles,fixture.context.permissions]);
+    const access=JSON.stringify([fixture.context.effectiveMemberId,fixture.context.roles,fixture.context.permissions,true,false]);
     requestContentReturn(contentReturnKey({userId:"user-a",organizationId:"org-a"},access,conversationId,messageId,2,taskId));
     fixture.search=new URLSearchParams({sourceMessage:messageId,beforeSource:"2",resumeTitle:taskId});
     const scoped={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
@@ -4344,7 +4347,7 @@ it.each(["applied","newer","other publication","other item","no receipt","other 
     const taskId="33333333-3333-4333-8333-333333333333";
     const messageId="22222222-2222-4222-8222-222222222222";
     const scope={userId:"user-a",organizationId:"org-a"};
-    const access=JSON.stringify([fixture.context.effectiveMemberId,fixture.context.roles,fixture.context.permissions]);
+    const access=JSON.stringify([fixture.context.effectiveMemberId,fixture.context.roles,fixture.context.permissions,true,false]);
     const pending=scenario==="pending link";
     requestContentReturn(contentReturnKey(scope,access,conversationId,messageId,2,taskId,!pending));
     fixture.search=new URLSearchParams({sourceMessage:messageId,beforeSource:"2",[pending?"resumeTitle":"resumeAppliedContent"]:taskId});
@@ -4411,7 +4414,7 @@ it.each([
   if(route!=="planned"&&!losesRoute)fixture.context.aiWorkbenchPlanningReadiness="UNAVAILABLE";
   if(name!=="商品权限撤销")fixture.context.permissions.push("workbench.collection.read");
   const taskId="33333333-3333-4333-8333-333333333333",messageId="22222222-2222-4222-8222-222222222222";
-  const access=JSON.stringify([fixture.context.effectiveMemberId,fixture.context.roles,fixture.context.permissions]);
+  const access=JSON.stringify([fixture.context.effectiveMemberId,fixture.context.roles,fixture.context.permissions,true,false]);
   requestContentReturn(contentReturnKey({userId:"user-a",organizationId:"org-a"},access,conversationId,messageId,2,taskId,true));
   fixture.search=new URLSearchParams({sourceMessage:messageId,beforeSource:"2",resumeAppliedContent:taskId});
   const original={kind:"own_product",id:operationId,catalogVersion:"1",publicationId:"original"};

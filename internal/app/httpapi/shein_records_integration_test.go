@@ -50,23 +50,38 @@ func (g *recordGrants) Load(_ context.Context, source workbenchcontext.GrantSour
 	if source != workbenchcontext.GrantLive && source != workbenchcontext.GrantReadCached {
 		return workbenchcontext.GrantResult{}, fmt.Errorf("unexpected grant source")
 	}
-	roles := []string{"listingkit_operator"}
-	switch request.Subject {
-	case "viewer":
-		roles = []string{"listingkit_viewer"}
-	case "admin":
-		roles = []string{"listingkit_admin"}
-	case "readonly":
-		roles = []string{"admin"}
-	case "store":
-		roles = []string{"listingkit_viewer"}
-	}
-	grants := []authidentity.OrganizationGrant{{OrganizationID: "200", ProjectID: "project", Roles: roles}}
-	if request.Subject == "no-grant" || g.revoked.Load() {
+	grants := recordSubjectGrants(request.Subject)
+	if g.revoked.Load() {
 		grants = nil
 	}
 	return workbenchcontext.GrantResult{Source: source, Grants: grants}, nil
 }
+
+// "operator" identifies the original synthetic owner. The scoped HTTP
+// authorizer filters listingkit_operator, so only explicit writers receive
+// the enterprise role that permits the Listing POST.
+func recordSubjectGrants(subject string) []authidentity.OrganizationGrant {
+	org := "200"
+	var role string
+	switch subject {
+	case "operator", "other-writer", "admin":
+		role = "listingkit_admin"
+	case "foreign-admin":
+		org, role = "100", "listingkit_admin"
+	case "readonly":
+		role = "admin"
+	case "other":
+		role = "listingkit_operator"
+	case "viewer":
+		role = "listingkit_viewer"
+	case "store":
+		role = "store_viewer"
+	default:
+		return nil
+	}
+	return []authidentity.OrganizationGrant{{OrganizationID: org, ProjectID: "project", Roles: []string{role}}}
+}
+
 func (*recordGrants) Invalidate(string, string) {}
 
 type recordVerifier struct{}
@@ -220,6 +235,11 @@ func recordPostForOrganization(t *testing.T, server *httptest.Server, subject, k
 
 func recordGet(t *testing.T, server *httptest.Server, subject, rawQuery string) (int, []byte) {
 	t.Helper()
+	return recordGetForOrganization(t, server, subject, "200", rawQuery)
+}
+
+func recordGetForOrganization(t *testing.T, server *httptest.Server, subject, organization, rawQuery string) (int, []byte) {
+	t.Helper()
 	path := server.URL + "/api/listing/shein-records"
 	if rawQuery != "" {
 		path += "?" + rawQuery
@@ -229,7 +249,7 @@ func recordGet(t *testing.T, server *httptest.Server, subject, rawQuery string) 
 	if subject != "" {
 		req.Header.Set("Authorization", "Bearer "+subject)
 	}
-	req.Header.Set("X-Requested-Organization-ID", "200")
+	req.Header.Set("X-Requested-Organization-ID", organization)
 	req.Header.Set("X-Tenant-ID", "forged")
 	req.Header.Set("X-User-ID", "forged")
 	response, err := server.Client().Do(req)
@@ -361,6 +381,7 @@ func TestSheinRecordHTTPNegativeInputs(t *testing.T) {
 		status           int
 	}{
 		{"no identity", "", recordBody, 401}, {"no grant", "no-grant", recordBody, 403}, {"viewer", "viewer", recordBody, 403}, {"read only", "readonly", recordBody, 403},
+		{"filtered operator", "other", recordBody, 403},
 		{"wrong org", "operator", strings.Replace(recordBody, "product\"", "foreign\"", 1), 404},
 		{"missing exact store", "operator", strings.Replace(recordBody, recordStoreID, "22222222-2222-4222-8222-222222222222", 1), 404},
 		{"missing version", "operator", strings.Replace(recordBody, `"snapshot_version":1`, `"snapshot_version":99`, 1), 404},
@@ -525,7 +546,7 @@ func TestSheinRecordConcurrentAndConflictingHTTP(t *testing.T) {
 	require.Equal(t, 409, status)
 	status, _ = recordPost(t, first, "operator", "concurrent", strings.Replace(recordBody, `"save_draft"`, `"publish"`, 1))
 	require.Equal(t, 409, status)
-	status, _ = recordPost(t, first, "other", "concurrent", recordBody)
+	status, _ = recordPost(t, first, "other-writer", "concurrent", recordBody)
 	require.Equal(t, 409, status)
 
 	var count int64

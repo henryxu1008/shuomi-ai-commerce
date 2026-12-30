@@ -477,9 +477,9 @@ INSERT INTO supply_market_records VALUES ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 		require.NoError(t, lock.Error)
 		defer lock.Rollback()
 		require.NoError(t, lock.Exec("SELECT pg_advisory_xact_lock(hashtextextended(current_database()||':source-acquisition-init',0))").Error)
-		short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-		defer cancel()
-		require.Error(t, EnableListing(short, f.manifest, f.database))
+		require.Error(t, cancelBlockedProductCall(t, ctx, lock, "advisory", func(probe context.Context) error {
+			return EnableListing(probe, f.manifest, f.database)
+		}))
 		require.Equal(t, before, listingFeatureSnapshot(t, f.owner, f.baseTables))
 	})
 }

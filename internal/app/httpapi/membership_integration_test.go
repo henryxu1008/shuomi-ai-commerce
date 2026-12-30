@@ -19,6 +19,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	invitationmail "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/mail"
 	memberstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/organization/membership"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/organization/membership"
 	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
 
@@ -31,6 +32,7 @@ import (
 type membershipFixture struct {
 	mu                                                sync.Mutex
 	provider, application                             *httptest.Server
+	viewerRole, operatorRole                          string
 	roles                                             map[string]string
 	users                                             map[string]map[string]any
 	changed                                           int
@@ -48,6 +50,7 @@ func newMembershipFixture(t *testing.T) *membershipFixture {
 	tx, err := sqlDB.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	require.NoError(t, memberstore.InstallSchemaTx(ctx, tx))
+	require.NoError(t, memberstore.InstallRoleSlotsTx(ctx, tx, "project", "B"))
 	require.NoError(t, tx.Commit())
 	require.NoError(t, owner.Exec(`REVOKE CREATE,TEMPORARY ON DATABASE issue347 FROM PUBLIC; REVOKE CREATE ON SCHEMA public FROM PUBLIC; REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC`).Error)
 	pools := map[string]*gorm.DB{}
@@ -55,7 +58,14 @@ func newMembershipFixture(t *testing.T) *membershipFixture {
 		require.NoError(t, owner.Exec(`CREATE ROLE `+role+` LOGIN PASSWORD 'membership-fixture-password'; GRANT CONNECT ON DATABASE issue347 TO `+role+`; GRANT USAGE ON SCHEMA public TO `+role).Error)
 		allowed := run1AllowedPrivileges[role]
 		if role == "organization_membership_runtime" {
-			allowed = map[string][]string{"organization_member_operations": {"SELECT", "INSERT", "UPDATE"}, "organization_member_invitations": {"SELECT", "INSERT", "UPDATE"}, "organization_member_audit_events": {"SELECT", "INSERT"}}
+			allowed = map[string][]string{
+				"organization_member_operations":   {"SELECT", "INSERT", "UPDATE"},
+				"organization_member_invitations":  {"SELECT", "INSERT", "UPDATE"},
+				"organization_member_audit_events": {"SELECT", "INSERT"},
+				"organization_role_slots":          {"SELECT"},
+				"organization_roles":               {"SELECT", "INSERT", "UPDATE"},
+				"organization_role_mutations":      {"SELECT", "INSERT"},
+			}
 		}
 		for table, privileges := range allowed {
 			require.NoError(t, owner.Exec(`GRANT `+strings.Join(privileges, ",")+` ON public.`+table+` TO `+role).Error)
@@ -74,7 +84,18 @@ func newMembershipFixture(t *testing.T) *membershipFixture {
 		pools[role] = pool
 		t.Cleanup(func() { require.NoError(t, platformdatabase.Close(pool)) })
 	}
-	fixture := &membershipFixture{roles: map[string]string{"member": "listingkit_viewer"}, users: map[string]map[string]any{}}
+	// Only the owner provisions role slots. Use the restricted runtime to
+	// create two distinct assignable roles with member read access only.
+	store, err := memberstore.NewRepository(ctx, pools["organization_membership_runtime"], "project")
+	require.NoError(t, err)
+	scope := membership.OperationScope{ProjectID: "project", OrganizationID: "B", ActorID: "admin"}
+	createRole := func(name string) string {
+		role, err := store.MutateRole(ctx, scope, uuid.NewString(), membership.RoleMutation{Name: name, Modules: []string{"members"}})
+		require.NoError(t, err)
+		return role.ID
+	}
+	fixture := &membershipFixture{viewerRole: createRole("Viewer"), operatorRole: createRole("Operator"), users: map[string]map[string]any{}}
+	fixture.roles = map[string]string{"member": fixture.viewerRole}
 	fixture.provider = httptest.NewServer(httpfixture.AfterUpload(fixture.handleProvider))
 	t.Cleanup(fixture.provider.Close)
 	cfg := &config.Config{Workbench: config.WorkbenchConfig{Enabled: true}, ListingKit: config.ListingKitConfig{Zitadel: config.ListingKitZitadelConfig{IssuerURL: fixture.provider.URL, AuthorizationAPIURL: fixture.provider.URL, ClientID: "membership-fixture", ClientSecret: "synthetic-client-secret", ProjectID: "project"}}}
@@ -140,9 +161,12 @@ func (f *membershipFixture) handleProvider(w http.ResponseWriter, r *http.Reques
 	if r.URL.Path == "/zitadel.authorization.v2.AuthorizationService/ListAuthorizations" {
 		rows := []any{}
 		if token != "directory-read-sentinel" {
-			role := map[string]string{"viewer": "listingkit_viewer", "operator": "listingkit_operator", "admin": "listingkit_admin", "other-admin": "listingkit_admin"}[token]
+			role := map[string]string{"viewer": f.viewerRole, "operator": f.operatorRole, "admin": "listingkit_admin", "other-admin": "listingkit_admin"}[token]
 			if !f.revoked && role != "" {
 				for _, org := range []string{"B", "C"} {
+					if org != "B" && role != "listingkit_admin" {
+						continue
+					}
 					rows = append(rows, map[string]any{"id": "actor-grant-" + org, "project": map[string]string{"id": "project"}, "organization": map[string]string{"id": org, "name": "Enterprise " + org}, "user": map[string]string{"id": token}, "state": "STATE_ACTIVE", "roles": []any{map[string]string{"key": role}}})
 				}
 			}
@@ -177,7 +201,7 @@ func (f *membershipFixture) handleProvider(w http.ResponseWriter, r *http.Reques
 					rows = append(rows, map[string]any{"id": "actor-grant-" + org, "project": map[string]string{"id": "project"}, "organization": map[string]string{"id": org}, "user": map[string]string{"id": subject}, "state": "STATE_ACTIVE", "roles": []any{map[string]string{"key": "listingkit_admin"}}})
 				}
 				for user, role := range f.roles {
-					if subject != "" && subject != user || user == "recipient" && org != "B" {
+					if org != "B" || subject != "" && subject != user {
 						continue
 					}
 					id := "grant-" + user
@@ -252,13 +276,13 @@ func TestMembershipPendingRecoveryKeepsUnknownAndAllowsOtherTargets(t *testing.T
 	f.loseUpdate = true
 	f.mu.Unlock()
 	key := uuid.NewString()
-	status, original := f.request(t, "POST", "/api/v1/account/members/grant-member/role", "admin", "B", key, map[string]any{"role": "listingkit_operator", "expectedVersion": version})
+	status, original := f.request(t, "POST", "/api/v1/account/members/grant-member/role", "admin", "B", key, map[string]any{"role": f.operatorRole, "expectedVersion": version})
 	require.Equal(t, 200, status, original)
 	require.Equal(t, "unknown", original["status"])
 	status, listing := f.request(t, "GET", "/api/v1/account/member-operations?limit=1", "admin", "B", "", nil)
 	require.Equal(t, 200, status, listing)
 	require.Len(t, listing["items"], 1)
-	status, created := f.request(t, "POST", "/api/v1/account/member-invitations", "admin", "B", uuid.NewString(), map[string]any{"email": "recipient@example.test", "role": "listingkit_viewer"})
+	status, created := f.request(t, "POST", "/api/v1/account/member-invitations", "admin", "B", uuid.NewString(), map[string]any{"email": "recipient@example.test", "role": f.viewerRole})
 	require.Equal(t, 200, status, created)
 	status, reread := f.request(t, "GET", "/api/v1/account/member-operations/"+key, "admin", "B", "", nil)
 	require.Equal(t, 200, status, reread)
@@ -313,7 +337,7 @@ func TestMembershipMountedPostgresProviderChain(t *testing.T) {
 	require.Equal(t, 200, status, detail)
 	version := detail["items"].([]any)[0].(map[string]any)["observedVersion"]
 	key := uuid.NewString()
-	payload := map[string]any{"role": "listingkit_operator", "expectedVersion": version}
+	payload := map[string]any{"role": f.operatorRole, "expectedVersion": version}
 	status, result := f.request(t, "POST", "/api/v1/account/members/grant-member/role", "viewer", "B", key, payload)
 	require.Equal(t, 403, status, result)
 	status, result = f.request(t, "POST", "/api/v1/account/members/grant-member/role", "admin", "B", key, payload)
@@ -329,7 +353,7 @@ func TestMembershipMountedPostgresProviderChain(t *testing.T) {
 	require.Equal(t, 200, status, detail)
 	version = detail["items"].([]any)[0].(map[string]any)["observedVersion"]
 	key = uuid.NewString()
-	payload = map[string]any{"role": "listingkit_viewer", "expectedVersion": version}
+	payload = map[string]any{"role": f.viewerRole, "expectedVersion": version}
 	status, result = f.request(t, "POST", "/api/v1/account/members/grant-member/role", "admin", "B", key, payload)
 	require.Equal(t, 200, status, result)
 	require.Equal(t, "unknown", result["status"])
@@ -347,7 +371,7 @@ func TestMembershipMountedPostgresProviderChain(t *testing.T) {
 func TestMembershipMountedInviteRemoveAndScopedReceipts(t *testing.T) {
 	f := newMembershipFixture(t)
 	key := uuid.NewString()
-	input := map[string]any{"email": "recipient@example.test", "role": "listingkit_viewer"}
+	input := map[string]any{"email": "recipient@example.test", "role": f.viewerRole}
 	status, _ := f.request(t, "POST", "/api/v1/account/members/invitations", "admin", "B", key, input)
 	require.Equal(t, 404, status)
 	status, result := f.request(t, "POST", "/api/v1/account/member-invitations", "admin", "B", key, input)

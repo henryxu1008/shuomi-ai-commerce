@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
-	"net"
 	"net/http"
 	"net/url"
 
@@ -32,12 +30,8 @@ func sheinDiagnosticRoutes(service *record.DiagnosticService) []httproute.Descri
 func readSheinDiagnostic(c *gin.Context, service *record.DiagnosticService) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), record.Timeout)
 	defer cancel()
-	// Read at most one byte even for chunked/unknown-length bodies. The actual
-	// application ReadTimeout bounds a peer that never completes its body.
-	body, err := io.ReadAll(io.LimitReader(c.Request.Body, 1))
-	var transport net.Error
-	if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || (errors.As(err, &transport) && transport.Timeout()) {
-		writeSheinDiagnosticError(c, context.DeadlineExceeded)
+	if err := validateSheinRecordGETBody(ctx, c); err != nil {
+		writeSheinDiagnosticError(c, err)
 		return
 	}
 	id := c.Param("record_id")
@@ -47,7 +41,7 @@ func readSheinDiagnostic(c *gin.Context, service *record.DiagnosticService) {
 		return
 	}
 	query, queryErr := url.ParseQuery(c.Request.URL.RawQuery)
-	if err != nil || len(body) != 0 || idErr != nil || len(id) != 36 || len(c.Request.URL.RawQuery) > maxDiagnosticQueryBytes || queryErr != nil {
+	if idErr != nil || len(id) != 36 || queryErr != nil {
 		c.JSON(400, gin.H{"error": "invalid_request"})
 		return
 	}

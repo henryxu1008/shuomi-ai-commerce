@@ -3,7 +3,6 @@ package automaticfxruntime
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -41,12 +40,10 @@ func (l realPrepareLost) ScheduleClient() client.ScheduleClient {
 }
 
 func TestIsolatedLostPrepareAcknowledgementNeedsReadOnlyVerification(t *testing.T) {
-	if os.Getenv("FX_PREPARED_ISOLATED") != "1" {
-		t.Skip("requires dedicated isolated Temporal")
-	}
+	addr := preparedTemporalAddress(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	c, err := client.Dial(client.Options{HostPort: "127.0.0.1:7233", Namespace: "default"})
+	c, err := client.Dial(client.Options{HostPort: addr, Namespace: "default"})
 	require.NoError(t, err)
 	defer c.Close()
 	err = PrepareFresh(ctx, realPrepareLost{c}, "default")
@@ -68,12 +65,10 @@ func (l realUpdateLost) UpdateSchedule(ctx context.Context, req *servicepb.Updat
 }
 
 func TestIsolatedLostClaimAcknowledgementIsNotReplayed(t *testing.T) {
-	if os.Getenv("FX_PREPARED_ISOLATED") != "1" {
-		t.Skip("requires dedicated isolated Temporal")
-	}
+	addr := preparedTemporalAddress(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	c, err := client.Dial(client.Options{HostPort: "127.0.0.1:7233", Namespace: "default"})
+	c, err := client.Dial(client.Options{HostPort: addr, Namespace: "default"})
 	require.NoError(t, err)
 	defer c.Close()
 	require.NoError(t, PrepareFresh(ctx, c, "default"))
@@ -124,12 +119,10 @@ func (b *lostLateStep) initialTick(ctx context.Context) error {
 	return err
 }
 func exerciseIsolatedLostLateAcknowledgement(t *testing.T, stage string) {
-	if os.Getenv("FX_PREPARED_ISOLATED") != "1" {
-		t.Skip("requires dedicated isolated Temporal")
-	}
+	addr := preparedTemporalAddress(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	c, err := client.Dial(client.Options{HostPort: "127.0.0.1:7233", Namespace: "default"})
+	c, err := client.Dial(client.Options{HostPort: addr, Namespace: "default"})
 	require.NoError(t, err)
 	defer c.Close()
 	require.NoError(t, PrepareFresh(ctx, c, "default"))
@@ -179,12 +172,10 @@ func TestIsolatedLostInitialSignalAcknowledgementDoesNotRestart(t *testing.T) {
 }
 
 func TestIsolatedLostCoordinatorAcknowledgementDoesNotUnpauseOrRestart(t *testing.T) {
-	if os.Getenv("FX_PREPARED_ISOLATED") != "1" {
-		t.Skip("requires dedicated isolated Temporal")
-	}
+	addr := preparedTemporalAddress(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	c, err := client.Dial(client.Options{HostPort: "127.0.0.1:7233", Namespace: "default"})
+	c, err := client.Dial(client.Options{HostPort: addr, Namespace: "default"})
 	require.NoError(t, err)
 	defer c.Close()
 	require.NoError(t, PrepareFresh(ctx, c, "default"))
@@ -207,12 +198,10 @@ func TestIsolatedLostCoordinatorAcknowledgementDoesNotUnpauseOrRestart(t *testin
 }
 
 func TestIsolatedTemporalRejectsStaleScheduleToken(t *testing.T) {
-	if os.Getenv("FX_PREPARED_ISOLATED") != "1" {
-		t.Skip("requires dedicated isolated Temporal")
-	}
+	addr := preparedTemporalAddress(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	c, err := client.Dial(client.Options{HostPort: "127.0.0.1:7233", Namespace: "default"})
+	c, err := client.Dial(client.Options{HostPort: addr, Namespace: "default"})
 	require.NoError(t, err)
 	defer c.Close()
 	id := "cas-probe-" + uuid.NewString()
@@ -283,12 +272,10 @@ func (b *stopAfterUnpause) initialTick(ctx context.Context) error {
 }
 
 func TestIsolatedStopAfterUnpauseCannotReportStarted(t *testing.T) {
-	if os.Getenv("FX_PREPARED_ISOLATED") != "1" {
-		t.Skip("requires dedicated isolated Temporal")
-	}
+	addr := preparedTemporalAddress(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	c, err := client.Dial(client.Options{HostPort: "127.0.0.1:7233", Namespace: "default"})
+	c, err := client.Dial(client.Options{HostPort: addr, Namespace: "default"})
 	require.NoError(t, err)
 	defer c.Close()
 	w := worker.New(c, TaskQueue, worker.Options{})
@@ -302,12 +289,10 @@ func TestIsolatedStopAfterUnpauseCannotReportStarted(t *testing.T) {
 }
 
 func TestIsolatedStopBeforeUnpauseCannotReportStarted(t *testing.T) {
-	if os.Getenv("FX_PREPARED_ISOLATED") != "1" {
-		t.Skip("requires dedicated isolated Temporal")
-	}
+	addr := preparedTemporalAddress(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	c, err := client.Dial(client.Options{HostPort: "127.0.0.1:7233", Namespace: "default"})
+	c, err := client.Dial(client.Options{HostPort: addr, Namespace: "default"})
 	require.NoError(t, err)
 	defer c.Close()
 	w := worker.New(c, TaskQueue, worker.Options{})
@@ -321,12 +306,10 @@ func TestIsolatedStopBeforeUnpauseCannotReportStarted(t *testing.T) {
 }
 
 func TestIsolatedUniqueClaimReadback(t *testing.T) {
-	if os.Getenv("FX_PREPARED_ISOLATED") != "1" {
-		t.Skip("requires dedicated isolated Temporal")
-	}
+	addr := preparedTemporalAddress(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	c, err := client.Dial(client.Options{HostPort: "127.0.0.1:7233", Namespace: "default"})
+	c, err := client.Dial(client.Options{HostPort: addr, Namespace: "default"})
 	require.NoError(t, err)
 	defer c.Close()
 	id := "unique-cas-" + uuid.NewString()
@@ -382,12 +365,10 @@ func TestIsolatedUniqueClaimReadback(t *testing.T) {
 }
 
 func TestIsolatedSingleClaimCanBeConfirmed(t *testing.T) {
-	if os.Getenv("FX_PREPARED_ISOLATED") != "1" {
-		t.Skip("requires dedicated isolated Temporal")
-	}
+	addr := preparedTemporalAddress(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	c, err := client.Dial(client.Options{HostPort: "127.0.0.1:7233", Namespace: "default"})
+	c, err := client.Dial(client.Options{HostPort: addr, Namespace: "default"})
 	require.NoError(t, err)
 	defer c.Close()
 	id := "single-claim-" + uuid.NewString()
@@ -408,12 +389,10 @@ func TestIsolatedSingleClaimCanBeConfirmed(t *testing.T) {
 }
 
 func TestPreparedClaimIsAtomicInIsolatedTemporal(t *testing.T) {
-	if os.Getenv("FX_PREPARED_ISOLATED") != "1" {
-		t.Skip("requires dedicated isolated Temporal")
-	}
+	addr := preparedTemporalAddress(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	c, err := client.Dial(client.Options{HostPort: "127.0.0.1:7233", Namespace: "default"})
+	c, err := client.Dial(client.Options{HostPort: addr, Namespace: "default"})
 	require.NoError(t, err)
 	defer c.Close()
 	require.NoError(t, PrepareFresh(ctx, c, "default"))
@@ -441,12 +420,10 @@ func TestPreparedClaimIsAtomicInIsolatedTemporal(t *testing.T) {
 }
 
 func TestIsolatedConcurrentBootstrapNeverCreatesTwoCoordinators(t *testing.T) {
-	if os.Getenv("FX_PREPARED_ISOLATED") != "1" {
-		t.Skip("requires dedicated isolated Temporal")
-	}
+	addr := preparedTemporalAddress(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	c, err := client.Dial(client.Options{HostPort: "127.0.0.1:7233", Namespace: "default"})
+	c, err := client.Dial(client.Options{HostPort: addr, Namespace: "default"})
 	require.NoError(t, err)
 	defer c.Close()
 	require.NoError(t, PrepareFresh(ctx, c, "default"))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -34,11 +35,20 @@ type syntheticListingGoal struct {
 
 const syntheticGoalText = "把这款商品准备好并刊登到 Shopify"
 
+// The acquisition fixture connects to a loopback-only published port. PostgreSQL
+// sees its own private address when running on a container bridge.
+func checkGoalFixtureTarget(t *testing.T, target workstore.ChatTurnTarget) {
+	t.Helper()
+	require.Regexp(t, "^issue398_http_[a-f0-9]{32}$", target.Database)
+	address := net.ParseIP(target.Address)
+	require.True(t, address != nil && (address.IsLoopback() || address.IsPrivate()))
+}
+
 func installSyntheticGoal(t *testing.T, ctx context.Context, owner, runtime *gorm.DB) {
 	t.Helper()
 	var target workstore.ChatTurnTarget
 	require.NoError(t, owner.Raw("SELECT current_database() AS database, host(inet_server_addr()) AS address, inet_server_port() AS port").Scan(&target).Error)
-	require.Equal(t, "127.0.0.1", target.Address)
+	checkGoalFixtureTarget(t, target)
 	require.NoError(t, workstore.InstallMessageListingGoalSelections(ctx, owner, "ai_workbench_runtime", target))
 	require.NoError(t, workstore.VerifyMessageListingGoalSelections(ctx, runtime))
 }
@@ -170,33 +180,46 @@ func (f *titleToShopifyFixture) startSyntheticGoal(t *testing.T, a *aiWorkbenchA
 	}
 	require.True(t, seen)
 	// Read receipt and negative grants must never generate another answer or reveal the saved selection.
-	denied := func(code int) {
+	denied := func(server *httptest.Server, code int) {
 		t.Helper()
-		raw := titleListingHTTP(t, s, "GET", selection(id), "", nil, code)
+		raw := titleListingHTTP(t, server, "GET", selection(id), "", nil, code)
 		require.NotContains(t, string(raw), chosen["itemId"])
 		require.NotContains(t, string(raw), chosen["storeId"])
 	}
 	f.shop.readDenied.Store(true)
-	denied(404)
+	denied(s, 404)
 	f.shop.readDenied.Store(false)
 	f.snapshots.headUnknown.Store(true)
-	denied(409)
+	denied(s, 409)
 	f.snapshots.headUnknown.Store(false)
-	// Same actor and org, different current member: previous selection must not leak.
-	func() {
-		original := a.agent.resolver
-		a.agent.resolver = storeChoiceApprovalResolver(func(ctx context.Context, policy httproute.OrganizationAccessPolicy, in workbenchcontext.ResolveInput) (authidentity.AuthenticatedIdentity, error) {
-			i, e := original.Resolve(ctx, policy, in)
-			if e == nil {
-				i.EffectiveMemberID = "synthetic-replacement-member"
-			}
-			return i, e
-		})
-		defer func() { a.agent.resolver = original }()
-		denied(404)
-	}()
+	checkGoalMemberReplacement(t, a, s, denied)
 	return &syntheticListingGoal{id: id, selection: selection(id)}
 }
+
+func checkGoalMemberReplacement(t *testing.T, a *aiWorkbenchApplication, server *httptest.Server, denied func(*httptest.Server, int)) {
+	t.Helper()
+	original := a.agent.resolver
+	replacement := storeChoiceApprovalResolver(func(ctx context.Context, policy httproute.OrganizationAccessPolicy, in workbenchcontext.ResolveInput) (authidentity.AuthenticatedIdentity, error) {
+		i, err := original.Resolve(ctx, policy, in)
+		if err == nil {
+			i.EffectiveMemberID += "-replacement"
+		}
+		return i, err
+	})
+	a.agent.resolver = replacement
+	defer func() { a.agent.resolver = original }()
+	// A member change between route authentication and the live check
+	// invalidates this request before any conversation can be loaded.
+	denied(server, http.StatusForbidden)
+
+	// After rejoining, both checks see the new member. The previous member's
+	// conversation still must not be visible to the same user and organization.
+	deps := routeAuthDependencies{workbenchVerifier: titleVerifier{}, organizationResolver: replacement, authorizer: a.agent.authorizer}
+	rejoined := httptest.NewServer(buildCurrentApplicationHTTPServer(aiWorkbenchRoutes(a), deps).Handler)
+	defer rejoined.Close()
+	denied(rejoined, http.StatusNotFound)
+}
+
 func prepareGoalImages(t *testing.T, s *httptest.Server, key string, in preparation.TransferInput) messageListingView {
 	t.Helper()
 	var transfer preparation.TransferReceipt

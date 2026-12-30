@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -112,6 +112,25 @@ describe("WorkspaceAppShell", () => {
     expect(trigger).toHaveFocus();
   });
 
+
+  it("keeps focus on a new control when the theme popover finishes closing", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(ACTIVE_CONTEXT)));
+    renderShell(<button>下一项操作</button>);
+    const next = await screen.findByRole("button", { name: "下一项操作" });
+    const theme = screen.getByRole("button", { name: "显示主题" });
+    const user = userEvent.setup();
+    await user.click(theme);
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "明暗模式" }), { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "显示主题设置" })).not.toBeInTheDocument();
+    next.focus();
+    // Radix schedules the close autofocus after the popover unmounts.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(next).toHaveFocus();
+
+    await user.click(theme);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(theme).toHaveFocus());
+  });
 
   it.each(["model-route-pricing","platform-models"])("keeps the workspace frame on model configuration (%s)", async (section) => {
     navigation.pathname = "/workbench/account/organization/" + section;

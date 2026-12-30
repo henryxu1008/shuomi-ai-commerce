@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { encode } from "@auth/core/jwt";
 import { expect, test, type BrowserContext } from "@playwright/test";
+import { reviewDraftInputSchema, type ReviewDraftView } from "../src/lib/api/product-review-draft";
 import type { DraftView } from "../src/lib/contracts/own-proposal";
 import { contentProposalFixture } from "../src/test/product-content-review-fixture";
 
@@ -104,6 +105,8 @@ for (const [width, revoke, description] of [[1440,false,false],[390,false,false]
       });
       const reviewPath = `/api/product/text-proposals/${reviewId}`;
       if (url.pathname === reviewPath) return json(review());
+      if ([reviewId,otherReviewId].some(id => url.pathname === "/api/product/text-proposals/"+id+"/draft")
+          && request.method()==="POST" && request.postDataJSON().action==="read") return json({draft_version:"0"});
       if (url.pathname === reviewPath + "/decisions") {
         writes.push({action:"accept",key:request.headers()["idempotency-key"],revision:request.postDataJSON().expected_revision});
         accepted = true; return json(review());
@@ -925,6 +928,7 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
     const conversation=id(1),taskId=id(2),messageId=id(3),product=id(4),proposalId=id(5),runId=id(6),assistantMessageId=id(7);
     const original=contentProposalFixture(),reviewId=original.proposal_id;
     const childId=id(0);
+    const drafts=new Map<string,ReviewDraftView>();
     let childState="pending";
     const fresh="600 ml Fassungsvermögen";
     const restoredPoints=[{field:"selling_points",value:JSON.stringify([cross?fresh:"Füllmenge 600 ml","Edelstahl"])}];
@@ -969,6 +973,17 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
       const json=(json:unknown)=>route.fulfill({json});
       const taskPath="/api/workbench/tasks/"+taskId,reviewPath="/api/product/text-proposals/"+reviewId;
       const childPath="/api/product/text-proposals/"+childId;
+      if(req.method()==="POST"&&[reviewPath,childPath,"/api/product/text-proposals/"+generated.reviewId].includes(path.slice(0,-6))&&path.endsWith("/draft")){
+        const input=reviewDraftInputSchema.parse(req.postDataJSON());
+        const target=JSON.stringify([path,input.product_key,input.base_version,input.expected_revision,input.expected_state]);
+        const current=drafts.get(target)??{draft_version:"0"};
+        if(input.action==="read")return json(current);
+        expect(input.draft_version).toBe(current.draft_version);
+        const draft={draft_version:String(Number(current.draft_version)+1),mutation_id:input.mutation_id,
+          ...(input.action==="save"?{scope:input.scope,values:input.values}:{})};
+        drafts.set(target,draft);
+        return json(draft);
+      }
       if(previous&&path===taskPath+"/restore-copy"&&req.method()==="POST"){
         expect(req.postDataJSON()).toEqual({conversationId:conversation,assistantMessageId,reviewId,revision:String(revision),
           productVersion:"2",publicationId:"adopted",targets,...(cross&&{generated})});
@@ -1169,9 +1184,14 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
     await page.getByRole("dialog").getByRole("button",{name:"确认应用"}).click();
     await expect(card.getByRole("button",{name:"继续改组合文案"})).toBeVisible();
     await card.getByRole("button",{name:"收起商品建议"}).click();
+    // A history recheck replaces the summary. Reacquire it for the screenshot
+    // without ever replaying the decision, application or collapse.
+    await expect(async()=>{
+      await status.scrollIntoViewIfNeeded({timeout:2_000});
+      await expect(status).toBeInViewport({timeout:2_000});
+    }).toPass({timeout:10_000});
     await expect(status.getByText("已应用",{exact:true})).toBeVisible();
     await expect(status.getByText("Edelstahlflasche mit 600 ml.")).toBeVisible();
-    await status.scrollIntoViewIfNeeded();
     await page.screenshot({path:testInfo.outputPath("summary.png")});
     if(previous){
       await page.getByRole("button",{name:"查看版本 1 → 2 的差异"}).click();

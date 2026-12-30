@@ -53,10 +53,12 @@ for (const width of [1440, 390]) {
     await expect(dialog.getByRole("heading",{name:"Original task"})).toBeVisible();
     await expect(dialog.getByRole("heading",{name:"任务详情",exact:true})).toBeFocused();
     expect(await dialog.evaluate(element=>element.matches(":modal"))).toBe(true);
-    const box = await dialog.boundingBox();
-    expect(box).not.toBeNull();
-    expect(Math.round(box!.width)).toBe(width===390?390:920);
-    if (width===390) expect([box!.x,box!.y,box!.height].map(Math.round)).toEqual([0,0,800]);
+    // The native dialog is focusable before the opening transition ends.
+    await expect.poll(async () => {
+      const box = await dialog.boundingBox();
+      if (!box) return null;
+      return (width===390 ? [box.x, box.y, box.width, box.height] : [box.width]).map(Math.round);
+    }).toEqual(width===390 ? [0,0,390,800] : [920]);
     await expect(page).toHaveURL(origin+"/workbench/ai/tasks");
     const href = `/workbench/ai/chat/${conversationId}?sourceMessage=${messageId}&beforeSource=2`;
     await expect(dialog.getByRole("link",{name:"查看原消息"})).toHaveAttribute("href",href);

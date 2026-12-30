@@ -54,7 +54,7 @@ func TestTikTokOrdersRequireOrderScopeFreshShopAndRetainBinding(t *testing.T) {
 			h, e := access.Authorize(context.Background(), subject, store, nil)
 			if scope == "seller.product.basic" {
 				require.Error(t, e)
-				require.Zero(t, provider.shopCalls)
+				require.Zero(t, provider.shopCalls.Load())
 				return
 			}
 			require.NoError(t, e)

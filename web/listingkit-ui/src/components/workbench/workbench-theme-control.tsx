@@ -48,7 +48,13 @@ export function WorkbenchThemeControl({ iconOnly = false, showPalettes }: { icon
         )}
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content className="console-user-popover grid gap-4" aria-label="显示主题设置" align="end" sideOffset={8} collisionPadding={12}>
+        <Popover.Content className="console-user-popover grid gap-4" aria-label="显示主题设置" align="end" sideOffset={8} collisionPadding={12}
+          onCloseAutoFocus={event => {
+            // Radix restores focus asynchronously. A new control may already own it.
+            const active = document.activeElement;
+            if (active && active !== document.body && active !== document.documentElement) event.preventDefault();
+          }}
+        >
           <label className="grid gap-1.5">
             <span className="text-sm font-medium">配色方案</span>
             <Select

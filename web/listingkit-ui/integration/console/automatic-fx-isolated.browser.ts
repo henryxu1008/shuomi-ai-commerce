@@ -6,10 +6,10 @@ import {chromium,expect,test} from "@playwright/test";
 // Temporal concurrency and lost-ack tests run separately in a no-network container.
 const secret="synthetic-fx-browser-only";
 const issuer="https://fx-browser.invalid",client="fx-browser-fixture";
-test.skip(process.env.FX_BROWSER_ISOLATED!=="1"||process.env.AUTH_SECRET!==secret||!process.env.FX_CHROME_PATH||!process.env.FX_EDGE_PATH,"requires the explicit isolated FX fixture and two browser executables");
+test.skip(process.env.FX_BROWSER_ISOLATED!=="1"||process.env.AUTH_SECRET!==secret||(process.env.BROWSER_PROFILE!=="fx"&&(!process.env.FX_CHROME_PATH||!process.env.FX_EDGE_PATH)),"requires the explicit isolated FX fixture and two browser executables");
 
-test("two separate browsers do not create a second initialization after a lost response",async()=>{
- const origin="http://127.0.0.1:39211",namespace=createHash("sha256").update(JSON.stringify([origin,issuer,client])).digest("hex").slice(0,32),name=`shuomi.${namespace}.session-token`;
+test("two separate browsers do not create a second initialization after a lost response",async({baseURL})=>{
+ const origin=process.env.BROWSER_PROFILE==="fx"?baseURL!:"http://127.0.0.1:39211",namespace=createHash("sha256").update(JSON.stringify([origin,issuer,client])).digest("hex").slice(0,32),name=`shuomi.${namespace}.session-token`;
  const token=await encode({secret,salt:name,maxAge:600,token:{accessToken:"synthetic-only",expiresAt:Math.floor(Date.now()/1000)+600,identityVersion:3,identity:{tenantId:"fixture-org",userId:"maintainer",userType:"zitadel",roles:[]}}});
  const chrome=await chromium.launch({executablePath:process.env.FX_CHROME_PATH,headless:true}),edge=await chromium.launch({executablePath:process.env.FX_EDGE_PATH,headless:true});
  const contexts=await Promise.all([chrome.newContext(),edge.newContext()]);let initialized=false,starts=0,commits=0;
@@ -28,12 +28,14 @@ test("two separate browsers do not create a second initialization after a lost r
     return json({code:"NOT_FOUND"},404);
    });return page;
   }));
-  await Promise.all(pages.map(p=>p.goto(origin+"/workbench/account/organization/platform-models")));
+  await Promise.all(pages.map(p=>p.goto(origin+"/workbench/account/organization/platform-models?section=prices")));
+  for(const p of pages)await p.getByText("管理汇率",{exact:true}).click();
   for(const p of pages)await expect(p.getByRole("button",{name:"启用每周自动更新"})).toBeVisible();
   await pages[0].getByRole("button",{name:"启用每周自动更新"}).click();await expect(pages[0].getByText(/启用结果待核实/)).toBeVisible();
   await pages[1].getByRole("button",{name:"启用每周自动更新"}).click();await expect(pages[1].getByText(/启用结果待核实/)).toBeVisible();
   expect(starts).toBe(1);expect(commits).toBe(1);
   await Promise.all(pages.map(p=>p.reload()));
+  for(const p of pages)await p.getByText("管理汇率",{exact:true}).click();
   for(const p of pages){await expect(p.getByText(/未启用或状态未知/)).toBeVisible();await expect(p.getByRole("button",{name:"启用每周自动更新"})).toHaveCount(0)}
   expect(starts).toBe(1);expect(commits).toBe(1);
  }finally{await Promise.all(contexts.map(c=>c.close()));await Promise.all([chrome.close(),edge.close()])}

@@ -12,10 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -77,7 +74,7 @@ func startCommercialPostgres(t *testing.T, image string, runOptions ...string) (
 	require.NoError(t, err)
 	dsn := fmt.Sprintf("host=127.0.0.1 port=%d user=issue347 password=issue347-fixture dbname=issue347 sslmode=disable", port)
 	var db *gorm.DB
-	deadline := time.Now().Add(25 * time.Second)
+	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
 		db, err = gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 		if err == nil {
@@ -271,19 +268,7 @@ func TestCommercialHTTPPostgresBFFClientZeroWrites(t *testing.T) {
 	defer server.Close()
 	// Node starts an HTTP BFF around the actual Next route export. Auth.js token
 	// retrieval is explicitly substituted; API/Resolver/Casbin/owner/PG are real.
-	webDir, err := filepath.Abs(filepath.Join("..", "..", "..", "web", "listingkit-ui"))
-	require.NoError(t, err)
-	args := []string{"exec", "vitest", "run", "--config", "e2e/issue347-commercial.config.ts"}
-	command := exec.Command("pnpm", args...)
-	if runtime.GOOS == "windows" {
-		command = exec.Command("cmd", "/c", "pnpm.cmd")
-		command.Args = append(command.Args, args...)
-	}
-	command.Dir = webDir
-	command.Env = append(os.Environ(), "COMMERCIAL_INTEGRATION_ORIGIN="+server.URL)
-	output, err := command.CombinedOutput()
-	t.Log(string(output))
-	require.NoError(t, err)
+	runBFFContract(t, t.Context(), "e2e/issue347-commercial.config.ts", "COMMERCIAL_INTEGRATION_ORIGIN="+server.URL)
 	require.Greater(t, grants.calls.Load(), int32(5), "actual live grants executed")
 	require.Equal(t, before, commercialTableSnapshot(t, db), "all resource tables and xmin unchanged")
 	require.Equal(t, billingBefore, commercialOwnerTableSnapshot(t, billingOwner), "GET routes changed commercial billing owner rows")

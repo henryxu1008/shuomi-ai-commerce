@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -69,6 +70,48 @@ func (f browserFixtureIdentity) Load(ctx context.Context, source workbenchcontex
 }
 func (browserFixtureIdentity) Invalidate(string, string) {}
 
+// These are the production role checks with a synthetic identity provider.
+// The two module-only members have no listing-record permission. The fixed
+// admin role has record read but not record write in this application.
+type diagnosticIdentity struct{ browserFixtureIdentity }
+
+func diagnosticRoles(subject, org, role string) []string {
+	switch role {
+	case "tasks":
+		return []string{authz.EnterpriseRoleKey(org, 1)}
+	case "stores":
+		return []string{authz.EnterpriseRoleKey(org, 2)}
+	case "admin":
+		if subject == "owner" {
+			return []string{role, authz.EnterpriseRoleKey(org, 1)}
+		}
+	}
+	return []string{role}
+}
+
+func (f diagnosticIdentity) Load(ctx context.Context, source workbenchcontext.GrantSource, request workbenchcontext.GrantRequest) (workbenchcontext.GrantResult, error) {
+	result, err := f.browserFixtureIdentity.Load(ctx, source, request)
+	for i := range result.Grants {
+		g := &result.Grants[i]
+		g.AuthorizationID = "member-" + request.Subject + "-" + g.OrganizationID
+		g.Roles = diagnosticRoles(request.Subject, g.OrganizationID, g.Roles[0])
+	}
+	return result, err
+}
+
+func (diagnosticIdentity) RoleModules(_ context.Context, org string, keys []string) (map[string][]string, error) {
+	modules := map[string][]string{}
+	for _, key := range keys {
+		switch key {
+		case authz.EnterpriseRoleKey(org, 1):
+			modules[key] = []string{"tasks"}
+		case authz.EnterpriseRoleKey(org, 2):
+			modules[key] = []string{"stores"}
+		}
+	}
+	return modules, nil
+}
+
 // TestSheinDiagnosticBrowserFixture is a bounded standalone fixture, not a
 // normal suite dependency. The launcher owns a fresh Docker PG container and
 // supplies its explicit loopback DSN and an exclusive temporary control dir.
@@ -78,7 +121,7 @@ func TestSheinDiagnosticBrowserFixture(t *testing.T) {
 		t.Skip("standalone fixture: use web/listingkit-ui/scripts/shein-diagnostic-fixture.mjs")
 	}
 	require.NotEmpty(t, dir)
-	require.True(t, strings.HasPrefix(dsn, "host=127.0.0.1 ") && strings.Contains(dsn, " dbname=issue323_fixture "), "only explicit task-isolated loopback PostgreSQL")
+	require.True(t, regexp.MustCompile(`^host=127\.0\.0\.1 port=[1-9][0-9]{0,4} user=postgres password=[a-f0-9]{48} dbname=issue323_fixture sslmode=disable$`).MatchString(dsn), "only explicit task-isolated loopback PostgreSQL")
 	t.Setenv("ISSUE376_TEST_DSN", dsn)
 	db := recordTestDB(t)
 	publishRecordProduct(t, db, "200", "product")
@@ -86,23 +129,27 @@ func TestSheinDiagnosticBrowserFixture(t *testing.T) {
 	const organization300StoreID = "33333333-3333-4333-8333-333333333333"
 	prepareRecordStoreID(t, db, "300", organization300StoreID)
 	prepareApprovedAssets(t, db, "300", "product", published300.Version)
-	f := browserFixtureIdentity{actors: map[string]browserFixtureActor{}}
+	f := diagnosticIdentity{browserFixtureIdentity{actors: map[string]browserFixtureActor{}}}
+	readers := diagnosticIdentity{browserFixtureIdentity{actors: map[string]browserFixtureActor{}}}
 	tokens := map[string]string{}
-	for name, actor := range map[string]browserFixtureActor{
-		"owner":       {Subject: "owner", Role: "listingkit_operator"},
-		"other":       {Subject: "other", Role: "listingkit_operator"},
-		"admin":       {Subject: "admin", Role: "listingkit_admin"},
-		"readonly":    {Subject: "readonly", Role: "admin"},
-		"store":       {Subject: "store", Role: "store_viewer"},
-		"revoked":     {Subject: "revoked", Role: "listingkit_admin", Revoked: true},
-		"slow":        {Subject: "slow", Role: "listingkit_operator"},
-		"unavailable": {Subject: "unavailable", Role: "listingkit_operator"},
+	roles := map[string][]string{}
+	for name, role := range map[string]string{
+		"owner": "admin", "other": "tasks", "admin": "listingkit_admin", "readonly": "admin",
+		"store": "stores", "revoked": "admin", "slow": "admin", "unavailable": "admin",
 	} {
 		token := uuid.NewString()
-		tokens[name], f.actors[token] = token, actor
+		tokens[name] = token
+		roles[name] = diagnosticRoles(name, "200", role)
+		readers.actors[token] = browserFixtureActor{Subject: name, Role: role, Revoked: name == "revoked"}
+		// Only these synthetic record producers require write access, only
+		// before the browser server and session manifest are made available.
+		if name == "owner" || name == "other" || name == "readonly" {
+			f.actors[token] = browserFixtureActor{Subject: name, Role: "listingkit_admin"}
+		}
 	}
 	authorizer, err := authz.NewListingKitAuthorizer(nil, nil)
 	require.NoError(t, err)
+	authorizer.SetRolePolicyReader(readers)
 	resolver := workbenchcontext.NewResolver(f, "project", "v1", nil)
 	application := func() *http.Server {
 		app, _, e := func() (*http.Server, record.Reader, error) {
@@ -150,29 +197,28 @@ func TestSheinDiagnosticBrowserFixture(t *testing.T) {
 		require.NoError(t, json.Unmarshal(wire, &created))
 		otherRecordIDs = append(otherRecordIDs, created.RecordID)
 	}
-	// Create a second real POST while this synthetic principal has write access,
-	// then revoke only write access in the external grant fixture before GET.
-	readActor := f.actors[tokens["readonly"]]
-	readActor.Role = "listingkit_operator"
-	f.actors[tokens["readonly"]] = readActor
 	status, readWire := recordPost(t, ts, tokens["readonly"], "readonly-seed", recordBody)
 	require.Equal(t, 201, status, string(readWire))
 	var readReceipt record.Receipt
 	require.NoError(t, json.Unmarshal(readWire, &readReceipt))
-	readActor.Role = "admin"
-	f.actors[tokens["readonly"]] = readActor
 	status, organizationWire := recordPostForOrganization(t, ts, tokens["owner"], "fixture-organization-300", "300", strings.Replace(recordBody, recordStoreID, organization300StoreID, 1))
 	require.Equal(t, 201, status, string(organizationWire))
 	var organizationReceipt record.Receipt
 	require.NoError(t, json.Unmarshal(organizationWire, &organizationReceipt))
 	before := diagnosticBusinessState(t, db)
+	f = readers
+	resolver = workbenchcontext.NewResolver(f, "project", "v1", nil)
 	current.Store(application()) // new app, reader, repository and evaluator after actual POST
+	for _, name := range []string{"owner", "other", "readonly", "store"} {
+		denied, _ := recordPost(t, ts, tokens[name], "forbidden-"+name, recordBody)
+		require.Equal(t, http.StatusForbidden, denied, name)
+	}
 	registry := modulecontract.NewRegistry()
 	require.NoError(t, contextapi.NewModule(contextapi.NewHandlerWithWorkbenchAuthorizer(authorizer)).Register(registry))
 	contextApp := buildHTTPServerFromRoutesAtWithAuthDependencies("127.0.0.1", 0, registry.Routes(), routeAuthDependencies{workbenchVerifier: f, organizationResolver: resolver, authorizer: authorizer, auditRecorder: workbenchcontext.NewStructuredAuditRecorder(logrus.New())})
 	contextServer := httptest.NewServer(contextApp.Handler)
 	t.Cleanup(contextServer.Close)
-	manifest, err := json.Marshal(map[string]any{"goOrigin": ts.URL, "contextOrigin": contextServer.URL, "recordId": receipt.RecordID, "recordCount": len(ownerRecordIDs), "otherRecordCount": len(otherRecordIDs), "readonlyRecordId": readReceipt.RecordID, "organization300RecordId": organizationReceipt.RecordID, "tokens": tokens})
+	manifest, err := json.Marshal(map[string]any{"goOrigin": ts.URL, "contextOrigin": contextServer.URL, "recordId": receipt.RecordID, "roles": roles, "recordCount": len(ownerRecordIDs) + len(otherRecordIDs) + 1, "ownerRecordCount": len(ownerRecordIDs), "otherRecordCount": len(otherRecordIDs), "readonlyRecordId": readReceipt.RecordID, "organization300RecordId": organizationReceipt.RecordID, "tokens": tokens})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.json"), manifest, 0600))
 	ticker := time.NewTicker(100 * time.Millisecond)
@@ -191,6 +237,7 @@ func TestSheinDiagnosticBrowserFixture(t *testing.T) {
 			}
 			if _, e := os.Stat(filepath.Join(dir, "stop")); e == nil {
 				require.Equal(t, before, diagnosticBusinessState(t, db), "BFF GET/browser run changed business tables or row versions")
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "checked"), []byte("ok"), 0600))
 				return
 			}
 		}

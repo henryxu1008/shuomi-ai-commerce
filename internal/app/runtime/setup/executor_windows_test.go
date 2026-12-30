@@ -75,6 +75,9 @@ func TestRecoveryRejectsClientSurvivingControllerAndLauncher(t *testing.T) {
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 	require.NoError(t, cmd.Start())
 	t.Cleanup(func() { _ = os.WriteFile(filepath.Join(root, "stop"), []byte("stop"), 0600); _ = cmd.Process.Kill() })
+	// The controller and both copied executables each have to start before
+	// their PID is visible. Bound setup separately from the post-kill check.
+	startup := time.Now().Add(30 * time.Second)
 	openChild := func(role string) windows.Handle {
 		var pid int
 		require.Eventually(t, func() bool {
@@ -84,7 +87,7 @@ func TestRecoveryRejectsClientSurvivingControllerAndLauncher(t *testing.T) {
 			}
 			pid, e = strconv.Atoi(string(b))
 			return e == nil && pid > 0
-		}, 5*time.Second, 10*time.Millisecond)
+		}, time.Until(startup), 20*time.Millisecond)
 		h, e := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, uint32(pid))
 		require.NoError(t, e)
 		buf := make([]uint16, 32768)
@@ -136,7 +139,7 @@ func TestRecoveryNativeProcessHelper(t *testing.T) {
 		require.NoError(t, cmd.Start())
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(root, role+".pid"), []byte(strconv.Itoa(os.Getpid())), 0600))
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(time.Minute)
 	for time.Now().Before(deadline) {
 		if _, e := os.Stat(filepath.Join(root, "stop")); e == nil {
 			return

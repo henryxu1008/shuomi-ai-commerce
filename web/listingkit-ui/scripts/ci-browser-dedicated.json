@@ -1,0 +1,224 @@
+{
+  "e2e/ai-workbench-daily-report.spec.ts": {
+    "launcher": "ai_workbench_daily_report_postgres_test.go · SCHEDULED_REPORT_BROWSER_FIXTURE_DIR",
+    "tests": [
+      "saves single-store reports through the real BFF and backend, then reopens after refresh"
+    ]
+  },
+  "e2e/chat-gallery-delivery-isolated.spec.ts": {
+    "launcher": "TestChatGalleryBrowserBridge · SHUOMI_CHAT_GALLERY_HTTP_FIXTURE",
+    "tests": [
+      "requires an explicit same-release close-up and leaves archived images untouched at 1440",
+      "requires an explicit same-release close-up and leaves archived images untouched at 390",
+      "saves the available storyboard, verifies it and preserves old images when one becomes ready at 1440",
+      "saves the available storyboard, verifies it and preserves old images when one becomes ready at 390"
+    ]
+  },
+  "e2e/chat-shopify-draft.spec.ts": {
+    "launcher": "issue1842_title_to_shopify_integration_test.go · CHAT_SHOPIFY_BROWSER_TEST",
+    "tests": [
+      "uploads photos, adopts a proposal and follows the same Shopify draft after reload"
+    ]
+  },
+  "e2e/enterprise-bailian-catalog-isolated.spec.ts": {
+    "launcher": "enterprise_bailian_catalog_integration_test.go · RUN_ENTERPRISE_BAILIAN_CATALOG_BROWSER",
+    "tests": [
+      "register a Beijing BaiLian account, load its directory and save a draft in the same place"
+    ]
+  },
+  "e2e/google-merchant-isolated.spec.ts": {
+    "launcher": "google_publication_postgres_test.go · GOOGLE_WORKBENCH_BROWSER",
+    "tests": [
+      "authorizes Google, uploads a product and finds the saved submission"
+    ]
+  },
+  "e2e/issue347-commercial-chain.integration.ts": {
+    "launcher": "commercial_read_integration_test.go · issue347-commercial.config.ts · COMMERCIAL_INTEGRATION_ORIGIN",
+    "tests": [
+      "executes actual HTTP client → Next BFF → Go verified scope → native owners → isolated PostgreSQL",
+      "reads wallet, entries, orders, and summary through their actual BFF routes and separate read-only owners"
+    ]
+  },
+  "e2e/issue370-source-account-chain.integration.ts": {
+    "launcher": "scripts/source-account-final-acceptance.mjs · issue370-source-account.config.ts · SOURCE_ACCOUNT_FIXTURE_MANIFEST",
+    "tests": [
+      "executes the actual Source Account client -> Next/Auth.js -> Go -> empty PostgreSQL chain"
+    ]
+  },
+  "e2e/issue390-current-application-chain.integration.ts": {
+    "launcher": "scripts/current-application-final-acceptance.mjs · issue390-current-application.config.ts · CURRENT_APPLICATION_CHAIN_MANIFEST",
+    "tests": [
+      "uses the actual SA2 client and BFF against the normal current application"
+    ]
+  },
+  "e2e/issue399-browser-chain.integration.ts": {
+    "launcher": "scripts/browser-capture-final-acceptance.mjs · issue399-browser.config.ts · BROWSER_CAPTURE_FIXTURE_MANIFEST",
+    "tests": [
+      "actual client -> Next/Auth.js -> BFF -> mounted Browser -> runtime PostgreSQL"
+    ]
+  },
+  "e2e/issue399-browser-extension.integration.ts": {
+    "launcher": "scripts/browser-capture-final-acceptance.mjs · BROWSER_CAPTURE_FIXTURE_MANIFEST · local extension fixture",
+    "tests": [
+      "combines frozen extension DOM/handoff with the actual receiver, BFF and persistence"
+    ]
+  },
+  "e2e/issue688-skill-chain.integration.ts": {
+    "launcher": "product_skill_integration_test.go · issue688-skill.config.ts · SKILL_INTEGRATION_OPERATION",
+    "tests": [
+      "uses actual typed clients and authenticated Next routes through governed content, Review and Catalog"
+    ]
+  },
+  "e2e/meta-catalog-isolated.spec.ts": {
+    "launcher": "meta_catalog_simulation_postgres_test.go · META_WORKBENCH_BROWSER",
+    "tests": [
+      "customer authorizes a shared catalog, uploads once and queries the saved result"
+    ]
+  },
+  "e2e/own-product-intake.spec.ts": {
+    "launcher": "own_product_intake_integration_test.go · OWN_INTAKE_BROWSER",
+    "tests": [
+      "uploads and adopts three SKUs; checks rejection before save or persists when enabled"
+    ]
+  },
+  "e2e/platform-account-lifecycle-isolated.spec.ts": {
+    "launcher": "platform_account_lifecycle_integration_test.go · platform-registered-models.fixture.config.ts",
+    "tests": [
+      "add and test one model, open only to A at a scoped price, select then withdraw without fallback"
+    ]
+  },
+  "e2e/platform-bailian-directory-isolated.spec.ts": {
+    "launcher": "platform_bailian_directory_isolated_test.go · platform-registered-models.fixture.config.ts · PLATFORM_MODELS_FIXTURE_BAILIAN_DIRECTORY",
+    "tests": [
+      "read the saved Bailian workspace catalog, paginate, and explicitly save an untested draft"
+    ]
+  },
+  "e2e/platform-bailian-saved-account-isolated.spec.ts": {
+    "launcher": "platform_text_setup_isolated_test.go · RUN_PLATFORM_BAILIAN_SETUP_BROWSER",
+    "tests": [
+      "a saved Bailian account is visible without opening the account dropdown or claiming that a model works"
+    ]
+  },
+  "e2e/platform-openai-probe-isolated.spec.ts": {
+    "launcher": "platform_openai_text_probe_integration_test.go · RUN_PLATFORM_OPENAI_PROBE_BROWSER",
+    "tests": [
+      "an existing platform account self-verifies a text model once, then only recovers an unknown result"
+    ]
+  },
+  "e2e/platform-openai-responses-precheck-isolated.spec.ts": {
+    "launcher": "platform_openai_sol_probe_isolated_test.go · PLATFORM_MODELS_FIXTURE_OPENAI_PRECHECK",
+    "tests": [
+      "shows exact Responses precheck conditions without a supplier, key access, or writes"
+    ]
+  },
+  "e2e/platform-ordinary-chat-verification-isolated.spec.ts": {
+    "launcher": "platform_openai_text_probe_integration_test.go · RUN_PLATFORM_PLAIN_CHAT_VERIFY_BROWSER",
+    "tests": [
+      "an explicitly approved ordinary Chat test uses the registered model once and keeps unknown on the original receipt"
+    ]
+  },
+  "e2e/platform-provider-fidelity-isolated.spec.ts": {
+    "launcher": "platform_provider_fidelity_browser_test.go · platform-provider-fidelity.fixture.config.ts · PLATFORM_PROVIDER_FIDELITY_EVIDENCE",
+    "tests": [
+      "platform provider model: durable saved preferences, exact account and registration, safe unavailable actions"
+    ]
+  },
+  "e2e/platform-provider-surfaces-isolated.spec.ts": {
+    "launcher": "platform_provider_fidelity_browser_test.go · platform-provider-fidelity.fixture.config.ts · PLATFORM_PROVIDER_FIDELITY_EVIDENCE",
+    "tests": [
+      "platform account list and add catalog preserve interaction at desktop and mobile widths"
+    ]
+  },
+  "e2e/platform-registered-models-isolated.spec.ts": {
+    "launcher": "platform_openai_model_draft_integration_test.go · platform-registered-models.fixture.config.ts · PLATFORM_MODELS_FIXTURE_DIRECTORY",
+    "tests": [
+      "register two directory-selected models in a single existing platform account"
+    ]
+  },
+  "e2e/platform-sol-probe-isolated.spec.ts": {
+    "launcher": "platform_openai_sol_probe_closed_loop_test.go · PLATFORM_MODELS_FIXTURE_SOL_PROBE",
+    "tests": [
+      "Sol confirmation submits one fake paid request and an unacknowledged result is only read"
+    ]
+  },
+  "e2e/provider-preset-save-isolated.spec.ts": {
+    "launcher": "provider_presets_postgres_test.go · SHUOMI_PROVIDER_PRESETS_BROWSER",
+    "tests": [
+      "presets through the existing browser to PostgreSQL: desktop",
+      "presets through the existing browser to PostgreSQL: mobile"
+    ]
+  },
+  "e2e/registered-chat-isolated.spec.ts": {
+    "launcher": "registered_chat_integration_test.go · registered-chat.fixture.config.ts",
+    "tests": [
+      "save and switch an enterprise model, then send ordinary Chat on the chosen account"
+    ]
+  },
+  "e2e/registered-official-responses-isolated.spec.ts": {
+    "launcher": "registered_official_responses_integration_test.go · registered-chat.fixture.config.ts · REGISTERED_CHAT_BROWSER_FIXTURE",
+    "tests": [
+      "Edge: configure two official OpenAI Responses models from the ordinary Chat settings"
+    ]
+  },
+  "e2e/research-listing-isolated.integration.ts": {
+    "launcher": "ai_workbench_research_listing_browser_test.go · research-listing-isolated.config.ts",
+    "tests": [
+      "current research reply enters the original own-product draft selection on desktop and restores once on mobile"
+    ]
+  },
+  "integration/console/foundation.browser.ts": {
+    "launcher": "scripts/shein-diagnostic-fixture.mjs --serve · ISSUE331_FIXTURE_MANIFEST",
+    "tests": [
+      "delayed actual diagnostic response cannot repopulate a different enterprise",
+      "existing diagnostic uses actual BFF/Go/PG and keeps organization isolation",
+      "light theme uses the same structure and persists the preference",
+      "single Shell: overview → Chat → Store, 1440px",
+      "single Shell: overview → Chat → Store, 390px",
+      "third-level navigation and browser history keep selection and mobile state consistent"
+    ]
+  },
+  "integration/console/fv1.browser.ts": {
+    "launcher": "scripts/shein-diagnostic-fixture.mjs --serve · ISSUE331_FIXTURE_MANIFEST",
+    "tests": [
+      "FV1 actual Go revocation removes the report and retains Console tokens",
+      "FV1 context HTTP fixture: failure retains Console tokens",
+      "FV1 context HTTP fixture: loading retains Console tokens",
+      "FV1 context HTTP fixture: no-organization retains Console tokens"
+    ]
+  },
+  "integration/shein-diagnostic/diagnostic.browser.ts": {
+    "launcher": "scripts/shein-diagnostic-fixture.mjs --serve · ISSUE324_FIXTURE_MANIFEST",
+    "tests": [
+      "actual 390px page: keyboard disclosure, no horizontal overflow and accessibility",
+      "actual Go identity timeout clears prior UI success",
+      "actual browser → BFF → Go → isolated PG: refresh, digest, action and organization switch",
+      "actual controlled Store-only identity cannot read Listing diagnostics",
+      "synthetic browser response only: content change",
+      "synthetic browser response only: invalid response",
+      "synthetic browser response only: not found",
+      "synthetic browser response only: permission",
+      "synthetic browser response only: timeout"
+    ]
+  },
+  "integration/shein-records/records.browser.ts": {
+    "launcher": "scripts/shein-diagnostic-fixture.mjs --serve --completed-work · ISSUE328_FIXTURE_MANIFEST",
+    "tests": [
+      "withdrawn entry stays unavailable with the backend configured at 1440px",
+      "withdrawn entry stays unavailable with the backend configured at 390px"
+    ]
+  },
+  "integration/task-center/layout.browser.ts": {
+    "launcher": "scripts/shein-diagnostic-fixture.mjs --serve --completed-work · ISSUE328_FIXTURE_MANIFEST",
+    "tests": [
+      "actual Go revoked after a valid result hides selection",
+      "actual Go slow after a valid result hides selection",
+      "actual Go store after a valid result hides selection",
+      "actual Go unavailable after a valid result hides selection",
+      "actual bounded pagination, refresh, organization 200 → 100 → 200 and light theme",
+      "actual late HTTP body cannot reintroduce organization 200 into 100",
+      "actual projection → selection → reauthorized diagnostic → return, 1440px",
+      "actual projection → selection → reauthorized diagnostic → return, 390px",
+      "actual selected result reauthorizes at diagnostic after Listing permission is removed"
+    ]
+  }
+}

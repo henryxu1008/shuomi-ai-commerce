@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:ci:browser": "node scripts/ci-browser.mjs",
     "test:e2e": "playwright test",
     "test:a11y": "playwright test e2e/accessibility.spec.ts"
   },

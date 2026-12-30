@@ -8,9 +8,28 @@ if (!path) throw new Error("Start the isolated diagnostic fixture and supply its
 const fixture = JSON.parse(readFileSync(path, "utf8"));
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(fixture.origin)) throw new Error("Loopback fixture required");
 
-// Explicit UI contract fixture only. Store service is NOT provided by the Go diagnostic fixture.
-const store = { id: "11111111-1111-4111-8111-111111111111", name: "隔离视觉验证店铺", platform: "shein", region: "US", externalStoreId: "ISOLATED-VISUAL-ONLY", lifecycleStatus: "active", connectionStatus: "disconnected", version: 1, createdAt: "2026-09-06T00:00:00Z", updatedAt: "2026-09-06T00:00:00Z" };
-const list = { items: [store], quota: { used: 1, reserved: 0, limit: 5, allowed: true, reason: "" }, pagination: { page: 1, pageSize: 20, total: 1 } };
+// The isolated diagnostic server supplies real workbench identities but no store backend.
+const storeId = "11111111-1111-4111-8111-111111111111";
+const metric = { value: null, unknown: 0, complete: false, reason: "unavailable" };
+const stamp = "2026-09-06T00:00:00Z";
+const store = {
+  id: storeId, name: "隔离视觉验证店铺", platform: "shein", region: "US", externalStoreId: "ISOLATED-VISUAL-ONLY",
+  recordStatus: "active", serviceStatus: "pending_activation", serviceStartedAt: null, serviceExpiresAt: null,
+  connectionStatus: "disconnected", version: 1, createdAt: stamp, updatedAt: stamp, attention: "attention",
+  profile: { storeId, groupId: null, responsibleMemberId: null, lowStockThreshold: null, profileVersion: 0, updatedAt: null },
+  signals: {
+    applicationType: "", connectionStatus: "disconnected", products: metric, orders: metric, inventory: metric,
+    syncHealthy: false, productSync: "", orderSync: "", observedAt: null, reason: "unavailable",
+  },
+};
+const list = {
+  schemaVersion: "store-center-v1", organizationId: "200", userId: "store",
+  data: {
+    items: [store], pagination: { page: 1, pageSize: 20, total: 1 },
+    metrics: { total: 1, normal: null, attention: null, syncHealthy: null, unknown: 1, complete: false, observedAt: stamp },
+    facets: { regions: ["US"], groups: [], applicationTypes: [], canManageGroups: false },
+  },
+};
 async function accessible(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect((await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze()).violations).toEqual([]);
@@ -18,29 +37,36 @@ async function accessible(page: Page) {
 test.beforeEach(async ({ context }) => { await context.addCookies(fixture.sessions.owner); });
 
 for (const width of [1440, 390]) {
-  test(`single Shell: overview → Chat → Store, ${width}px`, async ({ page }, info) => {
+  test(`single Shell: overview → Chat → Store, ${width}px`, async ({ page, context }, info) => {
+    await context.addCookies(fixture.sessions.store);
     await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
     const businessRequests: string[] = [];
     page.on("request", (r) => { if (r.url().includes("/api/") && !r.url().includes("/context") && !r.url().includes("/auth")) businessRequests.push(r.url()); });
     await page.goto(`${fixture.origin}/workbench`);
-    await expect(page.getByRole("heading", { level: 1, name: "运营驾驶舱" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "经营全局 · 一屏掌握" })).toBeVisible();
     await accessible(page);
     await page.mouse.move(0, 0);
     await page.screenshot({ path: info.outputPath(`overview-${width}.png`), fullPage: width === 390 });
     expect(businessRequests).toEqual([]);
     if (width === 390) await page.getByRole("button", { name: "打开工作台导航" }).click();
-    let nav = page.getByRole("navigation", { name: width === 390 ? "移动工作台导航" : "工作台导航", exact: true });
+    const nav = page.getByRole("navigation", { name: width === 390 ? "移动工作台导航" : "工作台导航", exact: true });
+    await expect(nav).toBeVisible();
+    // Check inside the expanded section so a collapsed menu cannot mask an unauthorized link.
     await nav.getByRole("button", { name: "展开AI工作台", exact: true }).click();
-    await nav.getByRole("link", { name: "硕米Chat", exact: true }).click();
+    await expect(nav.getByRole("button", { name: "收起AI工作台", exact: true })).toHaveAttribute("aria-expanded", "true");
+    await expect(nav.getByRole("link", { name: "硕米Chat", exact: true })).toHaveCount(0);
+    await page.goto(fixture.origin + "/workbench/ai/chat/new");
     await expect(page.getByRole("heading", { name: "硕米Chat", exact: true })).toBeVisible();
-    await expect(page.getByRole("status")).toContainText("暂未启用");
+    await expect(page.getByRole("main").getByRole("status")).toContainText("暂未启用");
     await accessible(page);
     await page.mouse.move(0, 0);
     await page.screenshot({ path: info.outputPath(`chat-${width}.png`), fullPage: width === 390 });
     expect(businessRequests).toEqual([]);
-    await page.route((url) => url.pathname === "/api/workbench/stores", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(list) }));
+    await page.route((url) => url.pathname === "/api/workbench/store-center/catalog", (route) => {
+      expect(route.request().method()).toBe("GET");
+      return route.fulfill({ json: list });
+    });
     if (width === 390) await page.getByRole("button", { name: "打开工作台导航" }).click();
-    nav = page.getByRole("navigation", { name: width === 390 ? "移动工作台导航" : "工作台导航", exact: true });
     await nav.getByRole("button", { name: "展开店铺中心", exact: true }).click();
     await nav.getByRole("link", { name: "我的店铺", exact: true }).click();
     await expect(page.getByRole("heading", { name: store.name })).toBeVisible();
@@ -66,12 +92,19 @@ for (const width of [1440, 390]) {
 test("light theme uses the same structure and persists the preference", async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${fixture.origin}/workbench`);
-  await page.getByRole("combobox", { name: "显示主题" }).selectOption("light");
+  const trigger = page.getByRole("button", { name: "显示主题", exact: true });
+  const mode = page.getByRole("combobox", { name: "明暗模式" });
+  await trigger.click();
+  await mode.selectOption("light");
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
   await expect(page.locator("html")).toHaveClass(/light/);
   await accessible(page);
   await page.screenshot({ path: info.outputPath("overview-light-1440.png") });
   await page.reload();
-  await expect(page.getByRole("combobox", { name: "显示主题" })).toHaveValue("light");
+  await expect(page.locator("html")).toHaveClass(/light/);
+  await trigger.click();
+  await expect(mode).toHaveValue("light");
 });
 
 test("existing diagnostic uses actual BFF/Go/PG and keeps organization isolation", async ({ page }, info) => {
@@ -104,16 +137,31 @@ test("existing diagnostic uses actual BFF/Go/PG and keeps organization isolation
 
 test("third-level navigation and browser history keep selection and mobile state consistent", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  // Navigation-only fixture. No model, sender or business backend is enabled here.
+  await page.route("**/api/workbench/context", (route) => route.fulfill({ json: {
+    user: { id: "owner" }, homeOrganizationId: "200", effectiveOrganizationId: "200",
+    effectiveMemberId: "member-owner-200", selectionRequired: false, aiWorkbenchAvailable: true,
+    organizations: [{ id: "200", name: "Fixture A", roles: [], permissions: ["workbench.chat.read"] }],
+  } }));
+  await page.route("**/api/workbench/chat/conversations?*", (route) => {
+    expect(route.request().method()).toBe("GET");
+    return route.fulfill({ json: { conversations: [], next: "" } });
+  });
   await page.goto(`${fixture.origin}/workbench/ai/chat/recent`);
   const trigger = page.getByRole("button", { name: "打开工作台导航" });
-  await trigger.click();
   const nav = page.getByRole("navigation", { name: "移动工作台导航" });
-  await expect(nav.getByRole("link", { name: "最近会话", exact: true })).toHaveAttribute("aria-current", "page");
-  await expect(nav.getByRole("button", { name: "收起硕米Chat" })).toHaveAttribute("aria-expanded", "true");
-  await nav.getByRole("link", { name: "收藏会话", exact: true }).click();
+  const views = page.getByRole("navigation", { name: "会话视图" });
+  const recent = views.getByRole("link", { name: "最近会话", exact: true });
+  const saved = views.getByRole("link", { name: "收藏会话", exact: true });
+  await expect(recent).toHaveAttribute("aria-current", "page");
+  await saved.click();
+  await expect(saved).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("heading", { name: "收藏会话", exact: true })).toBeVisible();
   await trigger.click();
+  await expect(nav.getByRole("button", { name: "收起AI工作台" })).toHaveAttribute("aria-expanded", "true");
+  await expect(nav.getByRole("link", { name: "硕米Chat" })).toHaveAttribute("aria-current", "page");
   await page.goBack();
+  await expect(recent).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("heading", { name: "最近会话", exact: true })).toBeVisible();
   await expect(nav).toHaveCount(0);
   await expect(page.getByRole("navigation", { name: "面包屑" })).toContainText("AI工作台 / 硕米Chat / 最近会话");

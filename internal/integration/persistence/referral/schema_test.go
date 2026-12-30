@@ -103,11 +103,19 @@ func TestCleanupPlansBoundRetainedHistory(t *testing.T) {
 
 func TestSchemaInstallRejectsExistingSchemaWithoutChanges(t *testing.T) {
 	owner, _ := ownedDatabase(t)
+	snapshot := func() string {
+		t.Helper()
+		var tables string
+		if err := owner.Raw("SELECT string_agg(tablename, ',' ORDER BY tablename) FROM pg_tables WHERE schemaname='public'").Scan(&tables).Error; err != nil || tables == "" {
+			t.Fatalf("table inventory: %v", err)
+		}
+		return tables
+	}
+	before := snapshot()
 	if err := Install(context.Background(), owner); err == nil {
 		t.Fatal("must not migrate existing schema")
 	}
-	var count int64
-	if err := owner.Raw("SELECT count(*) FROM pg_tables WHERE schemaname='public'").Scan(&count).Error; err != nil || count != 12 {
-		t.Fatalf("schema mutated count=%d err=%v", count, err)
+	if after := snapshot(); after != before {
+		t.Fatalf("schema mutated before=%s after=%s", before, after)
 	}
 }

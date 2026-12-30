@@ -264,7 +264,7 @@ func TestKnowledgeContextPreclaimProcess(t *testing.T) {
 		Definition: commercetool.AgentDefinition{ID: "product.diagnose", Version: "v1.0.0", AllowedTools: []commercetool.ToolRef{tool.Ref}}, Tools: []commercetool.Definition{tool},
 		Store: claims, Model: model, Gateway: preclaimUnusedPorts{}, Validator: preclaimUnusedPorts{}, Authorizer: agentAuth})
 	require.NoError(t, err)
-	request := agent.Request{Key: input.Request.Key, Binding: input.Request.Binding,
+	request := agent.Request{RuntimeVersion: agent.RuntimeADKV2, Key: input.Request.Key, Binding: input.Request.Binding,
 		ContextSnapshotRef: agent.ContextSnapshotRef{Kind: ref.Kind, ID: ref.ID, Digest: ref.Digest}, PolicyVersion: "title-v1", PromptVersion: "prompt-v1",
 		Limits: agent.Limits{Steps: 8, ModelCalls: 3, Tokens: 100, CostMicros: 100, Currency: "USD", Runtime: time.Minute}}
 	var wg sync.WaitGroup

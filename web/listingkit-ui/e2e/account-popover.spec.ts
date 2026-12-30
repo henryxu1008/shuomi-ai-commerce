@@ -643,7 +643,7 @@ test("aligns the task center and all four status lists with the shared title pan
   await page.route("**/api/workbench/context", route => route.fulfill({ json: {
     user: { id: userId }, homeOrganizationId: "org", effectiveOrganizationId: "org",
     effectiveMemberId: "member", selectionRequired: false, aiWorkbenchAvailable: true,
-    organizations: [{ id: "org", name: "测试企业", roles: [], permissions: [] }],
+    organizations: [{ id: "org", name: "测试企业", roles: [], permissions: ["workbench.task.read"] }],
   } }));
   const views = [
     ["进行中", "running", "RUNNING"],
@@ -659,6 +659,9 @@ test("aligns the task center and all four status lists with the shared title pan
     productDetailsAvailable: false,
   }));
   await page.route("**/api/workbench/tasks?*", route => route.fulfill({ json: { tasks, next: "" } }));
+  await page.route("**/api/product/text-proposals?*", route => route.fulfill({ json: {
+    schema_version: 1, coverage: "product-title-proposals-only", items: [], next_cursor: null,
+  } }));
   await page.route("**/api/workbench/schedules/availability", route => route.fulfill({ json: { enabled: false, ready: false } }));
   const root = "/workbench/ai/tasks";
   const main = page.locator("#console-main");
@@ -1430,7 +1433,8 @@ test("keeps store and data overview cards usable with the shared ecology layout"
     await page.goto("/workbench/store-center");
     const store = page.getByRole("region", { name: "核心业务入口" });
     await expect(page.getByRole("heading", { name: "店铺中心", exact: true })).toBeVisible();
-    await expect(cards(store)).toHaveCount(3);
+    await expect(cards(store)).toHaveCount(4);
+    await expect(store.getByRole("link",{name:"SHEIN 草稿准备"})).toBeVisible();
     if (width === 1440) {
       await selectColorMode(page, "dark");
       await expect(store.getByRole("heading", { name: "我的店铺" })).toHaveCSS("color", "rgb(98, 169, 255)");
@@ -1454,7 +1458,7 @@ test("keeps store and data overview cards usable with the shared ecology layout"
       expect(midEdge).toBeLessThan(3);
       await expect(storeCard).toHaveCSS("box-shadow", /rgb\(98, 169, 255\) 3px 0px 0px 0px inset/);
     }
-    await expect.poll(() => rows(cards(store))).toBe(width === 1440 ? 1 : 3);
+    await expect.poll(() => rows(cards(store))).toBe(width === 1440 ? 1 : 4);
     await expect(store.getByRole("link", { name: "进入采购管理" })).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await store.getByRole("link", { name: "管理我的店铺", exact: true }).click();

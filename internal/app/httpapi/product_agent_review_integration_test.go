@@ -5,37 +5,35 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
-	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
-	reviewstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/review"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 )
+
+func openAgentReview(t *testing.T, f *titleFixture) (*review.Service, context.Context) {
+	t.Helper()
+	auth, err := authz.NewListingKitAuthorizer(nil, nil)
+	require.NoError(t, err)
+	auth.SetRolePolicyReader(acquisitionCurrentPolicies{})
+	resolver := workbenchcontext.NewResolver(acquisitionCurrentGrants{f.grants}, "project", "v1", nil)
+	core, err := buildProductReviewCore(f.db, resolver, auth)
+	require.NoError(t, err)
+	service, err := review.NewCandidateService(core.reader, core.sourceReader, core.store, auth)
+	require.NoError(t, err)
+	ctx, err := candidateReviewFixtureContext(t.Context(), titleVerifier{}, resolver, "operator", "B")
+	require.NoError(t, err)
+	return service, ctx
+}
 
 func agentReviewFixture(t *testing.T) (*titleFixture, *review.Service, context.Context, review.CandidateInput) {
 	t.Helper()
 	f := newTitleFixture(t)
-	auth, err := authz.NewListingKitAuthorizer(nil, nil)
-	require.NoError(t, err)
-	store, err := reviewstore.NewRepository(f.db, func(tx *gorm.DB) (review.SourcePublicationReader, error) {
-		return productsourcing.NewTransactionReader(tx)
-	})
-	require.NoError(t, err)
-	reader, err := catalogstore.NewBoundedSnapshotReader(f.db, 2<<20)
-	require.NoError(t, err)
-	service, err := review.NewCandidateService(reader, f.sourceProducer, store, auth)
-	require.NoError(t, err)
-	ctx := authidentity.WithAuthenticatedIdentity(context.Background(), authidentity.AuthenticatedIdentity{
-		TenantID: "B", EffectiveOrganizationID: "B", UserID: "operator", Roles: []string{"listingkit_operator"}, TokenExpiresAt: time.Now().Add(time.Hour),
-	})
+	service, ctx := openAgentReview(t, f)
 	in := review.CandidateInput{
 		Base: review.CreateInput{ProductKey: "product", BaseVersion: 1}, PublicationID: f.base.PublicationID, PolicyVersion: "title-review-v1",
 		Candidate: reviewproposal.Candidate{Changes: []reviewproposal.FieldChange{{Field: "title", Value: "Agent suggested title", EvidenceIDs: []string{"evidence1"}}}},
@@ -58,16 +56,7 @@ func TestProductAgentReviewPreservesOpaqueContextThroughReloadAndHumanEdit(t *te
 	encoded, _ := json.Marshal(view)
 	require.Contains(t, string(encoded), bundle, "Review discarded the immutable context provenance")
 	require.Contains(t, string(encoded), citation)
-	repo, err := reviewstore.NewRepository(f.db, func(tx *gorm.DB) (review.SourcePublicationReader, error) {
-		return productsourcing.NewTransactionReader(tx)
-	})
-	require.NoError(t, err)
-	reader, err := catalogstore.NewBoundedSnapshotReader(f.db, 2<<20)
-	require.NoError(t, err)
-	auth, err := authz.NewListingKitAuthorizer(nil, nil)
-	require.NoError(t, err)
-	restarted, err := review.NewCandidateService(reader, f.sourceProducer, repo, auth)
-	require.NoError(t, err)
+	restarted, ctx := openAgentReview(t, f)
 	restored, err := restarted.Get(ctx, view.ID)
 	require.NoError(t, err)
 	require.Equal(t, view, restored)
@@ -109,6 +98,9 @@ func TestProductAgentReviewIntakeRevalidatesExactBindingAndEvidence(t *testing.T
 	for _, name := range []string{"evidence", "field", "publication", "policy", "cross organization"} {
 		t.Run(name, func(t *testing.T) {
 			f, service, ctx, in := agentReviewFixture(t)
+			// A permission failure must not satisfy the invalid candidate cases.
+			_, err := service.ValidateCandidate(ctx, in)
+			require.NoError(t, err)
 			switch name {
 			case "evidence":
 				in.Candidate.Changes[0].EvidenceIDs = []string{"another-source"}
@@ -121,7 +113,7 @@ func TestProductAgentReviewIntakeRevalidatesExactBindingAndEvidence(t *testing.T
 			case "cross organization":
 				in.Base.ProductKey = "product-a"
 			}
-			_, err := service.CreateFromCandidate(ctx, name, in)
+			_, err = service.CreateFromCandidate(ctx, name, in)
 			require.Error(t, err)
 			var count int64
 			require.NoError(t, f.db.Table("product_title_proposals").Count(&count).Error)

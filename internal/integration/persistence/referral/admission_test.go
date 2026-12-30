@@ -22,6 +22,22 @@ func TestPostgresIPLimitAcrossRepositoryInstances(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The 100 ms cleanup deadline is for admission, not cold TCP handshakes.
+	// Warm all eight available connections before releasing the 20 contenders.
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.SetMaxIdleConns(pool.Stats().MaxOpenConnections)
+	func() {
+		for i := 0; i < pool.Stats().MaxOpenConnections; i++ {
+			conn, err := pool.Conn(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+		}
+	}()
 	now := time.Now().UTC()
 	var allowed, limited atomic.Int32
 	var wg sync.WaitGroup

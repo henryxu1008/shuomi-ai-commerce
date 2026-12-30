@@ -48,10 +48,19 @@ for(const width of [1440,390])test("original Shopify goal reuses existing select
  await expect(refs).toContainText("SKU 1 · 原币价格："+price.amount+" "+price.currency);await expect(refs).toContainText("源资料由 AI 推断或待审核，需核实");await expect(refs).not.toContainText(fact.value);
  await expect(box.getByText(advice.recommendation.advice,{exact:true})).toBeVisible();await box.screenshot({path:info.outputPath("saved-selection-"+width+".png")});
  expect(writes).toHaveLength(0);mode="changed_source";await pick();await expect(box.getByRole("alert")).toBeVisible();await expect(panel.getByText(/^已选商品/)).toHaveCount(0);expect(writes).toHaveLength(0);
- mode="valid";await reset();await next();await inspect();let before=currentReads;await pick();await expect(panel.getByText("已选商品："+advice.recommendation.title)).toBeVisible();expect(currentReads).toBe(before+1);
- await expect(shopSelect).toHaveValue("");const confirm=panel.getByRole("button",{name:"用这件商品和店铺开始"});await expect(confirm).toBeDisabled();await shopSelect.selectOption(shop);
+ const confirm=panel.getByRole("button",{name:"用这件商品和店铺开始"});
+ const chooseProductAndShop=async()=>{
+  await next();await inspect();const before=currentReads;await pick();
+  // The source recheck commits the new item and clears the previous shop.
+  await expect(panel.getByText("已选商品："+advice.recommendation.title,{exact:true})).toBeVisible();
+  expect(currentReads).toBe(before+1);
+  await expect(shopSelect).toHaveValue("");await expect(confirm).toBeDisabled();
+  await shopSelect.selectOption(shop);await expect(confirm).toBeEnabled();
+  expect(writes).toHaveLength(0);
+ };
+ mode="valid";await reset();await chooseProductAndShop();
  mode="denied";await confirm.click();await expect(panel.getByText(/这份建议已变化或无法核实/)).toBeVisible();await expect(confirm).toBeDisabled();expect(writes).toHaveLength(0);
- mode="valid";await open.click();await next();await inspect();await pick();await expect(shopSelect).toHaveValue("");await shopSelect.selectOption(shop);before=currentReads;await confirm.click();
+ mode="valid";await open.click();await chooseProductAndShop();const before=currentReads;await confirm.click();
  await expect(panel.getByText(/标题：保留已有内容/)).toBeVisible();expect(currentReads).toBe(before+1);expect(writes).toEqual([goal]);const counts=[listReads,currentReads,historyReads];
  await page.reload();await expect(panel.getByText(/SAVED-SKU · 店铺：授权店铺/)).toBeVisible();expect([listReads,currentReads,historyReads]).toEqual(counts);
  expect(writes).toEqual([goal]);expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);

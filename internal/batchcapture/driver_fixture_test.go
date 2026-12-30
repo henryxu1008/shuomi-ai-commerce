@@ -6,9 +6,8 @@ package batchcapture
 // or backend acceptance, and they deliberately never touch a real 1688 account
 // (design section 17 item 8).
 //
-// They are skipped unless both a fingerprint browser binary and a fixture
-// extension build are supplied, because neither belongs in CI: the browser is a
-// large local artifact and the fixture build is a generated directory.
+// CI supplies a disposable Chromium profile and an explicitly marked fixture
+// build. Local runs without these dependencies remain opt-in.
 
 import (
 	"context"
@@ -91,6 +90,7 @@ document.querySelector('#confirm').addEventListener('click',()=>{
   window.__fixtureClicks+=1;
   const refusal=document.querySelector('#refusal');
   if(window.__fixtureRefusal){refusal.textContent=window.__fixtureRefusal;refusal.hidden=false;document.querySelector('#confirm').disabled=true;return;}
+  history.replaceState(null,'','#operationKey='+idempotencyKey);
   const node=document.querySelector('#result');
   node.setAttribute('data-batch-submit-result',window.__fixtureOutcome.status);
   if(window.__fixtureOutcome.operationId){node.setAttribute('data-batch-operation-id',window.__fixtureOutcome.operationId);}
@@ -99,15 +99,19 @@ document.querySelector('#confirm').addEventListener('click',()=>{
 async function readCapture(){
   if(window.__fixtureHydrateDelay>0){await new Promise(resolve=>setTimeout(resolve,window.__fixtureHydrateDelay));}
   if(!extensionId){document.querySelector('#status').textContent='恢复模式：只有原key，无自动POST';window.fixtureStatus='RECOVERY_ONLY';return;}
+  const scope={userId:window.__fixtureScope.actorId,organizationId:window.__fixtureScope.organizationId,memberId:'fixture-member'};
+  const common={version:2,handoffId,idempotencyKey,scope};
   let response;
   for(let attempt=0;attempt<10;attempt++){
-    response=await chrome.runtime.sendMessage(extensionId,{version:1,type:'capture.read',handoffId,idempotencyKey});
-    if(response?.type==='capture.payload')break;
+    const meta=await chrome.runtime.sendMessage(extensionId,{...common,type:'capture.meta'});
+    if(meta?.type==='capture.metadata' && meta.idempotencyKey===idempotencyKey){
+      response=await chrome.runtime.sendMessage(extensionId,{...common,type:'capture.read'});
+      if(response?.type==='capture.draft')break;
+    }
     await new Promise(resolve=>setTimeout(resolve,250));
   }
-  if(response?.type!=='capture.payload'){document.querySelector('#status').textContent='CAPTURE_UNAVAILABLE';window.fixtureStatus='CAPTURE_UNAVAILABLE';return;}
+  if(response?.type!=='capture.draft'||response.version!==2||response.idempotencyKey!==idempotencyKey||!response.canSubmit){document.querySelector('#status').textContent='CAPTURE_UNAVAILABLE';window.fixtureStatus='CAPTURE_UNAVAILABLE';return;}
   window.fixtureReceived=response;
-  history.replaceState(null,'','#operationKey='+idempotencyKey);
   document.querySelector('#summary').textContent=JSON.stringify(response.payload,null,2);
   document.querySelector('#status').textContent='FIXTURE_CAPTURE_RECEIVED';window.fixtureStatus='FIXTURE_CAPTURE_RECEIVED';
   document.querySelector('#confirm').disabled=false;
@@ -122,8 +126,11 @@ func requireFixtureEnv(t *testing.T) (string, string) {
 	t.Helper()
 	browser := os.Getenv("BATCHCAPTURE_BROWSER")
 	extDir := os.Getenv("BATCHCAPTURE_EXTENSION_DIST")
-	if browser == "" || extDir == "" {
+	if browser == "" && extDir == "" {
 		t.Skip("set BATCHCAPTURE_BROWSER and BATCHCAPTURE_EXTENSION_DIST to run the fixture browser tests")
+	}
+	if browser == "" || extDir == "" {
+		t.Fatal("the browser and fixture extension must be supplied together")
 	}
 	manifest, err := os.ReadFile(filepath.Join(extDir, "manifest.json"))
 	if err != nil {
@@ -272,7 +279,7 @@ func routeFixtureProduct(t *testing.T, driver *Driver) {
 			})
 			return
 		}
-		_ = route.Continue()
+		_ = route.Fallback()
 	})
 	if err != nil {
 		t.Fatalf("route product page: %v", err)
@@ -299,6 +306,17 @@ func launchFixtureDriverWithTimeout(t *testing.T, browser, extDir string, timeou
 		t.Fatalf("launch driver: %v", err)
 	}
 	t.Cleanup(func() { _ = driver.Close() })
+	// Playwright evaluates the most recently registered route first. Only the
+	// loopback receiver can leave the browser after the synthetic routes run.
+	if err := driver.Context().Route("**/*", func(route playwright.Route) {
+		if strings.HasPrefix(route.Request().URL(), "http://127.0.0.1:"+fixturePort+"/") {
+			_ = route.Continue()
+			return
+		}
+		_ = route.Abort()
+	}); err != nil {
+		t.Fatalf("isolate fixture requests: %v", err)
+	}
 	return driver
 }
 
@@ -343,10 +361,23 @@ func fixtureAppState(t *testing.T, driver *Driver) (status string, offerID strin
 	return "", "", -1
 }
 
+// Handoff is for fixture transport checks only. Production must persist
+// ItemSubmitting between PrepareHandoff and DispatchHandoff.
+func (p *Popup) Handoff() (string, error) {
+	existing, err := p.PrepareHandoff()
+	if err != nil {
+		return "", err
+	}
+	if err := p.DispatchHandoff(); err != nil {
+		return "", err
+	}
+	return p.AwaitHandoffURL(existing)
+}
+
 // TestFixtureDriverCapturesAndHandsOffItem proves the S1 browser mechanism end to
 // end on a substituted page: the real action popup opens, its real capture
-// control produces a capture the extension accepts, and its real handoff control
-// opens an application tab whose fragment carries the generated idempotency key.
+// control both captures the product and opens an application tab whose fragment
+// carries the generated idempotency key.
 func TestFixtureDriverCapturesAndHandsOffItem(t *testing.T) {
 	browser, extDir := requireFixtureEnv(t)
 	startFixtureApp(t, fixtureApprovedScope)
@@ -366,14 +397,10 @@ func TestFixtureDriverCapturesAndHandsOffItem(t *testing.T) {
 		t.Fatalf("open action popup: %v", err)
 	}
 	defer func() { _ = popup.Close() }()
-	captured, err := popup.Capture()
-	if err != nil {
-		t.Fatalf("capture: %v", err)
+	state, err := popup.State()
+	if err != nil || !state.Ready {
+		t.Fatalf("new capture unavailable: state=%+v err=%v", state, err)
 	}
-	if !captured.Captured() {
-		t.Fatalf("capture did not produce a handoffable payload: %+v", captured)
-	}
-
 	handoffURL, err := popup.Handoff()
 	if err != nil {
 		t.Fatalf("handoff: %v", err)
@@ -421,10 +448,6 @@ func TestFixtureDriverResetIsolatesItems(t *testing.T) {
 		t.Fatalf("prepare item one: %v", err)
 	}
 	defer func() { _ = firstPopup.Close() }()
-	first, err := firstPopup.Capture()
-	if err != nil || !first.Captured() {
-		t.Fatalf("first capture: state=%+v err=%v", first, err)
-	}
 	firstURL, err := firstPopup.Handoff()
 	if err != nil {
 		t.Fatalf("first handoff: %v", err)
@@ -445,14 +468,10 @@ func TestFixtureDriverResetIsolatesItems(t *testing.T) {
 	if err != nil {
 		t.Fatalf("item two popup state: %v", err)
 	}
-	if afterReset.Captured() || afterReset.FreshShown {
+	if !afterReset.Ready || afterReset.FreshShown {
 		t.Fatalf("item two popup still holds item one's capture: %+v", afterReset)
 	}
 
-	second, err := secondPopup.Capture()
-	if err != nil || !second.Captured() {
-		t.Fatalf("second capture: state=%+v err=%v", second, err)
-	}
 	secondURL, err := secondPopup.Handoff()
 	if err != nil {
 		t.Fatalf("second handoff: %v", err)
@@ -481,9 +500,6 @@ func TestFixtureDriverPrepareItemClearsCarriedCapture(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare first item: %v", err)
 	}
-	if _, err := firstPopup.Capture(); err != nil {
-		t.Fatalf("first capture: %v", err)
-	}
 	if _, err := firstPopup.Handoff(); err != nil {
 		t.Fatalf("first handoff: %v", err)
 	}
@@ -503,6 +519,9 @@ func TestFixtureDriverPrepareItemClearsCarriedCapture(t *testing.T) {
 	if !state.FreshShown {
 		t.Fatalf("controller did not carry the previous capture, so this test no longer proves the reset is needed: %+v", state)
 	}
+	if _, err := carried.PrepareHandoff(); !errors.Is(err, ErrNotRecapturable) {
+		t.Fatalf("a previous item was allowed to stand in for a new handoff: %v", err)
+	}
 	if err := carried.Reset(); err != nil {
 		t.Fatalf("reset: %v", err)
 	}
@@ -510,7 +529,7 @@ func TestFixtureDriverPrepareItemClearsCarriedCapture(t *testing.T) {
 	if err != nil {
 		t.Fatalf("state after reset: %v", err)
 	}
-	if cleared.Captured() || cleared.FreshShown {
+	if !cleared.Ready || cleared.FreshShown {
 		t.Fatalf("reset did not clear the carried capture: %+v", cleared)
 	}
 }
@@ -535,7 +554,7 @@ func TestFixtureDriverStopsOnChallenge(t *testing.T) {
 			})
 			return
 		}
-		_ = route.Continue()
+		_ = route.Fallback()
 	})
 	if err != nil {
 		t.Fatalf("route challenge page: %v", err)
@@ -608,9 +627,6 @@ func fixtureAppPage(t *testing.T) (*Driver, playwright.Page, string) {
 		t.Fatalf("prepare item: %v", err)
 	}
 	t.Cleanup(func() { _ = popup.Close() })
-	if _, err := popup.Capture(); err != nil {
-		t.Fatalf("capture: %v", err)
-	}
 	appURL, err := popup.Handoff()
 	if err != nil {
 		t.Fatalf("handoff: %v", err)
@@ -662,7 +678,7 @@ func fixtureClicks(t *testing.T, page playwright.Page) int {
 // TestFixtureDriverConfirmsSubmitWithApprovedScope is design section 17.1's
 // "drive Confirm and submit and read the terminal state" step.
 func TestFixtureDriverConfirmsSubmitWithApprovedScope(t *testing.T) {
-	driver, page, _ := fixtureAppPage(t)
+	driver, page, appURL := fixtureAppPage(t)
 	scope, err := driver.ReadAppScope(page)
 	if err != nil {
 		t.Fatalf("read scope: %v", err)
@@ -670,7 +686,7 @@ func TestFixtureDriverConfirmsSubmitWithApprovedScope(t *testing.T) {
 	if !scope.IsComplete() {
 		t.Fatalf("scope incomplete: %+v", scope)
 	}
-	outcome, err := driver.ConfirmAndSubmit(page, scope)
+	outcome, err := driver.ConfirmAndSubmit(page, scope, appURL)
 	if err != nil {
 		t.Fatalf("confirm: %v", err)
 	}
@@ -689,9 +705,9 @@ func TestFixtureDriverConfirmsSubmitWithApprovedScope(t *testing.T) {
 // prevent the click: the page must not be submitted under an organization the
 // executor was not approved for, and the refusal must happen before the click.
 func TestFixtureDriverRefusesScopeThatIsNotTheApprovedScope(t *testing.T) {
-	driver, page, _ := fixtureAppPage(t)
+	driver, page, appURL := fixtureAppPage(t)
 	approved := AppScope{ActorID: "fixture-actor-a", OrganizationID: "fixture-org-approved"}
-	if _, err := driver.ConfirmAndSubmit(page, approved); !errors.Is(err, ErrScopeMismatch) {
+	if _, err := driver.ConfirmAndSubmit(page, approved, appURL); !errors.Is(err, ErrScopeMismatch) {
 		t.Fatalf("err=%v, want ErrScopeMismatch", err)
 	}
 	if clicks := fixtureClicks(t, page); clicks != 0 {
@@ -702,7 +718,7 @@ func TestFixtureDriverRefusesScopeThatIsNotTheApprovedScope(t *testing.T) {
 // TestFixtureDriverTreatsPageRefusalAsFinal proves guard 3: once the page refuses,
 // nothing is clicked and no retry is attempted.
 func TestFixtureDriverTreatsPageRefusalAsFinal(t *testing.T) {
-	driver, page, _ := fixtureAppPage(t)
+	driver, page, appURL := fixtureAppPage(t)
 	scope, err := driver.ReadAppScope(page)
 	if err != nil {
 		t.Fatalf("read scope: %v", err)
@@ -715,14 +731,14 @@ func TestFixtureDriverTreatsPageRefusalAsFinal(t *testing.T) {
 	})()`); err != nil {
 		t.Fatalf("stage refusal: %v", err)
 	}
-	if _, err := driver.ConfirmAndSubmit(page, scope); !errors.Is(err, ErrSubmitRefused) {
+	if _, err := driver.ConfirmAndSubmit(page, scope, appURL); !errors.Is(err, ErrSubmitRefused) {
 		t.Fatalf("err=%v, want ErrSubmitRefused", err)
 	}
 	if clicks := fixtureClicks(t, page); clicks != 0 {
 		t.Fatalf("a refused page was still clicked %d times", clicks)
 	}
 	// A second attempt must not sneak a click in either.
-	if _, err := driver.ConfirmAndSubmit(page, scope); !errors.Is(err, ErrSubmitRefused) {
+	if _, err := driver.ConfirmAndSubmit(page, scope, appURL); !errors.Is(err, ErrSubmitRefused) {
 		t.Fatalf("second attempt err=%v, want ErrSubmitRefused", err)
 	}
 	if clicks := fixtureClicks(t, page); clicks != 0 {
@@ -733,14 +749,14 @@ func TestFixtureDriverTreatsPageRefusalAsFinal(t *testing.T) {
 // TestFixtureDriverFailsClosedWithoutReadableScope proves an unreadable scope stops
 // the item instead of submitting under whatever the session happens to be.
 func TestFixtureDriverFailsClosedWithoutReadableScope(t *testing.T) {
-	driver, page, _ := fixtureAppPage(t)
+	driver, page, appURL := fixtureAppPage(t)
 	if _, err := page.Evaluate("window.hideFixtureScope()"); err != nil {
 		t.Fatalf("hide scope: %v", err)
 	}
 	if _, err := driver.ReadAppScope(page); !errors.Is(err, ErrScopeUnavailable) {
 		t.Fatalf("err=%v, want ErrScopeUnavailable", err)
 	}
-	if _, err := driver.ConfirmAndSubmit(page, AppScope{ActorID: "fixture-actor-a", OrganizationID: "fixture-org-a"}); !errors.Is(err, ErrScopeUnavailable) {
+	if _, err := driver.ConfirmAndSubmit(page, AppScope{ActorID: "fixture-actor-a", OrganizationID: "fixture-org-a"}, appURL); !errors.Is(err, ErrScopeUnavailable) {
 		t.Fatalf("confirm err=%v, want ErrScopeUnavailable", err)
 	}
 	if clicks := fixtureClicks(t, page); clicks != 0 {
@@ -751,7 +767,7 @@ func TestFixtureDriverFailsClosedWithoutReadableScope(t *testing.T) {
 // TestFixtureDriverRefusesDisabledControl proves guard 2 addresses the real
 // control's own state rather than clicking whatever element is present.
 func TestFixtureDriverRefusesDisabledControl(t *testing.T) {
-	driver, page, _ := fixtureAppPage(t)
+	driver, page, appURL := fixtureAppPage(t)
 	scope, err := driver.ReadAppScope(page)
 	if err != nil {
 		t.Fatalf("read scope: %v", err)
@@ -759,7 +775,7 @@ func TestFixtureDriverRefusesDisabledControl(t *testing.T) {
 	if _, err := page.Evaluate(`document.querySelector('` + selConfirmAndSubmit + `').disabled = true`); err != nil {
 		t.Fatalf("disable control: %v", err)
 	}
-	if _, err := driver.ConfirmAndSubmit(page, scope); !errors.Is(err, ErrSubmitUnavailable) {
+	if _, err := driver.ConfirmAndSubmit(page, scope, appURL); !errors.Is(err, ErrSubmitUnavailable) {
 		t.Fatalf("err=%v, want ErrSubmitUnavailable", err)
 	} else if !strings.Contains(err.Error(), "control_disabled") {
 		// Clicking a disabled control dispatches no event, so the submission stays
@@ -776,7 +792,7 @@ func TestFixtureDriverRefusesDisabledControl(t *testing.T) {
 // invents a terminal state: a page that reports nothing definitive must surface as
 // an error so the queue records outcome_unknown (design section 15.10).
 func TestFixtureDriverRecordsNonTerminalResultAsNotTerminal(t *testing.T) {
-	driver, page, _ := fixtureAppPage(t)
+	driver, page, appURL := fixtureAppPage(t)
 	scope, err := driver.ReadAppScope(page)
 	if err != nil {
 		t.Fatalf("read scope: %v", err)
@@ -785,7 +801,7 @@ func TestFixtureDriverRecordsNonTerminalResultAsNotTerminal(t *testing.T) {
 		t.Fatalf("stage non-terminal outcome: %v", err)
 	}
 	driver.timeout = 2 * time.Second
-	if _, err := driver.ConfirmAndSubmit(page, scope); !errors.Is(err, ErrSubmitUnavailable) {
+	if _, err := driver.ConfirmAndSubmit(page, scope, appURL); !errors.Is(err, ErrSubmitUnavailable) {
 		t.Fatalf("err=%v, want ErrSubmitUnavailable", err)
 	}
 	if clicks := fixtureClicks(t, page); clicks != 1 {
@@ -906,6 +922,9 @@ func TestFixtureDriverDoesNotHandoffWhenIntentWriteFails(t *testing.T) {
 	calls := 0
 	failing := func(queue *Queue, path string) error {
 		calls++
+		if item := queue.Items[0]; item.State != ItemSubmitting || item.IdempotencyKey != "" {
+			t.Fatalf("intent write not reached before injected failure: %+v", item)
+		}
 		return errors.New("injected write failure")
 	}
 	result, err := ImportOne(driver, ImportOptions{QueuePath: queuePath, Approved: fixtureApprovedScope, Persist: failing})
@@ -940,7 +959,7 @@ func TestFixtureDriverDoesNotHandoffWhenIntentWriteFails(t *testing.T) {
 		t.Fatalf("the failed intent write blocked the batch although nothing was handed off")
 	}
 	// Nothing may have reached the application.
-	if count := fixtureAppTabCount(t, driver); count != 0 {
+	if count := fixtureAppTabCountWithin(t, driver, 2*time.Second); count != 0 {
 		t.Fatalf("%d application tabs were opened despite an unconfirmed write", count)
 	}
 	if status := fixtureStatus(t, driver); status != "INIT" {
@@ -970,6 +989,9 @@ func TestFixtureDriverStopsBeforeTheHandoffWhenTheIntentWriteCouldNotBeRestored(
 	// be confirmed durable, and the previous content cannot be written back either.
 	failingFlush := func(queue *Queue, path string) error {
 		calls++
+		if item := queue.Items[0]; item.State != ItemSubmitting || item.IdempotencyKey != "" {
+			t.Fatalf("intent write not reached before injected failure: %+v", item)
+		}
 		return queue.save(path, func(string) error { return os.ErrPermission })
 	}
 	result, err := ImportOne(driver, ImportOptions{QueuePath: queuePath, Approved: fixtureApprovedScope, Persist: failingFlush})
@@ -1095,7 +1117,7 @@ func routeFixtureChallenge(t *testing.T, driver *Driver) {
 			})
 			return
 		}
-		_ = route.Continue()
+		_ = route.Fallback()
 	})
 	if err != nil {
 		t.Fatalf("route challenge page: %v", err)
@@ -1749,9 +1771,6 @@ func TestFixtureDriverDoesNotDispatchHandoffWhenTheSessionIsGone(t *testing.T) {
 		t.Fatalf("prepare item: %v", err)
 	}
 	t.Cleanup(func() { _ = popup.Close() })
-	if _, err := popup.Capture(); err != nil {
-		t.Fatalf("capture: %v", err)
-	}
 
 	if err := driver.browserSession.Detach(); err != nil {
 		t.Fatalf("detach browser session: %v", err)
@@ -1943,5 +1962,67 @@ func TestFixtureDriverWaitsForTheApplicationPageToHydrate(t *testing.T) {
 	page := fixtureAppPageByKey(t, driver, result.IdempotencyKey)
 	if clicks := fixtureClicks(t, page); clicks != 1 {
 		t.Fatalf("confirmation clicked %d times, want exactly 1", clicks)
+	}
+}
+
+// The operator may take time to confirm the verified identity. A navigation
+// during that prompt or a changed receipt may never substitute another item.
+func TestFixtureDriverGuardsOriginalHandoffThroughReceipt(t *testing.T) {
+	browser, extDir := requireFixtureEnv(t)
+	changeKey := `history.replaceState(null, '', '#operationKey=' + crypto.randomUUID())`
+	for _, tc := range []struct {
+		name, mutation string
+		afterClick     bool
+	}{
+		{"key before click", changeKey, false},
+		{"key before receipt", changeKey, true},
+		{"actor before receipt", `document.querySelector('[data-batch-scope-actor]').textContent='other'`, true},
+		{"enterprise before receipt", `document.querySelector('[data-batch-scope-organization]').textContent='other'`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			startFixtureApp(t, fixtureApprovedScope)
+			driver := launchFixtureDriver(t, browser, extDir)
+			routeFixtureProduct(t, driver)
+			path := fixtureUnapprovedQueue(t)
+			var page playwright.Page
+			var original string
+			opts := ImportOptions{QueuePath: path, Approved: fixtureApprovedScope, ConfirmScope: func(scope AppScope) (bool, error) {
+				stored, err := Load(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				original = stored.Items[0].IdempotencyKey
+				page = fixtureAppPageByKey(t, driver, original)
+				mutation := tc.mutation
+				if tc.afterClick {
+					mutation = `document.querySelector('#confirm').addEventListener('click', () => { ` + mutation + ` })`
+				}
+				if _, err := page.Evaluate(mutation); err != nil {
+					t.Fatal(err)
+				}
+				return scope == fixtureApprovedScope, nil
+			}}
+			result, err := ImportOne(driver, opts)
+			if !errors.Is(err, ErrOutcomeUnknown) || result.State != ItemOutcomeUnknown || result.OperationID != "" {
+				t.Fatalf("accepted a different operation: state=%s err=%v", result.State, err)
+			}
+			stored, err := Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if original == "" || stored.Items[0].IdempotencyKey != original || stored.Items[0].State != ItemOutcomeUnknown || !stored.ScopeMatches(fixtureApprovedScope.ActorID, fixtureApprovedScope.OrganizationID) {
+				t.Fatal("original identity, key or unknown outcome was lost")
+			}
+			if _, err := ImportOne(driver, opts); !errors.Is(err, ErrBatchBlocked) {
+				t.Fatalf("unconfirmed operation must block the batch: %v", err)
+			}
+			wantClicks := 0
+			if tc.afterClick {
+				wantClicks = 1
+			}
+			if got := fixtureClicks(t, page); got != wantClicks || fixtureAppTabCount(t, driver) != 1 {
+				t.Fatalf("clicks=%d want %d and exactly one handoff", got, wantClicks)
+			}
+		})
 	}
 }

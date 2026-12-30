@@ -46,7 +46,13 @@ func TestOpenAIImageProbeSpendAndReplayPostgres(t *testing.T) {
 			BaseURL: cred.OfficialOpenAIBaseURL, Region: "global", Revision: 1, KeyPresent: true, Enabled: true}.WithIdentity()
 		target := textTestTarget{meta: m, source: "registered-text", version: "model-v1", registration: 1, model: model, enterpriseOpenAI: true}
 		secrets := scopedDirectoryStore{owner: {meta: m, key: "synthetic"}}
-		p := &TextTests{ledger: ledger, secrets: secrets, cfg: TextTestConfig{Operator: op, OwnedText: true, OpenAIEnterpriseText: true, UnifiedText: true}}
+		// The owned reader checks the authorization window before resolving
+		// a key. Keep it live so credential rotation is the only initial veto.
+		now := time.Now()
+		p := &TextTests{ledger: ledger, secrets: secrets, cfg: TextTestConfig{
+			Operator: op, OwnedText: true, OpenAIEnterpriseText: true, UnifiedText: true,
+			From: now.Add(-time.Hour), Until: now.Add(time.Hour),
+		}}
 		if owned {
 			target.source = cred.OfficialMiniTemplate
 			p.secrets = &ownedTestSecrets{scopedDirectoryStore: secrets}
@@ -95,6 +101,7 @@ func TestOpenAIImageProbeSpendAndReplayPostgres(t *testing.T) {
 		secrets[owner].meta = secrets[owner].meta.WithIdentity()
 		require.True(t, p.send(ctx, target, q, &f, allow))
 		require.Equal(t, ai.InvocationFailed, f.Outcome)
+		require.Equal(t, "rejected_before_dispatch", f.ErrorCode)
 		require.NoError(t, ledger.RecordInvocation(ctx, f))
 		require.Zero(t, calls)
 		secrets[owner].meta = m
@@ -116,7 +123,9 @@ func TestOpenAIImageProbeSpendAndReplayPostgres(t *testing.T) {
 		target.ability = "editing"
 		send := func(body string) TextTestView {
 			reply = body
+			before := calls
 			require.True(t, p.send(ctx, target, q, &f, allow))
+			require.Equal(t, before+1, calls, "expected one simulated edit for %s", owner)
 			require.NoError(t, ledger.RecordInvocation(ctx, f))
 			key := f.PlatformVerification.TextTest.RequestKey
 			v, found, err := p.receipt(ctx, op, conn, model, key, "editing", nil, owned)

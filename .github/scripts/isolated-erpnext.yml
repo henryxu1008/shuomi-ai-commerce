@@ -1,0 +1,49 @@
+# Share only this job's loopback. No Docker bridge, published ports or external routes.
+services:
+  database:
+    network_mode: none
+    tmpfs:
+      - /var/lib/mysql:size=1g
+    image: mariadb:10.6@sha256:75079c0fb96894284d00d035bc4bef94234814f6f6c28b79877bc69d3285d760
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci", "--skip-character-set-client-handshake"]
+    environment:
+      MARIADB_ROOT_PASSWORD: ${CI_SITE_PASSWORD:?}
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      retries: 40
+  redis:
+    network_mode: service:database
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+  tests:
+    network_mode: service:database
+    build:
+      context: ../../extensions/erpnext-fulfillment
+      network: none
+    depends_on:
+      database:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      CI_SITE_PASSWORD: ${CI_SITE_PASSWORD:?}
+    volumes:
+      - ./isolated-python.py:/tmp/run.py:ro
+    entrypoint: ["bash", "-ec"]
+    command:
+      - |
+        bench set-config -g db_host 127.0.0.1
+        bench set-config -g redis_cache redis://127.0.0.1:6379/0
+        bench set-config -g redis_queue redis://127.0.0.1:6379/1
+        bench set-config -g redis_socketio redis://127.0.0.1:6379/2
+        bench new-site synthetic.localhost --db-host 127.0.0.1 --db-root-password "$$CI_SITE_PASSWORD" \
+          --mariadb-user-host-login-scope '%' --admin-password "$$CI_SITE_PASSWORD" \
+          --install-app erpnext --install-app commerce_fulfillment
+        bench --site synthetic.localhost set-config -p allow_tests True
+        bench --site synthetic.localhost set-config -p commerce_fulfillment_test_site True
+        cd sites
+        ../env/bin/python -B /tmp/run.py site

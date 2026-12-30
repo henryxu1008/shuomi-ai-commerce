@@ -201,7 +201,7 @@ for(const manual of [false,true])test(`creates a skill in Chat with ${manual?"ma
   if(path===base+"/skill-authoring")return json({skill:{name:"创建技能",version:3,digest:"c".repeat(64),description:"创作文字技能"},titleSkill:{name:"创建技能",...selected,description:"起草个人标题技能"},ready:true,scripts:true});
   if(path===base&&req.method()==="POST"){
    creates++;if(creates===1){createKey=req.headers()["idempotency-key"];return json({code:"OUTCOME_UNKNOWN"},503);}
-   expect(req.headers()["idempotency-key"]).toBe(createKey);return json({conversation,replay:true});
+   expect(req.headers()["idempotency-key"]).toBe(createKey);expect(req.postDataJSON().receiptOnly).toBe(true);return json({conversation,replay:true});
   }
   if(path===`${base}/${id}`)return json({conversation,messages:messages(),proposals:[],before:""});
   if(path===`${base}/${id}/turns`){
@@ -210,6 +210,12 @@ for(const manual of [false,true])test(`creates a skill in Chat with ${manual?"ma
    if(key===initialTurn){expect(req.postData()).toBe(initialBody);generationComplete=true;return json({state:"COMPLETE",kind:"CREATE_TITLE_SKILL",skill:selected,authoring:job()});}
    expect(req.postDataJSON()).toEqual({content:modification,skill:selected,revision:{root,baseRevision:root,snapshot:draft}});
    if(!turnKeys.includes(key)){turnKeys.push(key);modelGenerations++;}revision=true;return json({state:"COMPLETE",kind:"CREATE_TITLE_SKILL",skill:selected,authoring:job()});
+  }
+  if(path===authoring+"/"+root+"/recover-generation"&&req.method()==="POST"){
+   expect(req.postData()).toBeNull();
+   expect(modelGenerations).toBe(1);
+   generationComplete=true;
+   return json(job());
   }
   if(path.startsWith(`${base}/${id}/turns/`))return json({state:generationComplete?"COMPLETE":"UNKNOWN",kind:"CREATE_TITLE_SKILL",skill:selected,authoring:job()});
   if(path===authoring+"/validate")return json({valid:true});
@@ -221,8 +227,15 @@ for(const manual of [false,true])test(`creates a skill in Chat with ${manual?"ma
  });
  await page.setViewportSize(manual?{width:390,height:844}:{width:1440,height:1000});
  await page.goto("/workbench/ai/chat/new");
- const store=(await page.getByRole("button",{name:"选择店铺",exact:true}).boundingBox())!,skillButton=page.getByRole("button",{name:"选择技能",exact:true}),skill=(await skillButton.boundingBox())!;
- expect(skill.x).toBeGreaterThanOrEqual(store.x+store.width);expect(Math.abs(skill.y-store.y)).toBeLessThan(1);
+ const storeButton=page.getByRole("button",{name:"选择店铺",exact:true});
+ const skillButton=page.getByRole("button",{name:"选择技能",exact:true});
+ await expect(storeButton).toBeVisible();
+ await expect(skillButton).toBeVisible();
+ // Measure both controls in one frame once the toolbar has settled.
+ await expect.poll(async () => storeButton.evaluate((store, skill) => {
+  const left=store.getBoundingClientRect(),right=skill.getBoundingClientRect();
+  return right.left>=left.right && Math.abs(right.top-left.top)<1;
+ },await skillButton.elementHandle())).toBe(true);
  if(manual){
   await skillButton.click();
   const drawer=page.getByRole("dialog",{name:"选择技能"});
@@ -232,10 +245,16 @@ for(const manual of [false,true])test(`creates a skill in Chat with ${manual?"ma
  await expect(page.getByText("进入技能创作",{exact:true})).toHaveCount(0);await expect(page.getByRole("button",{name:/项目操作/})).toHaveCount(0);
  await page.getByLabel("需求",{exact:true}).fill(requirement);await page.getByRole("button",{name:"开始对话",exact:true}).click();
  await expect(page.getByRole("button",{name:"核对原创建请求",exact:true})).toBeEnabled();await page.reload();await page.getByRole("button",{name:"核对原创建请求",exact:true}).click();
+ await expect(page.getByRole("button",{name:"继续发送原消息",exact:true})).toBeEnabled();
+ expect(modelGenerations).toBe(0);
+ await page.getByRole("button",{name:"继续发送原消息",exact:true}).click();
  await expect(page).toHaveURL(new RegExp("/chat/"+id));await page.reload();
  expect(modelGenerations).toBe(1);await expect(page.getByLabel("技能需求",{exact:true})).toHaveCount(0);
  await page.getByRole("button",{name:"核实原生成请求",exact:true}).click();
  await expect(page.getByRole("textbox",{name:"正文",exact:true})).toHaveValue(draft.instructions);
+ await page.getByRole("button",{name:"重试同一消息",exact:true}).click();
+ await expect(page.getByRole("textbox",{name:"需求",exact:true})).toBeEnabled();
+ expect(modelGenerations).toBe(1);
  await page.getByRole("button",{name:"让 Chat 修改",exact:true}).click();
  await page.getByRole("textbox",{name:"需求",exact:true}).fill(modification);await page.getByRole("button",{name:"发送消息",exact:true}).click();
  const editors=page.getByRole("textbox",{name:"正文",exact:true});await expect(editors).toHaveCount(2);await expect(editors.last()).toHaveValue(revised.instructions);
@@ -244,7 +263,11 @@ for(const manual of [false,true])test(`creates a skill in Chat with ${manual?"ma
  await expect(page.getByRole("button",{name:"核实原保存",exact:true})).toBeVisible();await page.reload();
  await page.getByRole("button",{name:"核实原保存",exact:true}).last().click();await expect(page.getByRole("link",{name:"查看我的技能"}).last()).toHaveAttribute("href","/workbench/agents/skills/mine?skillId="+skillId);
  expect(saves).toBe(1);expect(modelGenerations).toBe(2);
- await expect(page.getByText("平台渠道按用量扣 AI 点数，企业自有渠道由厂商计费。模型规划不会直接修改商品。",{exact:true})).toBeVisible();
+ await expect(page.getByRole("button",{name:"保存到我的技能",exact:true})).toHaveCount(0);
+ await expect(page.getByText("已保存到我的技能。").last()).toBeVisible();
+ await page.getByRole("button",{name:"资源与能力",exact:true}).click();
+ await expect(page.getByText("模型规划不会直接修改商品。",{exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"返回对话",exact:true}).click();
  await expect(page.getByText(/\d[\d.,]*\s*(?:AI\s*)?点数|点数金额|费用详情/)).toHaveCount(0);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
  await page.screenshot({path:info.outputPath(`chat-skill-${manual?"manual":"automatic"}.png`)});
@@ -293,7 +316,7 @@ test("creates a private text skill and uses it with original-message recovery", 
       expect(req.postDataJSON()).toEqual({content:requirement,creatorOnly:true});
       return json({state:"COMPLETE",kind:"CLARIFY"});
     }
-    if (path === authoringPath) return json({drafts:generated?[job()]:[]});
+    if (path === authoringPath) return json({drafts:generated?[job()]:[],next:""});
     if (path.startsWith(authoringPath+"/")&&path.endsWith("/start")) {
       generationRequests++;
       key=req.headers()["idempotency-key"];
@@ -321,6 +344,18 @@ test("creates a private text skill and uses it with original-message recovery", 
       return json(job());
     }
     if (path === conversationPath + "/intent") {storeRoutes++; return json({code:"INVALID_REQUEST"},400);}
+    if (path === conversationPath + "/messages/receipt") {
+      const key=req.headers()["idempotency-key"];
+      if (key===unknownKey) {
+        expect(req.postDataJSON()).toEqual({content:laterInput,textSkill:savedSkill});
+        unknownReads++;
+        return json({state:"PLANNER_UNKNOWN"});
+      }
+      expect(key).toBe(messageKey);
+      expect(req.postDataJSON()).toEqual({content:input,textSkill:savedSkill});
+      complete=true;
+      return json({state:"COMPLETE"});
+    }
     if (path === conversationPath + "/messages") {
       if (req.postDataJSON().content === oversizedPlanning) {
         rejectedKey = req.headers()["idempotency-key"];
@@ -333,18 +368,17 @@ test("creates a private text skill and uses it with original-message recovery", 
       if (complete) {
         expect(req.postDataJSON()).toEqual({content:laterInput,textSkill:savedSkill});
         const sentKey = req.headers()["idempotency-key"];
-        if (!unknownKey) unknownKey = sentKey;
-        expect(sentKey).toBe(unknownKey);
+        expect(unknownKey).toBe("");
+        unknownKey = sentKey;
         expect(sentKey).not.toBe(messageKey);
-        unknownReads++;
         return json({state:"PLANNER_UNKNOWN"},202);
       }
       expect(req.postDataJSON()).toEqual({content: input,textSkill:savedSkill});
       sends++;
       expect(req.headers()["idempotency-key"]).not.toBe(rejectedKey);
-      if (sends === 1) {messageKey = req.headers()["idempotency-key"]; return json({code:"OUTCOME_UNKNOWN"},503);}
-      expect(req.headers()["idempotency-key"]).toBe(messageKey);
-      complete = true; return json({state:"COMPLETE",assistantMessageId:"33333333-3333-4333-8333-333333333333"});
+      expect(sends).toBe(1);
+      messageKey = req.headers()["idempotency-key"];
+      return json({code:"OUTCOME_UNKNOWN"},503);
     }
     if (path === "/api/workbench/skills/personal") return json({items:saved?[{canEdit:true,canPublish:true,canUse:true,canCopy:false,canExport:false,version:{skill:{id:savedSkill.id,owner:{kind:"USER",id:"user"},creator:"user",headVersion:1,revision:1,createdAt:now,updatedAt:now},version:1,package:{name:draft.name,description:draft.description,displayName:draft.displayName,target:"chat-text",digest:savedSkill.digest,files:null},state:"ENABLED",visibility:"PRIVATE",allowCopy:false,allowExport:false,createdAt:now}}]:[],nextCursor:""});
     return json({code:"NOT_FOUND"},404);
@@ -398,7 +432,7 @@ test("creates a private text skill and uses it with original-message recovery", 
   await expect(table.getByRole("columnheader",{name:"事项"})).toBeVisible();
   await expect(table.getByRole("row",{name:"校对说明书 待确认"})).toBeVisible();
   await expect(page.locator('img[src="https://chat-compose.invalid/pixel"]')).toHaveCount(0);
-  expect(sends).toBe(2);
+  expect(sends).toBe(1);
   await page.getByRole("button",{name:"选择技能",exact:true}).click();
   await page.getByRole("dialog",{name:"选择技能"}).getByRole("button",{name:draft.displayName}).click();
   await page.getByRole("textbox",{name:"要处理的文字",exact:true}).fill(laterInput);
@@ -408,7 +442,7 @@ test("creates a private text skill and uses it with original-message recovery", 
   await expect(page.getByRole("textbox",{name:"要处理的文字",exact:true})).toBeDisabled();
   await page.getByRole("button",{name:"核对原消息"}).click();
   await expect(page.getByText(/核对不会重新发送/)).toBeVisible();
-  expect(unknownReads).toBe(2);
+  expect(unknownReads).toBe(1);
   expect(storeRoutes).toBe(0);
 });
 test("retains the input through the original create retry without dispatching a message", async ({page,context,baseURL},info) => {
@@ -439,7 +473,7 @@ test("retains the input through the original create retry without dispatching a 
     const json=(data:unknown,status=200)=>route.fulfill({status,contentType:"application/json",body:JSON.stringify(data)}),path=url.pathname;
     if(path==="/api/workbench/context")return json({user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,aiWorkbenchAvailable:true,aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchPlanningReadiness:"AVAILABLE",organizations:[{id:"org",name:"合成测试企业",roles:["listingkit_admin"],permissions:["workbench.chat.use","workbench.chat.read"],capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}]});
     if(path==="/api/workbench/chat/conversations/scopes") {const kind=url.searchParams.get("kind")!,projectId=url.searchParams.get("projectId"),storeId=url.searchParams.get("storeId");return json({options:[{scope:{version:"workbench-scope-v1",kind,...(projectId?{projectId}:{}),...(storeId?{storeId}:{})},confirmation,...(projectId?{projectName:"合成项目",storeName:"合成关联店铺"}:storeId?{storeName:"合成店铺"}:{})}],next:"",incomplete:false});}
-    if(path==="/api/workbench/chat/conversations"&&req.method()==="POST"){creates++;if(creates===1){firstKey=req.headers()["idempotency-key"];firstBody=req.postData()!;return json({code:"OUTCOME_UNKNOWN"},503);}expect(req.headers()["idempotency-key"]).toBe(firstKey);expect(req.postData()).toBe(firstBody);return json({conversation,replay:true});}
+    if(path==="/api/workbench/chat/conversations"&&req.method()==="POST"){creates++;if(creates===1){firstKey=req.headers()["idempotency-key"];firstBody=req.postData()!;return json({code:"OUTCOME_UNKNOWN"},503);}expect(req.headers()["idempotency-key"]).toBe(firstKey);expect(req.postDataJSON()).toEqual({...JSON.parse(firstBody),receiptOnly:true});return json({conversation,replay:true});}
     if(path===`/api/workbench/chat/conversations/${id}`&&req.method()==="GET")return json({conversation,messages:[],proposals:[],before:""});
     if(path.endsWith("/messages")){messages++;return json({code:"NOT_FOUND"},404);}
     return json({code:"NOT_FOUND"},404);
@@ -457,6 +491,14 @@ test("retains the input through the original create retry without dispatching a 
       await page.screenshot({path:info.outputPath(`chat-compose-${viewport.width}-${theme}.png`)});
     }
   }
+  await page.setViewportSize({width:390,height:844});
+  await page.goto("/workbench/ai/chat/new?projectId=fixture-project");
+  await expect(page.getByText("工作背景：合成项目 · 合成关联店铺")).toBeVisible();
+  await page.screenshot({path:info.outputPath("chat-compose-project-mobile.png")});
+  await page.goto("/workbench/ai/chat/new?storeId=fixture-store");
+  await expect(page.getByText("工作背景：合成店铺")).toBeVisible();
+  await page.goto("/workbench/ai/chat/new");
+  await expect(page.getByLabel("需求")).toBeEnabled();
   const top=(await page.getByLabel("需求").boundingBox())!.y;
   await page.getByLabel("需求").fill("【合成测试】请整理商品描述");
   expect(Math.abs((await page.getByLabel("需求").boundingBox())!.y-top)).toBeLessThan(2);
@@ -475,15 +517,13 @@ test("retains the input through the original create retry without dispatching a 
   await expect(page.getByRole("button",{name:"核对原创建请求"})).toBeVisible();
   await page.reload(); await expect(page.getByLabel("需求")).toHaveValue("【合成测试】请整理商品描述");
   await page.getByRole("button",{name:"核对原创建请求"}).click();
-  await page.waitForURL(`**/workbench/ai/chat/${id}`);
+  await expect(page.getByRole("button",{name:"继续发送原消息",exact:true})).toBeEnabled();
+  await expect(page).toHaveURL(/\/chat\/new$/);
   await expect(page.getByLabel("需求")).toHaveValue("【合成测试】请整理商品描述");
   expect(creates).toBe(2); expect(messages).toBe(0);
-  await page.setViewportSize({width:390,height:844});
   await page.goto("/workbench/ai/chat/new?projectId=fixture-project");
-  await expect(page.getByText("工作背景：合成项目 · 合成关联店铺")).toBeVisible();
-  await page.screenshot({path:info.outputPath("chat-compose-project-mobile.png")});
-  await page.goto("/workbench/ai/chat/new?storeId=fixture-store");
-  await expect(page.getByText("工作背景：合成店铺")).toBeVisible();
+  await expect(page.getByText("工作背景：原请求待核对")).toBeVisible();
+  await expect(page.getByRole("button",{name:"核对原创建请求"})).toBeDisabled();
   expect(messages).toBe(0); expect(creates).toBe(2);
 });
 

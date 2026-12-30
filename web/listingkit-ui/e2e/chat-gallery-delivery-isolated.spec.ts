@@ -428,7 +428,7 @@ for(const width of [1440,390]){
 // All gallery requests in these two tests traverse the real authenticated
 // Next BFF and Go/PG/PNG/ZIP fixture, including the partial-only action.
 for(const width of [1440,390]){
- test("saves the available storyboard, verifies it and preserves old images when one becomes ready at "+width,async({page,context,baseURL},info)=>{
+ test("saves the available storyboard, verifies it and preserves old images when one becomes ready at "+width,{tag:"@go-gallery"},async({page,context,baseURL},info)=>{
   test.skip(!live,"requires the isolated Go gallery bridge");
   test.setTimeout(90000);
   const origin=baseURL!,conversation=id(width===390?"c":"a"),message=id(width===390?"d":"b");
@@ -699,7 +699,7 @@ for(const width of [1440,390]){
 // Same-release selection originates in buildSavedStoryboard. All preview,
 // approval, receipt and download requests use the real Go handler and BFF.
 for (const [width, keys] of [[1440, ["0", "1", "4"]], [390, ["5", "8", "9"]]] as const) {
- test("requires an explicit same-release close-up and leaves archived images untouched at "+width,async({page,context,baseURL},info)=>{
+ test("requires an explicit same-release close-up and leaves archived images untouched at "+width,{tag:"@go-gallery"},async({page,context,baseURL},info)=>{
   test.skip(!live,"requires the isolated Go gallery bridge");
   test.setTimeout(145000);
   const origin=baseURL!,endpoint=(process.env.LISTINGKIT_SERVICE_API_BASE??"").replace(/\/api\/v1$/,"");

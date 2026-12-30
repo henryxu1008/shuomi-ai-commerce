@@ -27,6 +27,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/commercetoolauth"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/internal/rolefixture"
 	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
 	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
@@ -149,7 +150,7 @@ func TestAssetInspectPostgresExactFreshReadChain(t *testing.T) {
 		change func()
 		code   commercetool.ErrorCode
 	}{
-		{"revoked read", func() { client.grants[0].Roles = []string{"listingkit_viewer"} }, commercetool.ErrorPermissionDenied},
+		{"revoked read", func() { client.grants[0].Roles = []string{authz.EnterpriseRoleKey("org-a", 2)} }, commercetool.ErrorPermissionDenied},
 		{"provider failure", func() { client.err = errors.New("provider unavailable") }, commercetool.ErrorIdentityIntegrity},
 		{"wrong org", func() { request.RequestedOrganizationID = "org-b" }, commercetool.ErrorIdentityIntegrity},
 		{"expired", func() { *now = request.Identity.TokenExpiresAt }, commercetool.ErrorIdentityIntegrity},
@@ -157,7 +158,7 @@ func TestAssetInspectPostgresExactFreshReadChain(t *testing.T) {
 	for _, check := range checks {
 		t.Run(check.name, func(t *testing.T) {
 			client.err = nil
-			client.grants[0].Roles = []string{"listingkit_operator"}
+			client.grants[0].Roles = []string{authz.EnterpriseRoleKey("org-a", 1)}
 			request.RequestedOrganizationID = "org-a"
 			*now = request.Identity.TokenExpiresAt.Add(-time.Minute)
 			if _, err := invoke("product-1", "shein", 1); err != nil {
@@ -203,7 +204,7 @@ func (assetAuditFixture) RecordToolCall(context.Context, commercetool.AuditRecor
 func newAssetInvoker(t *testing.T, db *gorm.DB) (*assetinspect.Invoker, commercetoolauth.OrganizationRequest, *assetAuthorizationFixture, *time.Time) {
 	t.Helper()
 	now := time.Date(2026, 9, 12, 0, 0, 0, 0, time.UTC)
-	client := &assetAuthorizationFixture{grants: []authidentity.OrganizationGrant{{OrganizationID: "org-a", ProjectID: "project", Roles: []string{"listingkit_operator"}}}}
+	client := &assetAuthorizationFixture{grants: []authidentity.OrganizationGrant{{OrganizationID: "org-a", ProjectID: "project", Roles: []string{authz.EnterpriseRoleKey("org-a", 1)}}}}
 	owner := workbenchcontext.NewResolver(workbenchcontext.NewGrantResolver(client, workbenchcontext.NewGrantCache(func() time.Time { return now })), "project", "v1", nil, workbenchcontext.WithResolverClock(func() time.Time { return now }))
 	fresh, err := commercetoolauth.NewFreshWorkbenchPrincipalResolver(commercetoolauth.FreshOrganizationResolverFunc(func(ctx context.Context, r commercetoolauth.OrganizationRequest) (authidentity.AuthenticatedIdentity, error) {
 		return owner.Resolve(ctx, httproute.OrganizationAccessPolicyLiveWrite, workbenchcontext.ResolveInput{Identity: r.Identity, BearerToken: r.BearerToken, RequestedOrganizationID: r.RequestedOrganizationID})
@@ -215,6 +216,7 @@ func newAssetInvoker(t *testing.T, db *gorm.DB) (*assetinspect.Invoker, commerce
 	if err != nil {
 		t.Fatal(err)
 	}
+	policy.SetRolePolicyReader(rolefixture.Module("agents"))
 	authorizer, err := commercetoolauth.NewCasbinAuthorizer(policy)
 	if err != nil {
 		t.Fatal(err)

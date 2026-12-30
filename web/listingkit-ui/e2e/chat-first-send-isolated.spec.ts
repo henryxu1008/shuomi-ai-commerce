@@ -183,8 +183,10 @@ for(const {mode,general,migration} of cases)test("first plain send uses its orig
    await retry.click();
   }
  }
- await expect(page.getByText(postedText,{exact:true})).toBeVisible({timeout:6000});
- await expect(page.getByText("这是一条真实流程的合成回复。",{exact:true})).toBeVisible();
+ // Recovery can still show the pending draft while the original conversation mounts.
+ const transcript=page.getByRole("region",{name:"会话消息",exact:true});
+ await expect(transcript.getByText(postedText,{exact:true})).toBeVisible({timeout:6000});
+ await expect(transcript.getByText("这是一条真实流程的合成回复。",{exact:true})).toBeVisible();
  await expect(input).toHaveValue("");
  if(mode==="success"){
   for(const label of navigationLabels)await expect(navigation.getByRole("link",{name:label,exact:true})).toBeVisible();

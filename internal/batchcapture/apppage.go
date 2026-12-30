@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mxschmitt/playwright-go"
@@ -225,19 +226,20 @@ func (d *Driver) ReadAppScope(page playwright.Page) (AppScope, error) {
 // outside would let the page change organization between the comparison and the
 // click, which is precisely the window design section 15.11 records as the
 // remaining risk.
-func (d *Driver) ConfirmAndSubmit(page playwright.Page, approved AppScope) (SubmitOutcome, error) {
+func (d *Driver) ConfirmAndSubmit(page playwright.Page, approved AppScope, handoffURL string) (SubmitOutcome, error) {
 	if !approved.IsComplete() {
 		return SubmitOutcome{}, fmt.Errorf("%w: approved scope is incomplete", ErrScopeMismatch)
 	}
-	// Guard 3: a page that already refused must never be clicked.
-	refused, err := d.pageRefusal(page)
+	// A tab may navigate while the operator is confirming the identity.
+	// Bind the same document checks to both the click and each receipt read.
+	ref, err := captureRefFromURL(handoffURL)
 	if err != nil {
 		return SubmitOutcome{}, err
 	}
-	if refused != "" {
-		return SubmitOutcome{}, fmt.Errorf("%w: %s", ErrSubmitRefused, refused)
-	}
-	script := `(() => {
+	base, _, _ := strings.Cut(handoffURL, "#")
+	recoveryURL := base + "#" + recoveryParameter + "=" + ref.IdempotencyKey
+	identity := `
+		const sameOperation = location.href === ` + jsonString(handoffURL) + ` || location.href === ` + jsonString(recoveryURL) + `;
 		const text = selector => {
 			const node = document.querySelector(selector);
 			return node === null ? null : (node.textContent || '').trim();
@@ -246,6 +248,11 @@ func (d *Driver) ConfirmAndSubmit(page playwright.Page, approved AppScope) (Subm
 		const organizationId = text('` + selScopeOrganization + `');
 		const approve = ` + jsonString(approved.ActorID) + `;
 		const approveOrg = ` + jsonString(approved.OrganizationID) + `;
+		const sameScope = actorId === approve && organizationId === approveOrg;`
+	script := `(() => {` + identity + `
+		if (!sameOperation) return JSON.stringify({status: 'operation_changed'});
+		const refusal = text('` + selSubmitRefusal + `');
+		if (refusal) return JSON.stringify({status: 'refused', refusal});
 		const control = document.querySelector('` + selConfirmAndSubmit + `');
 		if (control === null) {
 			return JSON.stringify({status: 'control_missing', actorId, organizationId});
@@ -256,7 +263,7 @@ func (d *Driver) ConfirmAndSubmit(page playwright.Page, approved AppScope) (Subm
 		if (!actorId || !organizationId) {
 			return JSON.stringify({status: 'scope_unreadable', actorId, organizationId});
 		}
-		if (actorId !== approve || organizationId !== approveOrg) {
+		if (!sameScope) {
 			return JSON.stringify({status: 'scope_mismatch', actorId, organizationId});
 		}
 		control.click();
@@ -267,6 +274,7 @@ func (d *Driver) ConfirmAndSubmit(page playwright.Page, approved AppScope) (Subm
 		return SubmitOutcome{}, fmt.Errorf("%w: %v", ErrSubmitUnavailable, err)
 	}
 	var probe struct {
+		Refusal        string `json:"refusal"`
 		Status         string `json:"status"`
 		ActorID        string `json:"actorId"`
 		OrganizationID string `json:"organizationId"`
@@ -277,6 +285,10 @@ func (d *Driver) ConfirmAndSubmit(page playwright.Page, approved AppScope) (Subm
 	}
 	switch probe.Status {
 	case "clicked":
+	case "refused":
+		return SubmitOutcome{}, fmt.Errorf("%w: %s", ErrSubmitRefused, probe.Refusal)
+	case "operation_changed":
+		return SubmitOutcome{}, fmt.Errorf("%w: handoff changed before confirmation", ErrSubmitUnavailable)
 	case "scope_unreadable":
 		// An unreadable scope is reported as unavailable, never as a mismatch: the
 		// two demand different diagnosis even though both stop the batch.
@@ -290,20 +302,7 @@ func (d *Driver) ConfirmAndSubmit(page playwright.Page, approved AppScope) (Subm
 	default:
 		return SubmitOutcome{}, fmt.Errorf("%w: unexpected probe %q", ErrSubmitUnavailable, probe.Status)
 	}
-	return d.waitForTerminalResult(page)
-}
-
-// pageRefusal reads the page's own refusal message, if any.
-func (d *Driver) pageRefusal(page playwright.Page) (string, error) {
-	raw, err := page.Evaluate(`(() => {
-		const node = document.querySelector('` + selSubmitRefusal + `');
-		return node === null ? '' : (node.textContent || '').trim();
-	})()`)
-	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrSubmitUnavailable, err)
-	}
-	text, _ := raw.(string)
-	return text, nil
+	return d.waitForTerminalResult(page, identity)
 }
 
 // waitForTerminalResult waits for the capture page to report a terminal state.
@@ -318,8 +317,20 @@ func (d *Driver) pageRefusal(page playwright.Page) (string, error) {
 // Everything else is an error, because design section 15.10 requires a deterministic
 // result to be recorded and anything less to become `outcome_unknown` rather than be
 // guessed.
-func (d *Driver) waitForTerminalResult(page playwright.Page) (SubmitOutcome, error) {
-	return waitForSubmitResult(func(script string) (any, error) { return page.Evaluate(script) }, d.timeout, appContractPollInterval)
+func (d *Driver) waitForTerminalResult(page playwright.Page, identity string) (SubmitOutcome, error) {
+	return waitForSubmitResult(func(script string) (any, error) {
+		// A pending render may temporarily hide the scope. Never read
+		// another account's result or adopt a different operation's receipt.
+		value, err := page.Evaluate(`(() => {` + identity + `
+			if (!sameOperation || (actorId && actorId !== approve) || (organizationId && organizationId !== approveOrg)) return null;
+			if (!sameScope) return '{}';
+			return ` + script + `;
+		})()`)
+		if err == nil && value == nil {
+			return nil, errors.New("operation or approved scope changed before receipt")
+		}
+		return value, err
+	}, d.timeout, appContractPollInterval)
 }
 
 // submitProbe is the page state the terminal wait reads in one evaluation. The result

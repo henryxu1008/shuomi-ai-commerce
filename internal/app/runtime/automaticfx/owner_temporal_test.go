@@ -29,6 +29,9 @@ import (
 
 func fixture(t *testing.T) (*gorm.DB, *store.Store) {
 	t.Helper()
+	if os.Getenv("ISSUE830_TEST_DSN") == "" && os.Getenv("SHUOMI_CI_OWNED_FX") != "1" {
+		t.Skip("requires isolated PostgreSQL")
+	}
 	u, err := url.Parse(os.Getenv("ISSUE830_TEST_DSN"))
 	require.NoError(t, err)
 	require.Equal(t, "127.0.0.1", u.Hostname())
@@ -90,11 +93,7 @@ func (r *racingPriceRepository) Current(ctx context.Context, scope d.Scope) (d.R
 }
 
 func TestAutomaticFXIsolatedTemporalExistingRateChecksAtExpiry(t *testing.T) {
-	addr := os.Getenv("FX_ISOLATED_TEMPORAL")
-	if addr == "" || os.Getenv("ISSUE830_TEST_DSN") == "" {
-		t.Skip("requires isolated Temporal and PostgreSQL")
-	}
-	require.Equal(t, "127.0.0.1:7233", addr)
+	addr := runtime.IsolatedTemporalAddress(t)
 	_, repo := fixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -135,16 +134,12 @@ func TestAutomaticFXIsolatedTemporalExistingRateChecksAtExpiry(t *testing.T) {
 }
 
 func TestAutomaticFXIsolatedTemporalManualRace(t *testing.T) {
-	addr := os.Getenv("FX_ISOLATED_TEMPORAL")
-	if addr == "" || os.Getenv("ISSUE830_TEST_DSN") == "" {
-		t.Skip("requires isolated Temporal and PostgreSQL")
-	}
-	require.Equal(t, "127.0.0.1:7233", addr)
 	for _, tc := range []struct {
 		name      string
 		changeUSD bool
 	}{{"manual-usd", true}, {"manual-eur", false}} {
 		t.Run(tc.name, func(t *testing.T) {
+			addr := runtime.IsolatedTemporalAddress(t)
 			_, repo := fixture(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 			defer cancel()
@@ -224,11 +219,7 @@ func TestAutomaticFXIsolatedTemporalManualRace(t *testing.T) {
 // This test is explicitly opt-in and must target a task-owned Temporal and
 // PostgreSQL pair. It has no model credential or provider network connection.
 func TestAutomaticFXIsolatedTemporalScheduleAndOwner(t *testing.T) {
-	addr := os.Getenv("FX_ISOLATED_TEMPORAL")
-	if addr == "" || os.Getenv("ISSUE830_TEST_DSN") == "" {
-		t.Skip("requires explicitly isolated Temporal and PostgreSQL")
-	}
-	require.Equal(t, "127.0.0.1:7233", addr)
+	addr := runtime.IsolatedTemporalAddress(t)
 	db, repo := fixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()

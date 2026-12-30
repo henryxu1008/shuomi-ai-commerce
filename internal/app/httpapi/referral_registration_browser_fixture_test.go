@@ -145,21 +145,20 @@ func referralBinaryConfig(t *testing.T, owner *gorm.DB, connection *config.Datab
 			require.NoError(t, owner.Exec(`GRANT USAGE, SELECT ON SEQUENCE public.account_business_profile_audit_events_id_seq TO `+role).Error)
 		}
 	}
-	require.NoError(t, owner.Exec(`GRANT SELECT,INSERT ON public.referral_codes,public.registration_intents,public.referral_relations,public.referral_receipts,public.registration_admission_buckets TO referral_runtime; GRANT UPDATE(state,ciphertext,lease_until) ON public.registration_intents TO referral_runtime; GRANT UPDATE,DELETE ON public.registration_admission_buckets TO referral_runtime; ALTER ROLE commercial_reader SET default_transaction_read_only=on`).Error)
+	require.NoError(t, owner.Exec(`GRANT SELECT,INSERT ON public.referral_codes,public.registration_intents,public.referral_relations,public.referral_receipts,public.registration_admission_buckets TO referral_runtime;
+GRANT SELECT,INSERT ON public.referral_earnings_ledger,public.referral_refund_operations,public.referral_chargeback_operations,
+    public.referral_withdrawal_operations,public.referral_earnings_audit_events TO referral_runtime;
+GRANT SELECT,INSERT,UPDATE ON public.referral_earning_claims,public.referral_earnings_projection,public.referral_withdrawals TO referral_runtime;
+GRANT UPDATE(state,ciphertext,lease_until) ON public.registration_intents TO referral_runtime; GRANT UPDATE,DELETE ON public.registration_admission_buckets TO referral_runtime; ALTER ROLE commercial_reader SET default_transaction_read_only=on`).Error)
 	cfg.SourceAccountDatabase = dbConfig("source_account_runtime")
-	write := func(name string, b []byte) string {
-		path := filepath.Join(t.TempDir(), name)
-		require.NoError(t, os.WriteFile(path, b, 0600))
-		return path
-	}
-	secret := func(name string) string {
+	secret := func() string {
 		b := make([]byte, 32)
 		_, err := rand.Read(b)
 		require.NoError(t, err)
-		return write(name, []byte(hex.EncodeToString(b)))
+		return writeSMSPrivateConfig(t, hex.EncodeToString(b))
 	}
 	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.api.Certificate().Raw})
-	cfg.Referrals = currentapplication.ReferralsConfig{ReferralsConfig: config.ReferralsConfig{Enabled: true, Issuer: f.identity.URL, InstanceID: "fixture-instance", SignupOrganizationID: "fixture-signup", ProviderOrigin: f.api.URL, OfficialLoginOrigin: "https://login.example", PublicAppOrigin: "https://app.example", CredentialFile: secret("machine"), ServiceCredentialFile: secret("service"), LookupKeyFile: secret("lookup"), KeyID: "k1", ProofKeyFiles: map[string]string{"k1": secret("proof")}, EncryptionKeyFiles: map[string]string{"k1": secret("encryption")}, ProviderCAFile: write("provider-ca.pem", ca)}, Database: dbConfig("referral_runtime")}
+	cfg.Referrals = currentapplication.ReferralsConfig{ReferralsConfig: config.ReferralsConfig{Enabled: true, Issuer: f.identity.URL, InstanceID: "fixture-instance", SignupOrganizationID: "fixture-signup", ProviderOrigin: f.api.URL, OfficialLoginOrigin: "https://login.example", PublicAppOrigin: "https://app.example", CredentialFile: secret(), ServiceCredentialFile: secret(), LookupKeyFile: secret(), KeyID: "k1", ProofKeyFiles: map[string]string{"k1": secret()}, EncryptionKeyFiles: map[string]string{"k1": secret()}, ProviderCAFile: writeSMSPrivateConfig(t, string(ca))}, Database: dbConfig("referral_runtime")}
 	token, err := os.ReadFile(cfg.Referrals.CredentialFile)
 	require.NoError(t, err)
 	f.mu.Lock()
@@ -173,13 +172,7 @@ func TestReferralRegistrationNormalBinaryPostgres(t *testing.T) {
 	f := newReferralProviderFixture(t)
 	cfg := referralBinaryConfig(t, owner, connection, f)
 	dir := t.TempDir()
-	binary := filepath.Join(dir, "current-application.exe")
-	buildCtx, buildCancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer buildCancel()
-	build := exec.CommandContext(buildCtx, "go", "build", "-o", binary, "./cmd/current-application")
-	build.Dir = filepath.Join("..", "..", "..")
-	output, err := build.CombinedOutput()
-	require.NoError(t, err, string(output))
+	binary := buildCurrentApplicationTestBinary(t)
 	service, err := os.ReadFile(cfg.Referrals.ServiceCredentialFile)
 	require.NoError(t, err)
 	client := &http.Client{Timeout: 5 * time.Second}
@@ -215,8 +208,7 @@ func TestReferralRegistrationNormalBinaryPostgres(t *testing.T) {
 		require.NoError(t, listener.Close())
 		data, err := json.Marshal(cfg)
 		require.NoError(t, err)
-		manifest := filepath.Join(dir, "runtime.json")
-		require.NoError(t, os.WriteFile(manifest, data, 0600))
+		manifest := writeSMSPrivateConfig(t, string(data))
 		shutdown := filepath.Join(dir, fmt.Sprintf("stop-%d", cfg.Listen.Port))
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
@@ -232,19 +224,28 @@ func TestReferralRegistrationNormalBinaryPostgres(t *testing.T) {
 			require.Error(t, <-done)
 			require.NoError(t, ctx.Err(), "startup did not reject promptly")
 		} else {
-			require.Eventually(t, func() bool {
-				res, e := client.Get(base + "/api/v1/account/profile")
-				if e != nil {
-					return false
+			deadline := time.Now().Add(20 * time.Second)
+			for {
+				select {
+				case err := <-done:
+					require.False(t, bytes.Contains(logs.Bytes(), service), "service credential logged")
+					t.Fatalf("registration fixture exited before readiness: %v", err)
+				case <-time.After(50 * time.Millisecond):
 				}
-				defer res.Body.Close()
-				return res.StatusCode == 401
-			}, 12*time.Second, 50*time.Millisecond)
+				res, e := client.Get(base + "/api/v1/account/profile")
+				if e == nil {
+					res.Body.Close()
+					if res.StatusCode == 401 {
+						break
+					}
+				}
+				require.True(t, time.Now().Before(deadline), "registration fixture did not become ready")
+			}
 			exercise()
 			require.NoError(t, os.WriteFile(shutdown, []byte("stop"), 0600))
-			require.NoError(t, <-done, logs.String())
+			require.NoError(t, <-done)
 		}
-		require.NotContains(t, logs.String(), string(service))
+		require.False(t, bytes.Contains(logs.Bytes(), service), "service credential logged")
 		require.NotContains(t, logs.String(), "fixture-password")
 		conn, e := net.DialTimeout("tcp", cfg.ListenAddress(), 100*time.Millisecond)
 		if conn != nil {

@@ -25,7 +25,7 @@ func TestAccountAuditCommittedHistoryPostgres(t *testing.T) {
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	service := newRegistryService(t, db, now)
-	operator := registryIdentity(now, "B", "actor-B", "listingkit_operator")
+	operator := registryIdentity(now, "B", "actor-B")
 	key := uuid.NewString()
 	first, err := service.Register(operator, key, registry.RegisterInput{DisplayName: "not in audit", Platform: "1688"})
 	if err != nil {
@@ -41,7 +41,7 @@ func TestAccountAuditCommittedHistoryPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = service.Register(registryIdentity(now, "A", "actor-A", "listingkit_operator"), uuid.NewString(), registry.RegisterInput{DisplayName: "foreign", Platform: "1688"}); err != nil {
+	if _, err = service.Register(registryIdentity(now, "A", "actor-A"), uuid.NewString(), registry.RegisterInput{DisplayName: "foreign", Platform: "1688"}); err != nil {
 		t.Fatal(err)
 	}
 	repo, err := store.NewRepository(ctx, db)
@@ -148,7 +148,7 @@ func TestAccountAuditCommittedHistoryPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Exercise a larger immutable owner chain, without inserting fabricated rows.
-	scale := registryIdentity(now, "scale", "actor-scale", "listingkit_operator")
+	scale := registryIdentity(now, "scale", "actor-scale")
 	created, err := service.Register(scale, uuid.NewString(), registry.RegisterInput{DisplayName: "scale", Platform: "1688"})
 	if err != nil {
 		t.Fatal(err)

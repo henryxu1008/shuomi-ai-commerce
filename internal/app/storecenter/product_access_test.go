@@ -8,6 +8,7 @@ import (
 	model "github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shein/model"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"github.com/stretchr/testify/require"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -15,11 +16,11 @@ import (
 type productMaterialReader struct {
 	material storecenter.ProductExecutionMaterial
 	err      error
-	reads    int
+	reads    atomic.Int64
 }
 
 func (r *productMaterialReader) ReadProductExecution(context.Context, storecenter.ProductExecutionSubject, string, storecenter.ProductExecutionAuthorizer, time.Time) (storecenter.ProductExecutionMaterial, error) {
-	r.reads++
+	r.reads.Add(1)
 	return r.material, r.err
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 )
 
 type productReviewResolverStub struct {
+	mu     sync.Mutex // Concurrent HTTP requests share this recorder.
 	policy httproute.OrganizationAccessPolicy
 	input  workbenchcontext.ResolveInput
 	value  authidentity.AuthenticatedIdentity
@@ -24,7 +26,9 @@ type productReviewResolverStub struct {
 }
 
 func (stub *productReviewResolverStub) Resolve(_ context.Context, policy httproute.OrganizationAccessPolicy, input workbenchcontext.ResolveInput) (authidentity.AuthenticatedIdentity, error) {
+	stub.mu.Lock()
 	stub.policy, stub.input = policy, input
+	stub.mu.Unlock()
 	return stub.value, stub.err
 }
 

@@ -183,23 +183,17 @@ func ImportOne(driver *Driver, opts ImportOptions) (ImportResult, error) {
 			fmt.Errorf("%w: page classified as %s before any capture", ErrVerdictStop, verdict))
 	}
 
-	// Judgment B is whether the required fields were actually obtained. Capture()
-	// returning nil only means the popup settled: the extension signals a refused
-	// capture by leaving handoff disabled, so Captured() is the success signal.
-	// Otherwise a page with no product data would be judged capturable, and a
-	// definitively delisted page would never be recognised as such.
-	popupState, captureErr := popup.Capture()
-	observation.ProductDataPresent = captureErr == nil && popupState.Captured()
-	captureNote := "capture produced no product data"
-	if captureErr != nil {
-		captureNote = captureErr.Error()
+	// The popup now captures and hands off in a single action. Only
+	// explicit, visible delisting is final before that click; the extension
+	// remains the authority on whether it can produce a usable payload.
+	if observation.FinalURL != item.URL || observation.RawHTML == "" {
+		result.Verdict = VerdictIndeterminate
+		return stopWithoutSubmit(persist, queue, item, opts.QueuePath, result,
+			fmt.Errorf("%w: product page could not be confirmed", ErrVerdictStop))
 	}
-	verdict := Classify(observation)
-	result.Verdict = verdict
-	switch verdict {
-	case VerdictProceed:
-		// Continue to the handoff below.
-	case VerdictSingleItemFailure:
+	if IsDefinitivelyDelisted(observation.BodyText) {
+		verdict := VerdictSingleItemFailure
+		result.Verdict = verdict
 		// A definitively delisted product is a deterministic failure of this item
 		// and, in a batch, the loop continues with the next one (design section 7).
 		// No payload was ever handed to the application, so nothing is ambiguous.
@@ -210,9 +204,6 @@ func ImportOne(driver *Driver, opts ImportOptions) (ImportResult, error) {
 			return result, fmt.Errorf("%w: %v", ErrQueueWriteFailed, err)
 		}
 		return result, fmt.Errorf("%w: %s", ErrVerdictStop, item.Reason)
-	default:
-		return stopWithoutSubmit(persist, queue, item, opts.QueuePath, result, fmt.Errorf(
-			"%w: page classified as %s (%s)", ErrVerdictStop, verdict, captureNote))
 	}
 
 	// The handoff is split into prepare / dispatch / await because only the dispatch
@@ -228,17 +219,9 @@ func ImportOne(driver *Driver, opts ImportOptions) (ImportResult, error) {
 
 	// Phase one: record the intent to submit before the item can become submittable.
 	//
-	// It is written here, at the handoff boundary, rather than when the item is
-	// selected. Nothing before this point can reach the application - navigation, page
-	// classification and extension capture are all local - so an earlier record would
-	// make a crash during those steps look like an item that might have been submitted,
-	// blocking it on human verification although it provably never left the executor.
-	// Design section 4 D2.1 keeps auto-recapture forbidden only for a state that may
-	// have reached a submission, and its state machine is queued -> capturing ->
-	// captured -> submitting: this is exactly the captured -> submitting step.
-	//
-	// No key and no scope are written, because neither is knowable yet and writing a
-	// value the executor has not observed is what design section 15.6 rejected.
+	// The extension's one click can already open the application. Persist
+	// after local preflight but before clicking it, not after capture.
+	// The original key and any unconfirmed scope are not knowable yet.
 	item.State = ItemSubmitting
 	if needConsent {
 		// Neither value is knowable yet, and writing the flags' values would record a
@@ -273,6 +256,7 @@ func ImportOne(driver *Driver, opts ImportOptions) (ImportResult, error) {
 	if err != nil {
 		return stopAfterHandoff(persist, queue, item, opts.QueuePath, result, fmt.Errorf("read handoff key: %w", err))
 	}
+	result.Verdict = VerdictProceed
 	item.IdempotencyKey = ref.IdempotencyKey
 	result.IdempotencyKey = ref.IdempotencyKey
 	if err := persist(queue, opts.QueuePath); err != nil {
@@ -317,7 +301,7 @@ func ImportOne(driver *Driver, opts ImportOptions) (ImportResult, error) {
 	// read-then-compare here: a comparison performed in a different task from the
 	// click is exactly the race this design's guard 1 exists to remove, and a second
 	// check that no input can distinguish is untestable defence.
-	outcome, err := driver.ConfirmAndSubmit(page, approved)
+	outcome, err := driver.ConfirmAndSubmit(page, approved, appURL)
 	if err != nil {
 		return stopAfterHandoff(persist, queue, item, opts.QueuePath, result, err)
 	}
