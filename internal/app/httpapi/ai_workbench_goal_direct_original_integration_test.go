@@ -13,14 +13,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	imageapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/imageagent"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	"github.com/stretchr/testify/require"
 )
 
@@ -118,17 +115,11 @@ func (f *titleToShopifyFixture) checkGoalDirectOriginal(t *testing.T, a *aiWorkb
 		return titleListingHTTP(t, s, "POST", path+"adopt-original", key, body, want)
 	}
 	// A different active member cannot view or adopt an existing member's selection.
-	func() {
-		resolver := a.agent.resolver
-		a.agent.resolver = storeChoiceApprovalResolver(func(ctx context.Context, policy httproute.OrganizationAccessPolicy, in workbenchcontext.ResolveInput) (authidentity.AuthenticatedIdentity, error) {
-			i, e := resolver.Resolve(ctx, policy, in)
-			i.EffectiveMemberID = "member-B-replacement"
-			return i, e
-		})
-		defer func() { a.agent.resolver = resolver }()
-		require.NotContains(t, string(titleListingHTTP(t, s, "GET", path+"originals", "", nil, 404)), p.ID)
-		post(uuid.NewString(), directSelection(first), 404)
-	}()
+	checkGoalMemberReplacement(t, a, s, func(server *httptest.Server, code int) {
+		t.Helper()
+		require.NotContains(t, string(titleListingHTTP(t, server, "GET", path+"originals", "", nil, code)), p.ID)
+		require.NotContains(t, string(titleListingHTTP(t, server, "POST", path+"adopt-original", uuid.NewString(), directSelection(first), code)), p.ID)
+	})
 	f.shop.readDenied.Store(true)
 	titleListingHTTP(t, s, "GET", path+"originals", "", nil, 404)
 	post(uuid.NewString(), directSelection(first), 404)
