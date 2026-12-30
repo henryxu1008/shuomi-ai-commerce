@@ -128,6 +128,18 @@ func TestRenewalWindowsAndCapacity(t *testing.T) {
 		require.False(t, validRenewal(base, renewalNext(t, base, i, nil), []string{base.ID}))
 		changed := renewalNext(t, base, i, func(_ *d.PlatformPricesInput, a *d.AutomaticTextPrice) { a.MaxInput = 32000 })
 		require.True(t, validRenewal(base, changed, []string{base.ID}))
+		for _, hours := range []int{1, 72} {
+			capacity := renewalNext(t, base, i, func(in *d.PlatformPricesInput, a *d.AutomaticTextPrice) {
+				a.MaxInput = 32000
+				until := renewalNow.Add(time.Duration(hours) * time.Hour)
+				if a.Draft != nil {
+					a.Draft.EffectiveUntil = until
+				} else {
+					in.Prices[0].EffectiveUntil = until
+				}
+			})
+			require.Equal(t, hours == 72, validRenewal(base, capacity, []string{base.ID}))
+		}
 		expired := renewalBase(t, "plain", -time.Hour)
 		require.True(t, validRenewal(expired, renewalNext(t, expired, i, nil), []string{expired.ID}))
 	}

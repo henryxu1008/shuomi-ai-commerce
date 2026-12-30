@@ -62,7 +62,8 @@ func validRenewal(before, after d.Revision, ancestors []string) bool {
 	if observed.Before(last) || observed.After(now) || !now.Before(observed.Add(time.Minute)) || !now.Before(until) || until.After(observed.Add(7*24*time.Hour)) {
 		return false
 	}
-	if a.MaxInput == target.MaxInput && (expires.Sub(now) >= 48*time.Hour || !until.After(expires)) {
+	// A capacity correction does not prove a shorter source validity.
+	if until.Before(expires) || (a.MaxInput == target.MaxInput && (expires.Sub(now) >= 48*time.Hour || until.Equal(expires))) {
 		return false
 	}
 	// All rows in a refresh pass use the head at the start of the pass.
