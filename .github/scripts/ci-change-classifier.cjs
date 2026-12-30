@@ -44,6 +44,12 @@ function classifyChangedPaths(paths, { full = false } = {}) {
     if (!path) throw new Error("empty changed path");
 
     if (path === ".github/workflows/ci.yml" ||
+        path.startsWith(".github/scripts/critical_") ||
+        path.startsWith(".github/scripts/isolated-") ||
+        path.startsWith(".github/scripts/test_") ||
+        path.startsWith("tests/scripts/") ||
+        path.startsWith("tests/acceptance/retained/") ||
+        path.startsWith("extensions/erpnext-fulfillment/") ||
         path === ".github/scripts/ci-change-classifier.cjs" ||
         path === ".github/scripts/ci-change-classifier.test.cjs") {
       return fullSelection;

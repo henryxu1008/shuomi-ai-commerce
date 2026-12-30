@@ -2,7 +2,6 @@ package automaticfxruntime
 
 import (
 	"context"
-	"os"
 	"testing"
 	"time"
 
@@ -22,11 +21,7 @@ func (c terminateBeforeQuery) QueryWorkflowWithOptions(ctx context.Context, req 
 }
 
 func TestAutomaticFXIsolatedTemporalRejectsClosedQuery(t *testing.T) {
-	addr := os.Getenv("FX_ISOLATED_TEMPORAL")
-	if addr == "" {
-		t.Skip("requires explicitly isolated Temporal")
-	}
-	require.Equal(t, "127.0.0.1:7233", addr)
+	addr := IsolatedTemporalAddress(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	c, err := client.Dial(client.Options{HostPort: addr, Namespace: "default"})
@@ -45,11 +40,7 @@ func TestAutomaticFXIsolatedTemporalRejectsClosedQuery(t *testing.T) {
 }
 
 func TestAutomaticFXIsolatedTemporalStopSurvivesContinueAsNew(t *testing.T) {
-	addr := os.Getenv("FX_ISOLATED_TEMPORAL")
-	if addr == "" {
-		t.Skip("requires explicitly isolated Temporal")
-	}
-	require.Equal(t, "127.0.0.1:7233", addr)
+	addr := IsolatedTemporalAddress(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	c, err := client.Dial(client.Options{HostPort: addr, Namespace: "default"})

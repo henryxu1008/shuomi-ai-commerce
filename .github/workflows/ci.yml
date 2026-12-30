@@ -76,6 +76,9 @@ jobs:
       - name: Test CI policy evaluators and documentation link validation
         run: node --test .github/scripts/pr-scope-guard.test.cjs .github/scripts/ci-change-classifier.test.cjs .github/scripts/ci-document-links.test.cjs .github/scripts/local-test-entrypoints.test.cjs
 
+      - name: Verify test discovery and rejection of skipped tests
+        run: python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
+
       - name: Test source-only ListingKit image builds
         run: node --test tests/scripts/build-listingkit-images.test.mjs
 
@@ -222,7 +225,12 @@ jobs:
           go build ./cmd/browser-kernel-schema-init
 
   backend-race:
-    name: Backend Race Checks
+    name: Backend Race Checks (${{ matrix.suite }})
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [http, owners, workbench, services]
     needs: changes
     if: ${{ github.event_name == 'push' || needs.changes.outputs.backend == 'true' }}
     runs-on: ubuntu-latest
@@ -243,38 +251,78 @@ jobs:
 
       - *test-fixture-docker-mirror
 
-      - name: Verify platform chat price locks and authorization at commit
+      - name: Install browser dependencies for isolated HTTP tests
+        if: matrix.suite == 'http'
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/listingkit-ui/package.json
+          run_install: false
+
+      - name: Install Node for client contracts
+        if: matrix.suite == 'http' || matrix.suite == 'services' || matrix.suite == 'owners'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Prepare synthetic browser and extension fixtures
+        if: matrix.suite == 'services' || matrix.suite == 'owners'
+        working-directory: extensions/product-capture
         env:
-          ISSUE1089_OWNED_POSTGRES: "1"
-        run: go test -race -tags integration ./internal/app/schema/productagentruntime -run '^TestPlatformChatPreflightRecognizesActualRuntimeRole$' -count=1 -v
-
-      - name: Verify product policy adoption replay after a concurrent publication
-        run: go test -race -tags integration ./internal/integration/persistence/product/review -run '^TestPolicyAdoptionConcurrentReplayPostgres$' -count=1 -v
-
-      - name: Verify commercial reads stay bound to public PostgreSQL facts
-        run: go test -race -tags integration ./internal/app/httpapi -run '^TestCommercialReadVerifiedPublicSchemaPostgres$' -count=1 -v
-
-      - name: Verify startup schema cancellation and request context isolation
-        run: go test -race -tags integration ./internal/app/httpapi -run '^TestCurrentApplicationStartupSchemaContextPostgres$' -count=1 -v
-
-      - name: Verify concurrent referral settlements and withdrawal receipts
-        run: go test -race -tags integration ./internal/integration/persistence/referral -run '^(TestConcurrentSettlementNotifications|TestConcurrentWithdrawalReceiptPrecedesVersionCheck)$' -count=1 -v
-
-      - name: Verify immutable browser kernel catalog and serving authority
-        run: go test -race -tags integration ./internal/integration/persistence/browserkernel ./internal/app/httpapi -run '^(TestKernelCatalogPostgres|TestCurrentApplicationKernelCatalogPostgres)$' -count=1 -v
-
-      - name: Verify normal application Knowledge preclaim crash recovery
-        run: go test -race -tags integration ./internal/app/httpapi -run '^TestCurrentApplicationKnowledgePreclaimCrashRecovery$' -count=1 -v -timeout 8m
-
-      - name: Verify Chat concurrency, receipt replay and daily report readiness
-        run: go test -race -tags integration ./internal/integration/persistence/aiworkbench -run '^(TestChatTurnReplayDuringInitialLookup|TestConfirmationReplayDuringInitialReceiptLookup|TestConfirmPreflightFailureAdoptsConcurrentCommittedTask|TestConfirmReceiptPrecedesLaterStalenessAndKeepsOneTask|TestScheduledReportTwoDatabaseProtocol)$' -count=1 -v
-
-      - name: Verify settlement, wallet and payout method concurrency
-        run: go test -race -tags integration ./internal/integration/persistence/money -run '^(TestOrdinaryReversalPostgresRuntime|TestProviderTopUpPostgresConcurrentReceiptsAndZeroEarnings|TestWalletFinishConcurrentReplayPostgres|TestPayoutMethodConcurrentReplayPostgres|TestPaymentSettlementConcurrentReplayPostgres)$' -count=1 -v
-
-      - name: Run StoreCenter receipt concurrency race test
+          CAPTURE_APP_URL: http://127.0.0.1:4399/capture/1688
         run: |
-          go test -race ./internal/storecenter/racetest -count=1
+          npm ci
+          npm run build -- --fixture
+          chrome=$(command -v google-chrome)
+          echo "A1688_BROWSER=$chrome" >> "$GITHUB_ENV"
+          echo "BATCHCAPTURE_BROWSER=$chrome" >> "$GITHUB_ENV"
+          echo "BATCHCAPTURE_EXTENSION_DIST=$PWD/dist" >> "$GITHUB_ENV"
+
+      - name: Install isolated HTTP client fixtures
+        if: matrix.suite == 'http'
+        working-directory: web/listingkit-ui
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install chromium
+
+      - name: Build disposable object storage from the shipped recipes
+        if: matrix.suite == 'services' || matrix.suite == 'owners'
+        working-directory: deployments/docker/knowledge
+        run: |
+          docker pull alpine:3.22
+          for target in server client; do
+            image="local/ci-minio-$target:$GITHUB_SHA"
+            docker build -f Dockerfile.knowledge-storage --target "$target" -t "$image" .
+            echo "MINIO_TEST_${target^^}_IMAGE=$image" >> "$GITHUB_ENV"
+          done
+
+      - name: Discover and check isolated tests with the race detector
+        env:
+          GORACE: atexit_sleep_ms=0
+        run: xvfb-run -a python3 -Bu .github/scripts/critical_go.py "${{ matrix.suite }}"
+
+  isolated-business:
+    name: Isolated Business Contracts
+    needs: changes
+    if: ${{ github.event_name == 'push' || needs.changes.outputs.backend == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - *test-fixture-docker-mirror
+      - run: python3 -B .github/scripts/isolated-python.py retained
+      - run: python3 -B .github/scripts/isolated-python.py erpnext
+
+  native-contracts:
+    name: Windows Process and Script Contracts
+    needs: changes
+    if: ${{ github.event_name == 'push' || needs.changes.outputs.backend == 'true' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: pwsh -NoProfile -File .github/scripts/isolated-pester.ps1
+      - run: python -Bu .github/scripts/critical_go.py windows
 
   frontend:
     name: Frontend Checks
@@ -339,11 +387,11 @@ jobs:
       - name: Run typecheck
         run: pnpm typecheck
 
-      - name: Run browser and accessibility tests
-        run: pnpm test:e2e
-
       - name: Build frontend
         run: pnpm build
+
+      - name: Verify isolated browser and accessibility tests
+        run: pnpm test:ci:browser
 
   frontend-vitest:
     name: Frontend Vitest
@@ -461,6 +509,8 @@ jobs:
       - release-authority
       - backend
       - backend-race
+      - isolated-business
+      - native-contracts
       - frontend
       - frontend-vitest
       - capture-extension
@@ -479,6 +529,10 @@ jobs:
           RELEASE_RESULT: ${{ needs.release-authority.result }}
           RELEASE_SELECTED: ${{ needs.changes.outputs.release_authority }}
           BACKEND_RESULT: ${{ needs.backend.result }}
+          ISOLATED_BUSINESS_RESULT: ${{ needs.isolated-business.result }}
+          ISOLATED_BUSINESS_SELECTED: ${{ needs.changes.outputs.backend }}
+          NATIVE_SELECTED: ${{ needs.changes.outputs.backend }}
+          NATIVE_RESULT: ${{ needs.native-contracts.result }}
           BACKEND_RACE_RESULT: ${{ needs.backend-race.result }}
           BACKEND_RACE_SELECTED: ${{ needs.changes.outputs.backend }}
           BACKEND_SELECTED: ${{ needs.changes.outputs.backend }}
@@ -526,6 +580,8 @@ jobs:
             esac
           }
 
+          require_classified "isolated business" "$ISOLATED_BUSINESS_SELECTED" "$ISOLATED_BUSINESS_RESULT"
+          require_classified "native contracts" "$NATIVE_SELECTED" "$NATIVE_RESULT"
           require_success "change classification" "$CHANGES_RESULT"
           require_success "development admission tests" "$DEVELOPMENT_ADMISSION_TEST_RESULT"
           if [[ "$CI_EVENT" == "pull_request" ]]; then
@@ -560,6 +616,8 @@ jobs:
       - release-authority
       - backend
       - backend-race
+      - isolated-business
+      - native-contracts
       - frontend
       - frontend-vitest
       - capture-extension

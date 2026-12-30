@@ -82,7 +82,7 @@ func TestSourceAccountRegistryPostgresBusinessChain(t *testing.T) {
 	assertCount(t, db, "source_account_operations", "organization_id = ?", []any{"org-rollback"}, 0)
 
 	service := newRegistryService(t, db, now)
-	requestContext := registryIdentity(now, "org-b", "actor-1", "listingkit_operator")
+	requestContext := registryIdentity(now, "org-b", "actor-1")
 	key := uuid.NewString()
 	created, err := service.Register(requestContext, key, registry.RegisterInput{DisplayName: "Primary", Platform: "1688"})
 	if err != nil || created.Replayed {
@@ -128,11 +128,11 @@ func TestSourceAccountRegistryPostgresBusinessChain(t *testing.T) {
 	if after := registryBusinessState(t, db); after != before {
 		t.Fatalf("GET paths wrote business state:\nbefore=%s\nafter=%s", before, after)
 	}
-	if _, err := service.Get(registryIdentity(now, "org-other", "actor-1", "listingkit_operator"), created.Account.ID); !errors.Is(err, registry.ErrNotFound) {
+	if _, err := service.Get(registryIdentity(now, "org-other", "actor-1"), created.Account.ID); !errors.Is(err, registry.ErrNotFound) {
 		t.Fatalf("foreign Organization Get() error = %v", err)
 	}
 
-	pageContext := registryIdentity(now, "org-page", "actor-1", "listingkit_operator")
+	pageContext := registryIdentity(now, "org-page", "actor-1")
 	wantPageIDs := make(map[string]struct{}, 3)
 	for _, name := range []string{"First", "Second", "Third"} {
 		result, registerErr := service.Register(pageContext, uuid.NewString(), registry.RegisterInput{DisplayName: name, Platform: "1688"})
@@ -161,7 +161,7 @@ func TestSourceAccountRegistryPostgresBusinessChain(t *testing.T) {
 	}
 
 	reconstructed := newRegistryService(t, db, now.Add(time.Minute))
-	got, err = reconstructed.Get(registryIdentity(now, "org-b", "actor-1", "listingkit_operator"), created.Account.ID)
+	got, err = reconstructed.Get(registryIdentity(now, "org-b", "actor-1"), created.Account.ID)
 	if err != nil || got.Version != 3 || got.ManagementStatus != registry.ManagementStatusEnabled {
 		t.Fatalf("reconstructed Get() = %#v, %v", got, err)
 	}
@@ -185,7 +185,7 @@ func TestSourceAccountRegistryPostgresCommitFailureIsOutcomeUnknown(t *testing.T
 		t.Fatal(err)
 	}
 
-	requestContext := registryIdentity(now, "org-commit", "actor-1", "listingkit_operator")
+	requestContext := registryIdentity(now, "org-commit", "actor-1")
 	key := uuid.NewString()
 	if _, err := service.Register(requestContext, key, registry.RegisterInput{DisplayName: "Commit failure", Platform: "1688"}); !errors.Is(err, registry.ErrOutcomeUnknown) {
 		t.Fatalf("Register() commit error = %v, want ErrOutcomeUnknown", err)
@@ -225,7 +225,7 @@ func TestSourceAccountRegistryPostgresConcurrencyAndCapacity(t *testing.T) {
 	}
 	now := time.Date(2026, 9, 9, 1, 2, 3, 0, time.UTC)
 	service := newRegistryService(t, db, now)
-	requestContext := registryIdentity(now, "org-same", "actor-1", "listingkit_operator")
+	requestContext := registryIdentity(now, "org-same", "actor-1")
 	key := uuid.NewString()
 
 	const sameKeyCallers = 12
@@ -291,7 +291,7 @@ func TestSourceAccountRegistryPostgresConcurrencyAndCapacity(t *testing.T) {
 		t.Fatalf("state results success=%d conflict=%d", stateSuccess, stateConflict)
 	}
 
-	capacityContext := registryIdentity(now, "org-capacity", "actor-1", "listingkit_operator")
+	capacityContext := registryIdentity(now, "org-capacity", "actor-1")
 	const capacityCallers = registry.MaxAccountsPerOrganization + 4
 	capacityErrors := make(chan error, capacityCallers)
 	for index := 0; index < capacityCallers; index++ {
@@ -377,7 +377,7 @@ func TestSourceAccountRegistryRuntimeAlwaysUsesVerifiedPublicSchema(t *testing.T
 	// Schema admission and runtime queries remain bound to public even when
 	// public is absent from search_path and valid same-name shadows pre-exist.
 
-	requestContext := registryIdentity(now, "org-public", "actor-1", "listingkit_operator")
+	requestContext := registryIdentity(now, "org-public", "actor-1")
 	key := uuid.NewString()
 	created, err := service.Register(requestContext, key, registry.RegisterInput{DisplayName: "Public owner", Platform: "1688"})
 	if err != nil || created.Replayed {
@@ -496,6 +496,7 @@ func newRegistryService(t *testing.T, db *gorm.DB, now time.Time) *registry.Serv
 	if err != nil {
 		t.Fatal(err)
 	}
+	authorizer.SetRolePolicyReader(sourceRoleFixture{})
 	service, err := registry.NewService(repository, authorizer, registry.WithClock(func() time.Time { return now }))
 	if err != nil {
 		t.Fatal(err)
@@ -503,8 +504,8 @@ func newRegistryService(t *testing.T, db *gorm.DB, now time.Time) *registry.Serv
 	return service
 }
 
-func registryIdentity(now time.Time, organizationID, actor, role string) context.Context {
-	return authidentity.WithAuthenticatedIdentity(context.Background(), authidentity.AuthenticatedIdentity{TenantID: organizationID, EffectiveOrganizationID: organizationID, UserID: actor, Roles: []string{role}, TokenExpiresAt: now.Add(time.Hour)})
+func registryIdentity(now time.Time, organizationID, actor string) context.Context {
+	return authidentity.WithAuthenticatedIdentity(context.Background(), authidentity.AuthenticatedIdentity{TenantID: organizationID, EffectiveOrganizationID: organizationID, UserID: actor, Roles: []string{authz.EnterpriseRoleKey(organizationID, 1)}, TokenExpiresAt: now.Add(time.Hour)})
 }
 
 func assertTableExists(t *testing.T, db *gorm.DB, table string, want bool) {
@@ -556,4 +557,16 @@ func registryBusinessState(t *testing.T, db *gorm.DB) string {
 		t.Fatal(err)
 	}
 	return state
+}
+
+type sourceRoleFixture struct{}
+
+func (sourceRoleFixture) RoleModules(_ context.Context, org string, keys []string) (map[string][]string, error) {
+	result := map[string][]string{}
+	for _, key := range keys {
+		if key == authz.EnterpriseRoleKey(org, 1) {
+			result[key] = []string{"source-accounts"}
+		}
+	}
+	return result, nil
 }

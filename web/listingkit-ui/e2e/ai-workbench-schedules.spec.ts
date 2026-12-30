@@ -79,11 +79,11 @@ test("creates only store reports while preserving existing content plans and rec
  await expect(page.getByLabel("最多执行次数",{exact:true})).toHaveValue("30");
  await page.getByRole("button",{name:"最多7次",exact:true}).click();await expect(page.getByLabel("最多执行次数")).toHaveValue("7");
  await page.getByRole("button",{name:"最多30次",exact:true}).click();await page.getByLabel("最多执行次数",{exact:true}).fill("3");
- await page.getByLabel("截止时间（可选，本机时区）",{exact:true}).fill("2030-12-31T23:00");
+ await page.getByLabel("截止时间（可选，北京时间）",{exact:true}).fill("2030-12-31T23:00");
  for(const width of [1440,1920,390])for(const theme of ["light","dark"]){
   await page.setViewportSize({width,height:900});await selectColorMode(page,theme);await settleTheme();
   await expect(page.getByRole("combobox",{name:"店铺",exact:true})).toHaveValue(id);await expect(page.getByLabel("最多执行次数",{exact:true})).toHaveValue("3");
-  await expect(page.getByLabel("截止时间（可选，本机时区）")).toHaveValue("2030-12-31T23:00");
+  await expect(page.getByLabel("截止时间（可选，北京时间）")).toHaveValue("2030-12-31T23:00");
   await expect(page.getByRole("region",{name:"计划摘要",exact:true}).getByText("最多执行 3 次",{exact:true})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   const field=await page.getByRole("combobox",{name:"店铺",exact:true}).boundingBox(),summary=await page.getByRole("region",{name:"计划摘要",exact:true}).boundingBox();

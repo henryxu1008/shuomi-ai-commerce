@@ -1,3 +1,4 @@
+BeforeAll {
 $testAllScript = Join-Path $PSScriptRoot "../../scripts/test-all.ps1"
 $repositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
 
@@ -103,6 +104,7 @@ function Read-TestAllCalls {
 
     return @(Get-Content -LiteralPath $Path | ForEach-Object { $_ | ConvertFrom-Json })
 }
+}
 
 Describe "repository-wide Go test harness" {
     BeforeEach {
@@ -121,54 +123,54 @@ Describe "repository-wide Go test harness" {
     It "runs only the root Go module from its own directory and propagates Go test arguments" {
         $result = Invoke-TestAllHarness -CallsPath $callsPath
 
-        $result | Should Be 0
+        $result | Should -Be 0
         $calls = Read-TestAllCalls -Path $callsPath
-        $calls.Count | Should Be 1
+        $calls.Count | Should -Be 1
 
         $expected = @(
             @{ Directory = $repositoryRoot; Packages = @("./...") }
         )
         for ($index = 0; $index -lt $expected.Count; $index++) {
-            $calls[$index].WorkingDirectory | Should Be $expected[$index].Directory
-            (@($calls[$index].Arguments) -contains "test") | Should Be $true
-            (@($calls[$index].Arguments) -contains "-v") | Should Be $true
-            (@($calls[$index].Arguments) -contains "-count=1") | Should Be $true
-            (@($calls[$index].Arguments) -contains "-run") | Should Be $true
-            (@($calls[$index].Arguments) -contains "HarnessMarker") | Should Be $true
+            $calls[$index].WorkingDirectory | Should -Be $expected[$index].Directory
+            (@($calls[$index].Arguments) -contains "test") | Should -Be $true
+            (@($calls[$index].Arguments) -contains "-v") | Should -Be $true
+            (@($calls[$index].Arguments) -contains "-count=1") | Should -Be $true
+            (@($calls[$index].Arguments) -contains "-run") | Should -Be $true
+            (@($calls[$index].Arguments) -contains "HarnessMarker") | Should -Be $true
             foreach ($package in $expected[$index].Packages) {
-                (@($calls[$index].Arguments) -contains $package) | Should Be $true
+                (@($calls[$index].Arguments) -contains $package) | Should -Be $true
             }
         }
 
-        (@($calls[0].Arguments) -contains "./tools/...") | Should Be $false
-        (@($calls[0].Arguments) -contains "./hack/debug/...") | Should Be $false
+        (@($calls[0].Arguments) -contains "./tools/...") | Should -Be $false
+        (@($calls[0].Arguments) -contains "./hack/debug/...") | Should -Be $false
     }
 
     It "returns the root Go module failure code" {
         $failureDirectory = $repositoryRoot
         $result = Invoke-TestAllHarness -CallsPath $callsPath -FailDirectory $failureDirectory
 
-        $result | Should Be 23
+        $result | Should -Be 23
         $calls = Read-TestAllCalls -Path $callsPath
-        $calls.Count | Should Be 1
-        $calls[0].WorkingDirectory | Should Be $repositoryRoot
+        $calls.Count | Should -Be 1
+        $calls[0].WorkingDirectory | Should -Be $repositoryRoot
     }
 
     It "covers root-module packages outside cmd internal and tests" {
         $requiredPackage = "./scripts/listingkit-shein-pod-image-index-backfill"
         $result = Invoke-TestAllHarness -CallsPath $callsPath -RequiredRootPackage $requiredPackage
 
-        $result | Should Be 0
+        $result | Should -Be 0
         $calls = Read-TestAllCalls -Path $callsPath
-        $calls.Count | Should Be 1
+        $calls.Count | Should -Be 1
     }
 
     It "preserves a root native failure code when native errors use ErrorActionPreference" {
         $failureDirectory = $repositoryRoot
         $result = Invoke-TestAllHarness -CallsPath $callsPath -FailDirectory $failureDirectory -NativeErrorPreference
 
-        $result | Should Be 23
+        $result | Should -Be 23
         $calls = Read-TestAllCalls -Path $callsPath
-        $calls.Count | Should Be 1
+        $calls.Count | Should -Be 1
     }
 }

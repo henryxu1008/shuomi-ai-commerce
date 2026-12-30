@@ -1,3 +1,4 @@
+BeforeAll {
 $scriptPath = Join-Path $PSScriptRoot "../../scripts/start-listingkit-local-ui.ps1"
 
 function Get-StartUiScriptAst {
@@ -36,6 +37,7 @@ function Import-StartUiScriptFunctions {
         Invoke-Expression $definition
     }
 }
+}
 
 Describe "start-listingkit-local-ui authentication" {
     BeforeEach {
@@ -49,7 +51,7 @@ Describe "start-listingkit-local-ui authentication" {
             Where-Object { $_.Name.VariablePath.UserPath -eq "BypassAuthGate" } |
             Select-Object -First 1
 
-        $parameter | Should Be $null
+        $parameter | Should -Be $null
     }
 
     It "keeps hostile repository auth env values out of isolated acceptance" {
@@ -69,9 +71,9 @@ Describe "start-listingkit-local-ui authentication" {
 
             Initialize-UiLaunchEnvironment -RepoRoot $repoRoot -IsolatedAcceptance
 
-            [string]$env:KUBECONFIG | Should Be ""
-            $env:ZITADEL_ISSUER_URL | Should Be "http://localhost:8080"
-            $env:ZITADEL_CLIENT_ID | Should Be "local-client"
+            [string]$env:KUBECONFIG | Should -Be ""
+            $env:ZITADEL_ISSUER_URL | Should -Be "http://localhost:8080"
+            $env:ZITADEL_CLIENT_ID | Should -Be "local-client"
         } finally {
             $env:KUBECONFIG = $previousKubeconfig
             $env:ZITADEL_ISSUER_URL = $previousIssuer
@@ -94,7 +96,7 @@ Describe "start-listingkit-local-ui authentication" {
                 -ServiceApiBase "http://127.0.0.1:18085/api/v1" `
                 -IsolatedAcceptance
 
-            $env:LISTINGKIT_SERVICE_API_BASE | Should Be "http://127.0.0.1:18085/api/v1"
+            $env:LISTINGKIT_SERVICE_API_BASE | Should -Be "http://127.0.0.1:18085/api/v1"
         } finally {
             foreach ($name in $names) {
                 [Environment]::SetEnvironmentVariable($name, $previous[$name])
@@ -111,7 +113,7 @@ Describe "start-listingkit-local-ui authentication" {
         } catch {
             $message = $_.Exception.Message
         }
-        $message | Should Match "loopback"
+        $message | Should -Match "loopback"
     }
 
     It "preserves normal explicit auth inputs without reading deployed secrets" {
@@ -138,11 +140,11 @@ Describe "start-listingkit-local-ui authentication" {
             Initialize-UiLaunchEnvironment -RepoRoot $repoRoot
             Set-UiApiBases -ServiceApiBase "http://127.0.0.1:38085/api/v1"
 
-            $script:clusterReads | Should Be 0
-            $env:AUTH_SECRET | Should Be "synthetic-explicit-auth"
-            $env:ZITADEL_CLIENT_SECRET | Should Be "synthetic-explicit-client"
-            $env:ZITADEL_CLIENT_ID | Should Be "synthetic-dotenv-id"
-            $env:LISTINGKIT_SERVICE_API_BASE | Should Be "http://127.0.0.1:28085/api/v1"
+            $script:clusterReads | Should -Be 0
+            $env:AUTH_SECRET | Should -Be "synthetic-explicit-auth"
+            $env:ZITADEL_CLIENT_SECRET | Should -Be "synthetic-explicit-client"
+            $env:ZITADEL_CLIENT_ID | Should -Be "synthetic-dotenv-id"
+            $env:LISTINGKIT_SERVICE_API_BASE | Should -Be "http://127.0.0.1:28085/api/v1"
         } finally {
             foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $previous[$name]) }
             Remove-Item Function:\global:kubectl -ErrorAction SilentlyContinue
@@ -151,10 +153,10 @@ Describe "start-listingkit-local-ui authentication" {
 
     It "has no retired Task API or cluster-secret entry" {
         $ast = Get-StartUiScriptAst
-        @($ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq "ApiBase" }).Count | Should Be 0
+        @($ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq "ApiBase" }).Count | Should -Be 0
         $content = Get-Content -LiteralPath $scriptPath -Raw
         foreach ($retired in @('LISTINGKIT_API_BASE', 'NEXT_PUBLIC_LISTINGKIT_API_BASE', 'Import-DeployedListingKitAuthSecrets', 'kubectl')) {
-            $content | Should Not Match ([regex]::Escape($retired))
+            $content | Should -Not -Match ([regex]::Escape($retired))
         }
     }
 
@@ -165,7 +167,7 @@ Describe "start-listingkit-local-ui authentication" {
         } catch {
             $message = $_.Exception.Message
         }
-        $message | Should Match "explicit local API base"
+        $message | Should -Match "explicit local API base"
     }
 
     It "refuses an occupied port in isolated acceptance" {
@@ -176,17 +178,17 @@ Describe "start-listingkit-local-ui authentication" {
         } catch {
             $message = $_.Exception.Message
         }
-        $message | Should Match "4343"
+        $message | Should -Match "4343"
     }
 
     It "binds Next directly to loopback and cleans its process tree on failure" {
         $content = Get-Content -LiteralPath $scriptPath -Raw
-        $content | Should Match '\$nextArguments \+= @\("-H", "127\.0\.0\.1"\)'
-        $content | Should Match '-FilePath \$nodeExecutable'
-        $content | Should Match 'Stop-VerifiedUiProcessTree -RootProcess \$process'
-        $content | Should Match '\.IndexOf\(\$ExpectedCommandContains'
-        $content | Should Not Match '\.Contains\(\$ExpectedCommandContains,\s*\[System\.StringComparison\]'
-        $content | Should Not Match '-FilePath "powershell"'
+        $content | Should -Match '\$nextArguments \+= @\("-H", "127\.0\.0\.1"\)'
+        $content | Should -Match '-FilePath \$nodeExecutable'
+        $content | Should -Match 'Stop-VerifiedUiProcessTree -RootProcess \$process'
+        $content | Should -Match '\.IndexOf\(\$ExpectedCommandContains'
+        $content | Should -Not -Match '\.Contains\(\$ExpectedCommandContains,\s*\[System\.StringComparison\]'
+        $content | Should -Not -Match '-FilePath "powershell"'
     }
 
     It "cleans a verified listener with Windows PowerShell compatible matching" {
@@ -196,7 +198,7 @@ Describe "start-listingkit-local-ui authentication" {
         function global:Stop-Process { param([int]$Id) $script:stoppedProcessID = $Id }
         try {
             Stop-VerifiedUiProcessTree -RootProcess $null -ListenPort 3000 -ExpectedCommandContains "node.exe NEXT"
-            $script:stoppedProcessID | Should Be 4567
+            $script:stoppedProcessID | Should -Be 4567
         } finally {
             Remove-Item Function:\global:Get-ListeningProcessIds -ErrorAction SilentlyContinue
             Remove-Item Function:\global:Get-CimInstance -ErrorAction SilentlyContinue
@@ -213,7 +215,7 @@ Describe "start-listingkit-local-ui authentication" {
         }
         try {
             Wait-ForUiReady -RootUrl "http://127.0.0.1:3000" -ProcessId 1234 -TimeoutSeconds 1
-            $script:requestCount | Should Be 1
+            $script:requestCount | Should -Be 1
         } finally {
             Remove-Item Function:\global:Get-Process -ErrorAction SilentlyContinue
             Remove-Item Function:\global:Invoke-WebRequest -ErrorAction SilentlyContinue
@@ -228,6 +230,6 @@ Describe "start-listingkit-local-ui authentication" {
         } catch {
             $message = $_.Exception.Message
         }
-        $message | Should Match "not bound exclusively to loopback"
+        $message | Should -Match "not bound exclusively to loopback"
     }
 }

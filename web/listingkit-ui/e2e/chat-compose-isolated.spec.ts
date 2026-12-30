@@ -201,7 +201,7 @@ for(const manual of [false,true])test(`creates a skill in Chat with ${manual?"ma
   if(path===base+"/skill-authoring")return json({skill:{name:"创建技能",version:3,digest:"c".repeat(64),description:"创作文字技能"},titleSkill:{name:"创建技能",...selected,description:"起草个人标题技能"},ready:true,scripts:true});
   if(path===base&&req.method()==="POST"){
    creates++;if(creates===1){createKey=req.headers()["idempotency-key"];return json({code:"OUTCOME_UNKNOWN"},503);}
-   expect(req.headers()["idempotency-key"]).toBe(createKey);return json({conversation,replay:true});
+   expect(req.headers()["idempotency-key"]).toBe(createKey);expect(req.postDataJSON().receiptOnly).toBe(true);return json({conversation,replay:true});
   }
   if(path===`${base}/${id}`)return json({conversation,messages:messages(),proposals:[],before:""});
   if(path===`${base}/${id}/turns`){
@@ -232,6 +232,9 @@ for(const manual of [false,true])test(`creates a skill in Chat with ${manual?"ma
  await expect(page.getByText("进入技能创作",{exact:true})).toHaveCount(0);await expect(page.getByRole("button",{name:/项目操作/})).toHaveCount(0);
  await page.getByLabel("需求",{exact:true}).fill(requirement);await page.getByRole("button",{name:"开始对话",exact:true}).click();
  await expect(page.getByRole("button",{name:"核对原创建请求",exact:true})).toBeEnabled();await page.reload();await page.getByRole("button",{name:"核对原创建请求",exact:true}).click();
+ await page.getByRole("button",{name:"继续发送原消息",exact:true}).click({trial:true});
+ expect(modelGenerations).toBe(0);
+ await page.getByRole("button",{name:"继续发送原消息",exact:true}).click();
  await expect(page).toHaveURL(new RegExp("/chat/"+id));await page.reload();
  expect(modelGenerations).toBe(1);await expect(page.getByLabel("技能需求",{exact:true})).toHaveCount(0);
  await page.getByRole("button",{name:"核实原生成请求",exact:true}).click();
@@ -293,7 +296,7 @@ test("creates a private text skill and uses it with original-message recovery", 
       expect(req.postDataJSON()).toEqual({content:requirement,creatorOnly:true});
       return json({state:"COMPLETE",kind:"CLARIFY"});
     }
-    if (path === authoringPath) return json({drafts:generated?[job()]:[]});
+    if (path === authoringPath) return json({drafts:generated?[job()]:[],next:""});
     if (path.startsWith(authoringPath+"/")&&path.endsWith("/start")) {
       generationRequests++;
       key=req.headers()["idempotency-key"];
@@ -439,7 +442,7 @@ test("retains the input through the original create retry without dispatching a 
     const json=(data:unknown,status=200)=>route.fulfill({status,contentType:"application/json",body:JSON.stringify(data)}),path=url.pathname;
     if(path==="/api/workbench/context")return json({user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,aiWorkbenchAvailable:true,aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchPlanningReadiness:"AVAILABLE",organizations:[{id:"org",name:"合成测试企业",roles:["listingkit_admin"],permissions:["workbench.chat.use","workbench.chat.read"],capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}]});
     if(path==="/api/workbench/chat/conversations/scopes") {const kind=url.searchParams.get("kind")!,projectId=url.searchParams.get("projectId"),storeId=url.searchParams.get("storeId");return json({options:[{scope:{version:"workbench-scope-v1",kind,...(projectId?{projectId}:{}),...(storeId?{storeId}:{})},confirmation,...(projectId?{projectName:"合成项目",storeName:"合成关联店铺"}:storeId?{storeName:"合成店铺"}:{})}],next:"",incomplete:false});}
-    if(path==="/api/workbench/chat/conversations"&&req.method()==="POST"){creates++;if(creates===1){firstKey=req.headers()["idempotency-key"];firstBody=req.postData()!;return json({code:"OUTCOME_UNKNOWN"},503);}expect(req.headers()["idempotency-key"]).toBe(firstKey);expect(req.postData()).toBe(firstBody);return json({conversation,replay:true});}
+    if(path==="/api/workbench/chat/conversations"&&req.method()==="POST"){creates++;if(creates===1){firstKey=req.headers()["idempotency-key"];firstBody=req.postData()!;return json({code:"OUTCOME_UNKNOWN"},503);}expect(req.headers()["idempotency-key"]).toBe(firstKey);expect(req.postDataJSON()).toEqual({...JSON.parse(firstBody),receiptOnly:true});return json({conversation,replay:true});}
     if(path===`/api/workbench/chat/conversations/${id}`&&req.method()==="GET")return json({conversation,messages:[],proposals:[],before:""});
     if(path.endsWith("/messages")){messages++;return json({code:"NOT_FOUND"},404);}
     return json({code:"NOT_FOUND"},404);

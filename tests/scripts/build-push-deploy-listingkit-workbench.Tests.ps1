@@ -1,4 +1,6 @@
-$scriptPath = Join-Path $PSScriptRoot "../../scripts/build-push-deploy-listingkit-workbench.ps1"
+BeforeAll {
+    $scriptPath = Join-Path $PSScriptRoot "../../scripts/build-push-deploy-listingkit-workbench.ps1"
+}
 
 Describe "retired ListingKit release entry" {
     It "contains only an unconditional literal rejection" {

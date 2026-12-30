@@ -104,6 +104,8 @@ for (const [width, revoke, description] of [[1440,false,false],[390,false,false]
       });
       const reviewPath = `/api/product/text-proposals/${reviewId}`;
       if (url.pathname === reviewPath) return json(review());
+      if ([reviewId,otherReviewId].some(id => url.pathname === "/api/product/text-proposals/"+id+"/draft")
+          && request.method()==="POST" && request.postDataJSON().action==="read") return json({draft_version:"0"});
       if (url.pathname === reviewPath + "/decisions") {
         writes.push({action:"accept",key:request.headers()["idempotency-key"],revision:request.postDataJSON().expected_revision});
         accepted = true; return json(review());

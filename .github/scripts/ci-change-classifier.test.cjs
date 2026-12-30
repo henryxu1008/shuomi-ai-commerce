@@ -345,7 +345,7 @@ test("frontend uses the pinned browser image and rejects a Playwright version mi
   const ui = require("../../web/listingkit-ui/package.json");
   assert.equal(image?.[1], ui.devDependencies["@playwright/test"]);
   assert.doesNotMatch(frontend, /playwright install/);
-  for (const command of ["pnpm install --frozen-lockfile", "pnpm lint", "pnpm typecheck", "pnpm test:e2e", "pnpm build"]) {
+  for (const command of ["pnpm install --frozen-lockfile", "pnpm lint", "pnpm typecheck", "pnpm test:ci:browser", "pnpm build"]) {
     assert.ok(frontend.includes(`run: ${command}\n`), command);
   }
 
@@ -380,6 +380,8 @@ const conditionalOutputs = {
   RELEASE: "release_authority",
   BACKEND: "backend",
   BACKEND_RACE: "backend",
+  NATIVE: "backend",
+  ISOLATED_BUSINESS: "backend",
   FRONTEND: "frontend",
   FRONTEND_VITEST: "frontend",
   CAPTURE_EXTENSION: "capture_extension",

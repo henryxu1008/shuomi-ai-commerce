@@ -43,13 +43,13 @@ func TestAccountAuditSummaryCommittedOwnersPostgres(t *testing.T) {
 	require.NoError(t, memberstore.InstallSchemaTx(ctx, tx))
 	require.NoError(t, tx.Commit())
 	require.NoError(t, resourceadapter.AutoMigrate(owner))
-	auth, _ := authz.NewListingKitAuthorizer(nil, nil)
+	auth, _ := newCurrentRoleTestAuthorizer(nil, nil)
 	repository, err := store.NewRepository(ctx, owner)
 	require.NoError(t, err)
 	at := time.Now().UTC().Add(-time.Second).Truncate(time.Microsecond)
 	service, err := registry.NewService(repository, auth, registry.WithClock(func() time.Time { return at }))
 	require.NoError(t, err)
-	scoped := authidentity.WithAuthenticatedIdentity(ctx, authidentity.AuthenticatedIdentity{UserID: "u1", TenantID: "B", EffectiveOrganizationID: "B", Roles: []string{"listingkit_operator"}, TokenExpiresAt: at.Add(time.Hour)})
+	scoped := authidentity.WithAuthenticatedIdentity(ctx, authidentity.AuthenticatedIdentity{UserID: "u1", TenantID: "B", EffectiveOrganizationID: "B", Roles: []string{authz.EnterpriseRoleKey("B", 1)}, TokenExpiresAt: at.Add(time.Hour)})
 	for i := 0; i < 25; i++ {
 		_, err = service.Register(scoped, uuid.NewString(), registry.RegisterInput{DisplayName: fmt.Sprintf("summary-%d", i), Platform: "1688"})
 		require.NoError(t, err)
@@ -64,7 +64,7 @@ func TestAccountAuditSummaryCommittedOwnersPostgres(t *testing.T) {
 	require.NoError(t, err)
 	members, err := memberstore.NewRepository(ctx, owner, "project")
 	require.NoError(t, err)
-	original := membership.Operation{Scope: membership.OperationScope{ProjectID: "project", OrganizationID: "B", ActorID: "u1"}, Key: uuid.NewString(), Fingerprint: strings.Repeat("a", 64), Kind: membership.CommandRole, TargetUserID: "member", AuthorizationID: "grant", Role: "listingkit_viewer", ExpectedVersion: strings.Repeat("b", 64), Step: membership.StepRole, Phase: membership.PhaseReady, Revision: 1}
+	original := membership.Operation{Scope: membership.OperationScope{ProjectID: "project", OrganizationID: "B", ActorID: "u1"}, Key: uuid.NewString(), Fingerprint: strings.Repeat("a", 64), Kind: membership.CommandRole, TargetUserID: "member", AuthorizationID: "grant", Role: authz.EnterpriseRoleKey("B", 1), ExpectedVersion: strings.Repeat("b", 64), Step: membership.StepRole, Phase: membership.PhaseReady, Revision: 1}
 	started, err := members.Begin(ctx, original)
 	require.NoError(t, err)
 	dispatched, err := members.Apply(ctx, original.Scope, original.Key, started.Revision, membership.OperationChange{Event: membership.EventDispatch, DispatchID: uuid.NewString()})
@@ -116,7 +116,7 @@ func TestAccountAuditSummaryCommittedOwnersPostgres(t *testing.T) {
 	require.NoError(t, err)
 	modules := modulecontract.NewRegistry()
 	require.NoError(t, module.Register(modules))
-	grants := &auditHTTPGrants{role: "listingkit_viewer"}
+	grants := &auditHTTPGrants{role: authz.EnterpriseRoleKey("B", 1)}
 	server := buildCurrentApplicationHTTPServer(modules.Routes(), routeAuthDependencies{workbenchVerifier: applicationVerifier{}, organizationResolver: workbenchcontext.NewResolver(grants, "project", "v1", nil), authorizer: auth})
 	before := commercialTableSnapshot(t, owner)
 	get := func(org, path string) *httptest.ResponseRecorder {

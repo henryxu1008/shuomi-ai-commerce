@@ -54,6 +54,7 @@ async function mount(page:Page,context:BrowserContext,origin:string,taskAccess:b
   if(url.origin!==origin)return route.abort();
   if(!p.startsWith("/api/"))return route.continue();
   const reply=(json:unknown,status=200)=>route.fulfill({json,status});
+  if(taskAccess&&p==="/api/product/text-proposals/"+reviewId+"/draft"&&req.method()==="POST"&&req.postDataJSON().action==="read")return reply({draft_version:"0"});
   if(req.method()!=="GET"){unexpectedWrites.push(p);return reply({code:"UNEXPECTED_FIXTURE_WRITE"},403);}
   if(p==="/api/workbench/context")return reply({user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",
    selectionRequired:false,aiWorkbenchAvailable:true,aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchPlanningReadiness:"AVAILABLE",

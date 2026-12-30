@@ -34,13 +34,13 @@ func TestAccountAuditBrowserFixture(t *testing.T) {
 	owner, connection := commercialPostgres(t) // Newly created task-owned PostgreSQL.
 	ctx := context.Background()
 	require.NoError(t, schema.Migrate(ctx, owner))
-	auth, _ := authz.NewListingKitAuthorizer(nil, nil)
+	auth, _ := newCurrentRoleTestAuthorizer(nil, nil)
 	repo, err := store.NewRepository(ctx, owner)
 	require.NoError(t, err)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	service, err := registry.NewService(repo, auth, registry.WithClock(func() time.Time { return now }))
 	require.NoError(t, err)
-	scoped := authidentity.WithAuthenticatedIdentity(ctx, authidentity.AuthenticatedIdentity{UserID: "u1", TenantID: "B", EffectiveOrganizationID: "B", Roles: []string{"listingkit_operator"}, TokenExpiresAt: now.Add(time.Hour)})
+	scoped := authidentity.WithAuthenticatedIdentity(ctx, authidentity.AuthenticatedIdentity{UserID: "u1", TenantID: "B", EffectiveOrganizationID: "B", Roles: []string{authz.EnterpriseRoleKey("B", 1)}, TokenExpiresAt: now.Add(time.Hour)})
 	for i := 0; i < 25; i++ {
 		_, err = service.Register(scoped, uuid.NewString(), registry.RegisterInput{DisplayName: fmt.Sprintf("owned fixture %d", i), Platform: "1688"})
 		require.NoError(t, err)
