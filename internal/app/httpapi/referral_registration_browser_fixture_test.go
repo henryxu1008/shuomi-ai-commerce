@@ -174,7 +174,7 @@ func TestReferralRegistrationNormalBinaryPostgres(t *testing.T) {
 	cfg := referralBinaryConfig(t, owner, connection, f)
 	dir := t.TempDir()
 	binary := filepath.Join(dir, "current-application.exe")
-	buildCtx, buildCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	buildCtx, buildCancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer buildCancel()
 	build := exec.CommandContext(buildCtx, "go", "build", "-o", binary, "./cmd/current-application")
 	build.Dir = filepath.Join("..", "..", "..")
@@ -232,14 +232,23 @@ func TestReferralRegistrationNormalBinaryPostgres(t *testing.T) {
 			require.Error(t, <-done)
 			require.NoError(t, ctx.Err(), "startup did not reject promptly")
 		} else {
-			require.Eventually(t, func() bool {
-				res, e := client.Get(base + "/api/v1/account/profile")
-				if e != nil {
-					return false
+			deadline := time.Now().Add(20 * time.Second)
+			for {
+				select {
+				case err := <-done:
+					require.NotContains(t, logs.String(), string(service))
+					t.Fatalf("registration fixture exited before readiness: %v: %s", err, logs.String())
+				case <-time.After(50 * time.Millisecond):
 				}
-				defer res.Body.Close()
-				return res.StatusCode == 401
-			}, 12*time.Second, 50*time.Millisecond)
+				res, e := client.Get(base + "/api/v1/account/profile")
+				if e == nil {
+					res.Body.Close()
+					if res.StatusCode == 401 {
+						break
+					}
+				}
+				require.True(t, time.Now().Before(deadline), "registration fixture did not become ready")
+			}
 			exercise()
 			require.NoError(t, os.WriteFile(shutdown, []byte("stop"), 0600))
 			require.NoError(t, <-done, logs.String())

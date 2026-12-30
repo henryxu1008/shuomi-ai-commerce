@@ -1,8 +1,8 @@
 // Standalone, loopback-only acceptance fixture. Never imported by application code.
 import { spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdtemp, readFile, writeFile, access } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, writeFile, access, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,26 +16,48 @@ const repo = resolve(sourceWeb, "../..");
 const webArg = process.argv.indexOf("--web-dir");
 const web = webArg < 0 ? sourceWeb : resolve(process.argv[webArg + 1]);
 const serve = process.argv.includes("--serve");
+const ciBrowser = process.argv.includes("--ci-browser");
+assert.ok(!ciBrowser || !serve, "--serve and --ci-browser are mutually exclusive");
+// Next dev loads dotenv files independently of the child process environment.
+// A second, clean UI checkout is supported when the developer has local settings.
+for (const root of new Set(ciBrowser ? [web, sourceWeb] : [web])) {
+  const entries = await readdir(root);
+  assert.ok(!entries.some((name) => /^\.env(?:\.development)?(?:\.local)?$/i.test(name)),
+    "Run this fixture in a clean checkout without Next development dotenv files");
+}
+const childEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+  /^(?:PATH|TEMP|TMP|TMPDIR|HOME|USERPROFILE|SYSTEMROOT|WINDIR|LOCALAPPDATA|APPDATA|COMSPEC|PATHEXT|PROGRAMFILES|SYSTEMDRIVE|PROGRAMDATA|XDG_CACHE_HOME|LANG|LC_ALL|TZ|CI|PLAYWRIGHT_BROWSERS_PATH)$/i.test(name)));
+const goEnv = { ...childEnv, ...Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+  /^(?:GOROOT|GOPATH|GOCACHE|GOMODCACHE|GOTMPDIR|GOMAXPROCS)$/i.test(name))) };
 const dir = await mkdtemp(join(tmpdir(), "issue323-"));
 const container = `issue323-${randomUUID()}`;
+const password = randomBytes(24).toString("hex");
+const binary = join(dir, process.platform === "win32" ? "fixture.test.exe" : "fixture.test");
 let containerId, go, next;
 const children = [];
-function run(command, args, options = {}) {
+function run(command, args, { log, ...options } = {}) {
   return new Promise((resolveRun, reject) => {
-    const p = spawn(command, args, { cwd: repo, windowsHide: true, ...options });
+    const p = spawn(command, args, { cwd: repo, windowsHide: true, env: childEnv, ...options });
     let stdout = "", stderr = "";
     p.stdout?.on("data", (s) => { stdout += s; });
     p.stderr?.on("data", (s) => { stderr += s; });
     p.on("error", reject);
-    p.on("exit", (code) => code === 0 ? resolveRun(stdout.trim()) : reject(new Error(`${command} exited ${code}: ${stderr.slice(-2000)}`)));
+    p.on("close", async (code) => {
+      if (log) {
+        try { await writeFile(join(dir, log), stdout + stderr, { mode: 0o600 }); }
+        catch (err) { reject(err); return; }
+      }
+      if (code === 0) resolveRun(stdout.trim());
+      else reject(new Error(`${command} exited ${code}: ${log ? join(dir, log) : stderr.slice(-2000)}`));
+    });
   });
 }
 function start(command, args, log, options = {}) {
   const output = createWriteStream(join(dir, log));
-  const p = spawn(command, args, { cwd: repo, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], ...options });
-  p.stdout.pipe(output); p.stderr.pipe(output);
+  const p = spawn(command, args, { cwd: repo, windowsHide: true, env: childEnv, stdio: ["ignore", "pipe", "pipe"], ...options });
+  p.stdout.pipe(output, { end: false }); p.stderr.pipe(output, { end: false });
   p.on("error", (error) => output.write(String(error)));
-  p.on("exit", () => output.end());
+  p.on("close", () => output.end());
   children.push(p);
   return p;
 }
@@ -56,56 +78,85 @@ async function freePort() {
   return port;
 }
 let closing;
+async function stopChild(child) {
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise((resolveExit) => child.once("exit", resolveExit));
+  if (child === go) await writeFile(join(dir, "stop"), "stop");
+  else if (process.platform === "win32") {
+    await run("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"]).catch((err) => {
+      if (child.exitCode === null && child.signalCode === null) throw err;
+    });
+  } else child.kill();
+  await Promise.race([exited, new Promise((r) => setTimeout(r, 30000).unref())]);
+  if (child.exitCode === null && child.signalCode === null) { child.kill("SIGKILL"); await exited; }
+}
 function cleanup() {
   return closing ??= (async () => {
-    next?.kill();
-    if (go && go.exitCode === null) {
-      await writeFile(join(dir, "stop"), "stop");
-      await Promise.race([new Promise((r) => go.once("exit", r)), new Promise((r) => setTimeout(r, 10000))]);
-      if (go.exitCode === null) go.kill();
+    const stopped = await Promise.allSettled([stopChild(next), stopChild(go)]);
+    try {
+      if (containerId) await run("docker", ["stop", containerId]);
+    } finally {
+      for (const file of [binary, join(dir,"go.json"), join(dir,"fixture.json")]) await rm(file, {force:true});
     }
-    if (containerId) await run("docker", ["stop", containerId]);
-    if (go && go.exitCode !== 0) throw new Error(`Go fixture did not pass read-only/cleanup assertions; inspect ${join(dir, "go.log")}`);
+    for (const result of stopped) if (result.status === "rejected") throw result.reason;
+    if (go) {
+      const checked = await readFile(join(dir, "checked"), "utf8").catch(() => "");
+      assert.ok(go.exitCode === 0 && checked === "ok", `Go fixture did not pass read-only/cleanup assertions; inspect ${join(dir, "go.log")}`);
+    }
   })();
 }
-process.once("SIGINT", () => { cleanup().then(() => process.exit(0), (e) => { console.error(e.message); process.exit(1); }); });
-process.once("SIGTERM", () => { cleanup().then(() => process.exit(0), (e) => { console.error(e.message); process.exit(1); }); });
+for (const signal of ["SIGINT","SIGTERM"]) process.once(signal, () => {
+  cleanup().then(() => process.exit(ciBrowser ? 1 : 0), (e) => { console.error(e.message); process.exit(1); });
+});
 
 try {
   await access(join(web, "node_modules/next/dist/bin/next"));
-  const binary = join(dir, process.platform === "win32" ? "fixture.test.exe" : "fixture.test");
-  console.log("Building test-only Go fixture...");
-  await run("go", ["test", "-c", "-o", binary, "./internal/app/httpapi"]);
-  containerId = await run("docker", ["run", "--rm", "-d", "--name", container, "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-e", "POSTGRES_DB=issue323_fixture", "-p", "127.0.0.1::5432", "postgres:17.2-alpine"]);
+  console.log(`Building test-only Go fixture in ${dir}`);
+  await run("go", ["test", "-p", "2", "-c", "-o", binary, "./internal/app/httpapi"], { env: goEnv });
+  containerId = await run("docker", ["run", "--rm", "-d", "--name", container, "-e", "POSTGRES_PASSWORD", "-e", "POSTGRES_DB=issue323_fixture", "-p", "127.0.0.1::5432", "postgres:17.2-alpine"], { env: { ...childEnv, POSTGRES_PASSWORD: password } });
   const mapping = await run("docker", ["port", containerId, "5432/tcp"]);
   assert.match(mapping, /^127\.0\.0\.1:\d+$/);
   const pgPort = mapping.split(":")[1];
-  await until(async () => { await run("docker", ["exec", containerId, "pg_isready", "-U", "postgres", "-d", "issue323_fixture"]); return true; }, "isolated PostgreSQL");
+  await until(async () => { await run("docker", ["exec", containerId, "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "issue323_fixture"]); return true; }, "isolated PostgreSQL");
+  const fixtureDSN = `host=127.0.0.1 port=${pgPort} user=postgres password=${password} dbname=issue323_fixture sslmode=disable`;
   go = start(binary, ["-test.run=^TestSheinDiagnosticBrowserFixture$", "-test.v", "-test.timeout=31m"], "go.log", {
     cwd: join(repo, "internal/app/httpapi"),
-    env: { ...process.env, ISSUE323_FIXTURE_DIR: dir, ISSUE323_FIXTURE_DSN: `host=127.0.0.1 port=${pgPort} user=postgres dbname=issue323_fixture sslmode=disable` },
+    env: { ...childEnv, ISSUE323_FIXTURE_DIR: dir, ISSUE323_FIXTURE_DSN: fixtureDSN },
   });
   const seed = await until(async () => JSON.parse(await readFile(join(dir, "go.json"), "utf8")), "Catalog Publisher -> POST seed");
   const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
   const secret = randomBytes(48).toString("base64url");
+  const issuer = "http://127.0.0.1:1/fixture-external-identity";
+  const client = "fixture-client";
+  for (const local of [seed.goOrigin,seed.contextOrigin]) assert.match(local,/^http:\/\/127\.0\.0\.1:\d+$/);
+  // Reuse the Auth.js namespace used by the product review fixture. No
+  // session is shared with another port, application or real identity.
+  const namespace = createHash("sha256").update(JSON.stringify([origin, issuer, client])).digest("hex").slice(0, 32);
+  const sessionCookie = `shuomi.${namespace}.session-token`;
   next = start(process.execPath, [join(web, "node_modules/next/dist/bin/next"), "dev", "--hostname", "127.0.0.1", "--port", String(port)], "next.log", {
     cwd: web,
-    env: { ...process.env, NODE_ENV: "development", AUTH_SECRET: secret, AUTH_URL: origin, ZITADEL_ISSUER_URL: "http://127.0.0.1:1/fixture-external-identity", ZITADEL_CLIENT_ID: "fixture-client", ZITADEL_CLIENT_SECRET: "", SHEIN_RECORDS_API_ORIGIN: seed.goOrigin, LISTINGKIT_SERVICE_API_BASE: `${seed.contextOrigin}/api/v1` },
+    env: { ...childEnv, NODE_ENV: "development", NEXT_TELEMETRY_DISABLED: "1",
+      AUTH_SECRET: secret, AUTH_URL: origin, LISTINGKIT_PUBLIC_BASE_URL: origin,
+      ZITADEL_ISSUER_URL: issuer, ZITADEL_CLIENT_ID: client, ZITADEL_CLIENT_SECRET: "",
+      SHEIN_RECORDS_API_ORIGIN: seed.goOrigin, LISTINGKIT_SERVICE_API_BASE: `${seed.contextOrigin}/api/v1` },
   });
   const sessions = {};
   for (const [name, accessToken] of Object.entries(seed.tokens)) {
-    const role = { owner: "listingkit_operator", other: "listingkit_operator", admin: "listingkit_admin", readonly: "admin", store: "store_viewer", revoked: "listingkit_admin", slow: "listingkit_operator", unavailable: "listingkit_operator" }[name];
+    const roles = seed.roles[name];
+    assert.ok(Array.isArray(roles) && roles.length);
     // Controlled external session issuance; actual Auth.js decryption, callbacks,
     // server token helper and page/API route handlers all run unchanged.
-    const value = await encode({ secret, salt: "authjs.session-token", maxAge: 1800, token: { sub: name, name: `Fixture ${name}`, accessToken, expiresAt: Math.floor(Date.now() / 1000) + 1800, identityVersion: 3, identity: { tenantId: "200", userId: name, roles: [role], userType: "zitadel" } } });
-    sessions[name] = [{ name: "authjs.session-token", value, url: origin, httpOnly: true, sameSite: "Lax" }, { name: "shuomi_effective_organization", value: "200", url: origin, httpOnly: true, sameSite: "Lax" }];
+    const value = await encode({ secret, salt: sessionCookie, maxAge: 1800, token: { sub: name, name: `Fixture ${name}`, accessToken, expiresAt: Math.floor(Date.now() / 1000) + 1800, identityVersion: 3, identity: { tenantId: "200", userId: name, roles, userType: "zitadel" } } });
+    sessions[name] = [{ name: sessionCookie, value, url: origin, httpOnly: true, sameSite: "Lax" }, { name: "shuomi_effective_organization", value: "200", url: origin, httpOnly: true, sameSite: "Lax" }];
   }
-  const manifest = { webDirectory: web, completedWorkPath: "/api/workbench/completed-work?source=listing-local-preparation", origin, goOrigin: seed.goOrigin, contextOrigin: seed.contextOrigin, recordId: seed.recordId, recordCount: seed.recordCount, otherRecordCount: seed.otherRecordCount, readonlyRecordId: seed.readonlyRecordId, organization300RecordId: seed.organization300RecordId, sessions, controlDirectory: dir, containerId, sessionBoundary: "synthetic Auth.js issuance and external Go verifier/grants only; no real ZITADEL login" };
+  const manifest = { webDirectory: web, completedWorkPath: "/api/workbench/completed-work?source=listing-local-preparation", origin, goOrigin: seed.goOrigin, contextOrigin: seed.contextOrigin, recordId: seed.recordId, recordCount: seed.recordCount, ownerRecordCount: seed.ownerRecordCount, otherRecordCount: seed.otherRecordCount, readonlyRecordId: seed.readonlyRecordId, organization300RecordId: seed.organization300RecordId, sessions, controlDirectory: dir, containerId, sessionBoundary: "synthetic Auth.js issuance and external Go verifier/grants only; no real ZITADEL login" };
   await writeFile(join(dir, "fixture.json"), JSON.stringify(manifest, null, 2), { mode: 0o600 });
   await until(async () => (await fetch(`${origin}/api/auth/session`)).ok, "actual Next server");
   console.log(JSON.stringify({ manifest: join(dir, "fixture.json"), origin, recordId: seed.recordId }));
-  if (serve) {
+  if (ciBrowser) {
+    await run(process.execPath, ["scripts/ci-diagnostic.mjs", join(dir, "fixture.json")], { cwd: sourceWeb, stdio: "inherit" });
+  } else if (serve) {
     console.log("Ready. Create stop-fixture in the control directory or send SIGINT for verified cleanup. Maximum lifetime: 30 minutes.");
     const expires = Date.now() + 29 * 60 * 1000;
     while (Date.now() < expires) {
@@ -168,10 +219,8 @@ try {
         for (const key of ["task_id", "store_name", "status", "progress", "operation_id", "owner_user_id"]) assert.ok(!(key in item));
       }
       const adminWork = await check("completed admin current organization", await completed("admin", "source=listing-local-preparation&limit=100"), 200);
-      assert.equal(adminWork.items.length, seed.recordCount + seed.otherRecordCount + 1);
-      const otherWork = await check("completed operator owner scope", await completed("other"), 200);
-      assert.equal(otherWork.items.length, seed.otherRecordCount);
-      assert.ok(otherWork.items.every((item) => !firstWork.items.some((owner) => owner.source_record_id === item.source_record_id)));
+      assert.equal(adminWork.items.length, seed.recordCount);
+      await check("completed task-only member denied", await completed("other"), 403, "PERMISSION_DENIED");
       const emptyWork = await check("completed empty keeps coverage", await completed("owner", undefined, "100"), 200);
       assert.deepEqual(emptyWork, { projection_version: "2", coverage: "listing-local-preparation-only", items: [], next_cursor: null });
       const foreignWork = await check("completed second nonempty organization", await completed("owner", undefined, "300"), 200);
@@ -187,12 +236,11 @@ try {
       const diagnostic = `/api/listing/shein-records/${firstWork.items[0].source_record_id}/offline-diagnostic?action=publish`;
       const result = await check("completed result diagnostic reauthorizes owner", await fetch(`${origin}${diagnostic}`, { headers: { cookie: cookie("owner"), "X-Expected-Organization-ID": "200" } }), 200);
       assert.equal(result.diagnostic_only, true);
-      await check("completed result reference grants no other-owner access", await fetch(`${origin}${diagnostic}`, { headers: { cookie: cookie("other"), "X-Expected-Organization-ID": "200" } }), 404, "not_found");
+      await check("completed result reference does not grant record access", await fetch(`${origin}${diagnostic}`, { headers: { cookie: cookie("other"), "X-Expected-Organization-ID": "200" } }), 403, "PERMISSION_DENIED");
     }
     const adminList = await check("organization admin list", await list("admin", "limit=100"), 200);
-    assert.equal(adminList.items.length, seed.recordCount + seed.otherRecordCount + 1);
-    const otherList = await check("operator owner scope", await list("other", "limit=100"), 200);
-    assert.equal(otherList.items.length, seed.otherRecordCount);
+    assert.equal(adminList.items.length, seed.recordCount);
+    await check("task-only member cannot list", await list("other", "limit=100"), 403, "PERMISSION_DENIED");
     const readonlyList = await check("read permission without write lists", await list("readonly", "limit=100"), 200);
     assert.equal(readonlyList.items.length, adminList.items.length);
     const emptyOrganization = await check("authorized organization with no records", await list("owner", "limit=20", "100"), 200);
@@ -217,7 +265,7 @@ try {
     await check("save_draft", await get("owner", "action=save_draft"), 200);
     await check("matching digest", await get("owner", `action=publish&expected_digest=${encodeURIComponent(first.input.actual_digest)}`), 200);
     await check("expected mismatch", await get("owner", `action=publish&expected_digest=sha256:${"0".repeat(64)}`), 409, "stale_input");
-    await check("non-owner", await get("other"), 404, "not_found");
+    await check("task-only member", await get("other"), 403, "PERMISSION_DENIED");
     await check("cross organization", await get("owner", "action=publish", "100"), 404, "not_found");
     await check("admin", await get("admin"), 200);
     await check("read permission without write", await fetch(`${origin}/api/listing/shein-records/${seed.readonlyRecordId}/offline-diagnostic?action=publish`, { headers: { cookie: cookie("readonly"), "X-Expected-Organization-ID": "200" } }), 200);
@@ -256,12 +304,17 @@ try {
     const listAgain = await check("collection after app/repository rebuild", await list("owner"), 200);
     assert.equal(listAgain.items.length, 20);
     console.log("Running related Go regressions against the isolated PostgreSQL...");
-    const regression = await run("go", ["test", "./internal/app/httpapi", "./internal/listing/record", "./internal/marketplace/shein/validator", "./internal/marketplace/validator", "-count=1"], { env: { ...process.env, ISSUE319_TEST_DSN: `host=127.0.0.1 port=${pgPort} user=postgres dbname=issue323_fixture sslmode=disable` } });
-    await writeFile(join(dir, "go-regression.log"), regression);
+    const regression = await run(binary, ["-test.v", "-test.timeout=15m", "-test.skip=^TestSheinDiagnosticBrowserFixture$"], {
+      cwd: join(repo, "internal/app/httpapi"), env: { ...goEnv, ISSUE376_TEST_DSN: fixtureDSN }, log: "go-regression.log",
+    });
+    await run("go", ["test", "-p", "2", "./internal/listing/record", "./internal/marketplace/shein/validator", "./internal/marketplace/validator", "-count=1"], { env: goEnv, log: "go-unit.log" });
+    assert.doesNotMatch(regression, /^\s*--- SKIP: Test(?:Shein|DraftS1|SharedRegression)/m);
+    assert.match(regression, /^--- PASS: TestSheinRecordHTTPPostgresRoundTrip /m);
+    assert.match(regression, /^--- PASS: TestSheinDiagnosticPostgresHTTPRoundTrip /m);
     await writeFile(join(dir, "evidence.json"), JSON.stringify(report, null, 2));
     console.log(`PASS: ${report.length} cross-process assertions; evidence ${join(dir, "evidence.json")}`);
   }
 } finally {
   await cleanup();
-  console.log(`Fixture stopped; own container removed. Logs retained at ${dir}`);
+  console.log(`Fixture stopped; database removed, Go read-only assertions verified. Logs at ${dir}`);
 }

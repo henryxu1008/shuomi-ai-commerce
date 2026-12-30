@@ -3,6 +3,7 @@ package storecenterapp
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,7 +21,7 @@ type tiktokProductProvider struct {
 	app         tiktok.Application
 	shopID      string
 	calls       int
-	shopCalls   int
+	shopCalls   atomic.Int64
 	statusCalls int
 	afterStatus func()
 }
@@ -38,7 +39,7 @@ func (p *tiktokProductProvider) QueryProductStatus(_ context.Context, token, cip
 
 func (p *tiktokProductProvider) Application() tiktok.Application { return p.app }
 func (p *tiktokProductProvider) AuthorizedShops(context.Context, string) ([]tiktok.Shop, error) {
-	p.shopCalls++
+	p.shopCalls.Add(1)
 	return []tiktok.Shop{{ID: p.shopID, Code: "USCODE", Cipher: "fresh-cipher", Region: "US", SellerType: "CROSS_BORDER"}}, nil
 }
 func (p *tiktokProductProvider) QueryListingRules(_ context.Context, token, cipher string) (marketplace.ListingRules, error) {
@@ -72,7 +73,7 @@ func TestTikTokProductAccessRequiresFreshShopScopesAndCanonicalGeneration(t *tes
 	_, err = access.ReadSavedTikTokShopIdentity(context.Background(), subject, storeID)
 	require.ErrorIs(t, err, ErrProductAccessChanged)
 	reader.material.TikTok.Binding.Shop.Region = "US"
-	require.Zero(t, provider.shopCalls, "reading a saved binding must not request Authorized Shops")
+	require.Zero(t, provider.shopCalls.Load(), "reading a saved binding must not request Authorized Shops")
 	handle, err := access.AuthorizeTikTokRules(context.Background(), subject, storeID, nil)
 	require.NoError(t, err)
 	require.True(t, handle.Binding().ValidTikTokApplication())
@@ -82,7 +83,7 @@ func TestTikTokProductAccessRequiresFreshShopScopesAndCanonicalGeneration(t *tes
 	reader.material.TikTok.Grant.Revision++
 	require.False(t, access.SavedTargetMerchantCurrent(context.Background(), stage, handle.Binding()))
 	reader.material.TikTok.Grant.Revision--
-	require.Equal(t, 1, provider.shopCalls, "stage read must not repeat the official probe")
+	require.EqualValues(t, 1, provider.shopCalls.Load(), "stage read must not repeat the official probe")
 	_, err = handle.ListingRules(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, 1, provider.calls)

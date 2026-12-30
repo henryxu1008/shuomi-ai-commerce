@@ -374,64 +374,49 @@ func TestOrganizationScopeServicePersistenceAndActivity(t *testing.T) {
 	require.Error(t, err)
 	f.iam.failed.Store(false)
 	require.Equal(t, starts, f.temporal.starts)
-	legacy := imagestore.NewOrganizationRepository(f.db)
-	_, err = legacy.GetProjection(context.Background(), scope)
-	require.ErrorIs(t, err, imageagent.ErrRunNotFound)
-	_, err = legacy.GetAssetCatalog(context.Background(), scope)
-	require.ErrorIs(t, err, imageagent.ErrRunNotFound)
-	_, err = legacy.ListEvents(context.Background(), scope, 0, 10)
-	require.ErrorIs(t, err, imageagent.ErrRunNotFound)
-	_, err = legacy.CommitProjection(context.Background(), imageagent.ProjectionCommit{Scope: scope, Snapshot: stored})
-	require.Error(t, err)
+	// There is only one serving repository. A second handle to it
+	// must see the same run. Exercise the actual isolation boundary by
+	// marking a separate, synthetic row with the historical protocol.
+	other := imagestore.NewOrganizationRepository(f.db)
+	visible, err := other.GetProjection(ctx, scope)
+	require.NoError(t, err)
+	require.Equal(t, stored.Run, visible.Run)
 	oldRun := stored.Run
 	oldRun.ID = "old339"
-	oldRun.ScopeProtocol = ""
 	oldRun.IdempotencyKey = "old-key339"
 	oldScope := imageagent.ScopeForRun(oldRun)
-	_, err = legacy.InitializeRun(context.Background(), imageagent.ProjectionInitialization{Scope: oldScope, Run: oldRun, Plan: stored.Plan, Catalog: stored.AssetCatalog, Snapshot: imageagent.RunProjection{Run: oldRun, Plan: stored.Plan}, CommitID: "old-initialize", EventType: "run.initialized", EventPayload: json.RawMessage(`{}`)})
+	oldProjection := imageagent.RunProjection{Run: oldRun, Plan: stored.Plan}
+	_, err = repo.InitializeRun(ctx, imageagent.ProjectionInitialization{Scope: oldScope, Run: oldRun, Plan: stored.Plan, Catalog: stored.AssetCatalog, Snapshot: oldProjection, CommitID: "old-initialize", EventType: "run.initialized", EventPayload: json.RawMessage("{}")})
 	require.NoError(t, err)
-	_, err = repo.GetProjection(context.Background(), oldScope)
-	require.ErrorIs(t, err, imageagent.ErrRunNotFound)
-	_, err = repo.GetAssetCatalog(context.Background(), oldScope)
-	require.ErrorIs(t, err, imageagent.ErrRunNotFound)
-	_, err = repo.ListEvents(context.Background(), oldScope, 0, 10)
-	require.ErrorIs(t, err, imageagent.ErrRunNotFound)
+	scope339AssertEffectMode(t, f.db, repo, oldProjection)
+	for _, reader := range []imageagent.Repository{repo, other} {
+		_, err = reader.GetProjection(ctx, oldScope)
+		require.ErrorIs(t, err, imageagent.ErrRunNotFound)
+		_, err = reader.GetAssetCatalog(ctx, oldScope)
+		require.ErrorIs(t, err, imageagent.ErrRunNotFound)
+		_, err = reader.ListEvents(ctx, oldScope, 0, 10)
+		require.ErrorIs(t, err, imageagent.ErrRunNotFound)
+		_, err = reader.CommitProjection(ctx, imageagent.ProjectionCommit{Scope: oldScope, Snapshot: oldProjection})
+		require.Error(t, err)
+		direct := reader.(interface {
+			UpdateRun(context.Context, imageagent.RunScope, int64, imageagent.RunMutation) error
+			AppendPlan(context.Context, imageagent.RunScope, int64, imageagent.Plan) error
+		})
+		require.ErrorIs(t, direct.UpdateRun(ctx, oldScope, oldRun.Version, imageagent.RunMutation{Status: imageagent.RunStatusFailed, CurrentNode: "must-not-write", ActivePlanRevision: 1}), imageagent.ErrRunNotFound)
+		require.ErrorIs(t, direct.AppendPlan(ctx, oldScope, 1, stored.Plan), imageagent.ErrRunNotFound)
+		plan := stored.Plan
+		plan.Revision, plan.ParentRevision, plan.IdempotencyKey = 2, 1, "must-not-append"
+		require.ErrorIs(t, direct.AppendPlan(ctx, oldScope, 1, plan), imageagent.ErrRunNotFound)
+	}
 	oldInput := scope339StartInput()
 	oldInput.RunID = "old339"
 	require.Error(t, f.service(t).Start(ctx, oldInput))
-	oldProjection, err := legacy.GetProjection(context.Background(), oldScope)
-	require.NoError(t, err)
-	require.Empty(t, oldProjection.Run.ScopeProtocol)
-	for _, tc := range []struct {
-		name       string
-		repository imageagent.Repository
-		projection imageagent.RunProjection
-	}{
-		{"organization cannot mutate historical", repo, oldProjection},
-		{"historical cannot mutate organization", legacy, stored},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			direct := tc.repository.(interface {
-				UpdateRun(context.Context, imageagent.RunScope, int64, imageagent.RunMutation) error
-				AppendPlan(context.Context, imageagent.RunScope, int64, imageagent.Plan) error
-			})
-			scope := imageagent.ScopeForRun(tc.projection.Run)
-			err := direct.UpdateRun(context.Background(), scope, tc.projection.Run.Version, imageagent.RunMutation{Status: imageagent.RunStatusFailed, CurrentNode: "must-not-write", ActivePlanRevision: 1})
-			require.ErrorIs(t, err, imageagent.ErrRunNotFound)
-			// Also reject a replay of an existing plan before consulting its receipt.
-			require.ErrorIs(t, direct.AppendPlan(context.Background(), scope, 1, tc.projection.Plan), imageagent.ErrRunNotFound)
-			plan := tc.projection.Plan
-			plan.Revision = 2
-			plan.ParentRevision = 1
-			plan.IdempotencyKey = "must-not-append"
-			require.ErrorIs(t, direct.AppendPlan(context.Background(), scope, 1, plan), imageagent.ErrRunNotFound)
-		})
-	}
-	current, err := repo.GetProjection(context.Background(), scope)
+	var protocol string
+	require.NoError(t, f.db.Raw("SELECT scope_protocol FROM image_agent_v2_runs WHERE id=?", oldRun.ID).Row().Scan(&protocol))
+	require.Empty(t, protocol)
+	current, err := repo.GetProjection(ctx, scope)
 	require.NoError(t, err)
 	require.Equal(t, stored.Run, current.Run)
-	scope339AssertEffectMode(t, repo, legacy, stored)
-	scope339AssertEffectMode(t, legacy, repo, oldProjection)
 	f.verifyActivity(t, restored)
 	f.verifyRecoveryCommand(t)
 }
@@ -506,13 +491,13 @@ func TestOrganizationRealTemporalImageBudgetDeniesBeforeFirstProvider(t *testing
 	}
 }
 
-func scope339AssertEffectMode(t *testing.T, owner, other imageagent.Repository, projection imageagent.RunProjection) {
+func scope339AssertEffectMode(t *testing.T, db *gorm.DB, owner imageagent.Repository, projection imageagent.RunProjection) {
 	t.Helper()
 	ctx := context.Background()
 	id := imageagent.SlotExternalEffectIdentity{RunScope: imageagent.ScopeForRun(projection.Run), PlanRevision: projection.Plan.Revision, SlotID: projection.Plan.Slots[0].ID, Attempt: 47}
 	reservation := imageagent.SlotEffectV3Reservation{Identity: id, IdempotencyKey: "protocol-effect339", InputFingerprint: "controlled-effect339"}
 	proper := owner.(imageagent.SlotExternalEffectV3Repository)
-	wrong := other.(imageagent.SlotExternalEffectV3Repository)
+	wrong := imagestore.NewOrganizationRepository(db).(imageagent.SlotExternalEffectV3Repository)
 	_, claimed, err := proper.ReserveSlotProviderV3(ctx, reservation)
 	require.NoError(t, err)
 	require.True(t, claimed)
@@ -520,6 +505,11 @@ func scope339AssertEffectMode(t *testing.T, owner, other imageagent.Repository, 
 	require.NoError(t, err)
 	hash := strings.Repeat("a", 64)
 	manifest := imageagent.StagingManifest{Assets: []imageagent.StagedAssetRef{{ObjectKey: fmt.Sprintf("image-agent/staging/%s/%s/%s/1/%s/47/0-%s.png", id.TenantID, ownerKey, id.RunID, id.SlotID, hash), SHA256: hash, SizeBytes: 1, ContentType: "image/png", Width: 1, Height: 1, SourceAssetID: projection.Plan.SourceAssetIDs[0], Operations: []string{"render_scene_model"}}}}
+	changed := db.Exec("UPDATE image_agent_v2_runs SET scope_protocol='' WHERE id=? AND scope_protocol=?", id.RunID, imageagent.OrganizationScopeProtocol)
+	require.NoError(t, changed.Error)
+	require.EqualValues(t, 1, changed.RowsAffected)
+	_, _, err = wrong.ReserveSlotProviderV3(ctx, reservation)
+	require.ErrorIs(t, err, imageagent.ErrRunNotFound)
 	_, err = wrong.PrepareSlotStagingV3(ctx, reservation, manifest)
 	require.ErrorIs(t, err, imageagent.ErrRunNotFound)
 	_, err = wrong.CommitSlotStagedV3(ctx, reservation, "controlled-fingerprint")
@@ -528,9 +518,11 @@ func scope339AssertEffectMode(t *testing.T, owner, other imageagent.Repository, 
 	require.ErrorIs(t, err, imageagent.ErrRunNotFound)
 	_, err = wrong.(imageagent.RecoveryBlockedSlotEffectV3Repository).RestoreRecoveryBlockedEffectV3(ctx, reservation)
 	require.ErrorIs(t, err, imageagent.ErrRunNotFound)
-	unchanged, err := proper.GetSlotExternalEffectV3(ctx, id)
-	require.NoError(t, err)
-	require.Equal(t, imageagent.SlotEffectV3ProviderClaimed, unchanged.Phase)
+	_, err = proper.GetSlotExternalEffectV3(ctx, id)
+	require.ErrorIs(t, err, imageagent.ErrRunNotFound)
+	var phase string
+	require.NoError(t, db.Raw("SELECT phase FROM image_agent_v3_slot_external_effects WHERE run_id=?", id.RunID).Row().Scan(&phase))
+	require.Equal(t, string(imageagent.SlotEffectV3ProviderClaimed), phase)
 
 }
 

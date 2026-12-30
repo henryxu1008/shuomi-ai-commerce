@@ -109,7 +109,6 @@ func TestZitadelSMSWebhookMapsProviderFailureToBadGateway(t *testing.T) {
 
 func newZitadelSMSWebhookRouter(t *testing.T, service *zitadelsms.Service) *gin.Engine {
 	t.Helper()
-	gin.SetMode(gin.TestMode)
 	h := zitadelSMSHandler{Service: service}
 	router := gin.New()
 	router.POST(zitadelSMSWebhookPath, h.Deliver)

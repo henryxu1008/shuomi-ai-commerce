@@ -56,18 +56,42 @@ func sheinRecordCollectionRoutes(service *record.CollectionService) []httproute.
 	return []httproute.Descriptor{{Method: http.MethodGet, Path: sheinRecordPath, Module: "listing-record", Permission: authz.PermissionListingKitAdminRead, AuthPolicy: httproute.AuthPolicyVerifiedIdentity, OrganizationAccessPolicy: httproute.OrganizationAccessPolicyCachedRead, Handler: func(c *gin.Context) { listSheinRecords(c, service) }}}
 }
 
-func listSheinRecords(c *gin.Context, service *record.CollectionService) {
-	ctx, cancel := context.WithTimeout(c.Request.Context(), record.Timeout)
-	defer cancel()
+// Both read endpoints reject bodies, including a single chunked byte. A
+// context timeout alone cannot interrupt a socket read. net/http resets the
+// read deadline for the next request on a reusable connection.
+func validateSheinRecordGETBody(ctx context.Context, c *gin.Context) error {
+	if c.Request.Body == nil || c.Request.Body == http.NoBody {
+		return ctx.Err()
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		err := http.NewResponseController(c.Writer).SetReadDeadline(deadline)
+		if err != nil && !errors.Is(err, http.ErrNotSupported) {
+			httproute.RejectUnreadRequestBody(c)
+			return record.ErrUnavailable
+		}
+	}
 	body, err := io.ReadAll(io.LimitReader(c.Request.Body, 1))
 	var transport net.Error
 	if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || (errors.As(err, &transport) && transport.Timeout()) {
-		writeSheinRecordCollectionError(c, context.DeadlineExceeded)
+		httproute.RejectUnreadRequestBody(c)
+		return context.DeadlineExceeded
+	}
+	if err != nil || len(body) != 0 {
+		return record.ErrInvalid
+	}
+	return nil
+}
+
+func listSheinRecords(c *gin.Context, service *record.CollectionService) {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), record.Timeout)
+	defer cancel()
+	if err := validateSheinRecordGETBody(ctx, c); err != nil {
+		writeSheinRecordCollectionError(c, err)
 		return
 	}
 	rawQuery := c.Request.URL.RawQuery
 	query, queryErr := url.ParseQuery(rawQuery)
-	if err != nil || len(body) != 0 || len(rawQuery) > maxSheinRecordCollectionQueryBytes || queryErr != nil {
+	if len(rawQuery) > maxSheinRecordCollectionQueryBytes || queryErr != nil {
 		writeSheinRecordCollectionError(c, record.ErrInvalid)
 		return
 	}

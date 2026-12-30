@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,12 @@ func TestRecoveryDockerReadonlyVolumeAdmission(t *testing.T) {
 	project := "install1240-recovery-check-" + uuid.NewString()[:8]
 	d := &Driver{source: t.TempDir(), runner: Docker{}}
 	d.clientsIdle = d.desktopClientsIdle
+	if runtime.GOOS != "windows" {
+		// Non-Windows hosts have no Desktop process enumerator. Exercise
+		// the Docker volume audit with the idle observation supplied as in
+		// recovery_test; the actual enumerator runs in the Windows job.
+		d.clientsIdle = func(context.Context) (bool, error) { return true, nil }
+	}
 	run := func(args ...string) string {
 		b, e := d.run(ctx, args...)
 		require.NoError(t, e)

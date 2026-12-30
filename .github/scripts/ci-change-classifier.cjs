@@ -92,7 +92,12 @@ function classifyChangedPaths(paths, { full = false } = {}) {
       path === ".golangci.yml" ||
       matchesPrefix(path, ".github/workflows");
 
-    const backend = backendSource || backendContract;
+    // Browser/extension changes also affect Go-launched browser contracts.
+    const backend = backendSource || backendContract ||
+      matchesPrefix(path, "extensions/product-capture") ||
+      matchesPrefix(path, "web/listingkit-ui/e2e") ||
+      matchesPrefix(path, "web/listingkit-ui/integration") ||
+      matchesPrefix(path, "web/listingkit-ui/scripts");
 
     const frontend =
       matchesPrefix(path, "web/listingkit-ui") ||

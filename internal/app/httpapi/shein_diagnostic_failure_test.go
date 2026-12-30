@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -115,6 +116,9 @@ func TestSheinDiagnosticAuthorizationAndSlowBodyDeadlinePostgres(t *testing.T) {
 				require.NoError(t, err)
 				defer response.Body.Close()
 				require.Equal(t, 504, response.StatusCode)
+				body, err := io.ReadAll(response.Body)
+				require.NoError(t, err)
+				require.JSONEq(t, `{"error":"deadline_exceeded"}`, string(body))
 			} else {
 				status, body := diagnosticGet(t, ts, "00000000-0000-0000-0000-000000000001", "action=publish", "operator", "200")
 				require.Equal(t, 504, status, string(body))
@@ -125,6 +129,49 @@ func TestSheinDiagnosticAuthorizationAndSlowBodyDeadlinePostgres(t *testing.T) {
 			require.Zero(t, count)
 		})
 	}
+}
+
+func TestSheinRecordGETDeadlineAndReusePostgres(t *testing.T) {
+	db := recordTestDB(t)
+	app, _ := recordApplication(t, db, &recordGrants{})
+	const budget = 500 * time.Millisecond
+	// An earlier caller deadline must also bound the body read. Do not shorten
+	// the server transport deadlines: it needs time to deliver the actual 504.
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), budget)
+		defer cancel()
+		app.Config.Handler.ServeHTTP(w, r.WithContext(ctx))
+	}))
+	defer ts.Close()
+	for _, path := range []string{sheinRecordPath, sheinRecordPath + "/00000000-0000-0000-0000-000000000001/offline-diagnostic?action=publish"} {
+		t.Run(path, func(t *testing.T) {
+			conn, err := net.Dial("tcp", ts.Listener.Addr().String())
+			require.NoError(t, err)
+			defer conn.Close()
+			require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
+			reader := bufio.NewReader(conn)
+			get := func(target, data string, status int) string {
+				t.Helper()
+				_, err := fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer admin\r\n%s", target, data)
+				require.NoError(t, err)
+				response, err := http.ReadResponse(reader, nil)
+				require.NoError(t, err)
+				defer response.Body.Close()
+				body, err := io.ReadAll(response.Body)
+				require.NoError(t, err)
+				require.Equal(t, status, response.StatusCode, string(body))
+				return string(body)
+			}
+			get(path, "Content-Length: 1\r\n\r\nx", http.StatusBadRequest)
+			time.Sleep(2 * budget)
+			get(sheinRecordPath, "\r\n", http.StatusOK) // same connection after the previous deadline
+			body := get(path, "Connection: close\r\nContent-Length: 1\r\n\r\n", http.StatusGatewayTimeout)
+			require.JSONEq(t, `{"error":"deadline_exceeded"}`, body)
+			_, err = reader.ReadByte()
+			require.ErrorIs(t, err, io.EOF, "only one response to the timed out request")
+		})
+	}
+	requireDraftS1RowCounts(t, db, 0)
 }
 
 func TestSheinDiagnosticCanceledClientPostgres(t *testing.T) {

@@ -45,8 +45,7 @@ func installGoalEditFixtureSchema(t *testing.T, ctx context.Context, owner, runt
 	t.Helper()
 	var dest workstore.ChatTurnTarget
 	require.NoError(t, owner.Raw("SELECT current_database() AS database, host(inet_server_addr()) AS address, inet_server_port() AS port").Scan(&dest).Error)
-	require.Equal(t, "127.0.0.1", dest.Address)
-	require.True(t, strings.HasPrefix(dest.Database, "issue398_http_"))
+	checkGoalFixtureTarget(t, dest)
 	require.NoError(t, workstore.InstallMessageListingGoalImageActions(ctx, owner, "ai_workbench_runtime", dest))
 	require.NoError(t, workstore.VerifyMessageListingGoalImageActions(ctx, runtime))
 }

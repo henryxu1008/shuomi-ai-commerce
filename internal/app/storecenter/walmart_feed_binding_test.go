@@ -42,7 +42,7 @@ func TestSavedWalmartFeedBindingUsesLocalAuthorityOnly(t *testing.T) {
 	binding, err := access.ReadSavedWalmartFeedBinding(context.Background(), subject, shop)
 	require.NoError(t, err)
 	require.Equal(t, grant.MerchantIdentityHash, binding.SupplierIdentityHash)
-	require.Equal(t, 1, reader.reads)
+	require.EqualValues(t, 1, reader.reads.Load())
 
 	stage := subject
 	stage.Purpose = storecenter.ProductPurposeListingTarget

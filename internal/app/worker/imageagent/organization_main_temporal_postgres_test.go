@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	aistore "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/store"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	imagestore "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/store"
@@ -19,8 +18,12 @@ import (
 	platformtemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/temporal"
 
 	"github.com/google/uuid"
+	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
+	commercialstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/commercialbilling"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
+	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -31,7 +34,21 @@ func TestOrganizationWorkerRealTemporalUnpricedGenerationDoesNotReserveOrDispatc
 	}
 	db := admissionPostgres(t)
 	require.NoError(t, imagestore.AutoMigrateOrganizationScope(db))
-	require.NoError(t, aistore.AutoMigrateInvocationLedger(db))
+	// admissionPostgres already created the ledger in this isolated schema.
+	// The worker verifies the commercial owner's public schema even when
+	// storage billing is disabled. The application schema is not that owner.
+	pg, err := tcpostgres.Run(t.Context(), "postgres:16-alpine", tcpostgres.WithDatabase("worker_funds"), tcpostgres.WithUsername("fixture"), tcpostgres.WithPassword("isolated-worker-fixture"), tcpostgres.BasicWaitStrategies())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pg.Terminate(context.Background())) })
+	dsn, err := pg.ConnectionString(t.Context(), "sslmode=disable")
+	require.NoError(t, err)
+	funds, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	require.NoError(t, err)
+	pool, err := funds.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pool.Close()) })
+	require.NoError(t, commercialstore.AutoMigrate(funds))
+	require.NoError(t, resourceadapter.AutoMigrate(funds))
 	var providerCalls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { providerCalls.Add(1) }))
 	defer provider.Close()
@@ -44,8 +61,14 @@ func TestOrganizationWorkerRealTemporalUnpricedGenerationDoesNotReserveOrDispatc
 		// This unpriced-generation fixture injects pools; runtime-role SQL is
 		// covered separately and is not claimed by this Temporal test.
 		VerifyResourceRuntime: func(context.Context, *gorm.DB) error { return nil },
-		OpenDB:                func(*config.DatabaseConfig) (*gorm.DB, error) { return db, nil },
-		CloseDB:               func(*config.DatabaseConfig, *gorm.DB) error { return nil },
+		OpenDB: func(c *config.DatabaseConfig) (*gorm.DB, error) {
+			if c == cfg.CommercialOwnerDatabase {
+				return funds, nil
+			}
+			require.Same(t, cfg.Database, c)
+			return db, nil
+		},
+		CloseDB: func(*config.DatabaseConfig, *gorm.DB) error { return nil },
 		BuildOrganizationAuthorizer: func(*config.Config) (imageagent.ExecutionAuthorizer, error) {
 			return admissionExactAuthorizer{}, nil
 		},
@@ -88,19 +111,31 @@ func TestOrganizationWorkerRealTemporalUnpricedGenerationDoesNotReserveOrDispatc
 	}()
 	effectIdentity := imageagent.SlotExternalEffectIdentity{RunScope: scope, PlanRevision: 1, SlotID: "main-1", Attempt: 1}
 	for {
-		effect, effectErr := repository.(imageagent.SlotExternalEffectV3Repository).GetSlotExternalEffectV3(ctx, effectIdentity)
-		if effectErr == nil && effect.Phase == imageagent.SlotEffectV3Phase("provider_not_dispatched") {
+		projection, getErr := repository.GetProjection(ctx, scope)
+		require.NoError(t, getErr)
+		if projection.Run.Status == imageagent.RunStatusBlocked || projection.Run.Status == imageagent.RunStatusFailed {
+			require.Equal(t, imageagent.RunStatusBlocked, projection.Run.Status)
+			require.NotNil(t, projection.Run.Block)
+			require.Equal(t, imageagent.BudgetQuoteUnavailableCode, projection.Run.Block.Code)
+			// A missing quote must stop the worker before any effect is claimed.
+			_, effectErr := repository.(imageagent.SlotExternalEffectV3Repository).GetSlotExternalEffectV3(ctx, effectIdentity)
+			require.ErrorIs(t, effectErr, imageagent.ErrRunNotFound)
+			var count int64
+			for _, table := range []string{"image_agent_v3_slot_external_effects", "ai_invocations"} {
+				require.NoError(t, db.Table(table).Count(&count).Error)
+				require.Zero(t, count, table)
+			}
 			break
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatalf("organization worker did not persist missing-admission refusal: effect=%v err=%v", effect.Phase, effectErr)
+			t.Fatalf("missing quote refusal was not persisted, state=%v", projection.Run.Status)
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
 	require.Zero(t, providerCalls.Load(), "no generation or retired Review dispatch without generation admission")
 	var reservations int64
-	require.NoError(t, db.Table("saas_organization_resource_reservations").Count(&reservations).Error)
+	require.NoError(t, funds.Table("saas_organization_resource_reservations").Count(&reservations).Error)
 	require.Zero(t, reservations)
 }
 

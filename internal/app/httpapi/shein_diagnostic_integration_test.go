@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record"
 	sheinvalidator "github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shein/validator"
@@ -34,22 +33,8 @@ func (g *diagnosticGrants) Load(_ context.Context, source workbenchcontext.Grant
 	if source != workbenchcontext.GrantLive {
 		g.reads.Add(1)
 	}
-	roles := []string{"listingkit_operator"}
-	switch request.Subject {
-	case "viewer":
-		roles = []string{"listingkit_viewer"}
-	case "admin":
-		roles = []string{"listingkit_admin"}
-	case "readonly":
-		roles = []string{"admin"}
-	case "store":
-		roles = []string{"store_viewer"}
-	}
-	grants := []authidentity.OrganizationGrant{{OrganizationID: "200", ProjectID: "project", Roles: roles}}
-	if request.Subject == "foreign-admin" {
-		grants = []authidentity.OrganizationGrant{{OrganizationID: "100", ProjectID: "project", Roles: []string{"listingkit_admin"}}}
-	}
-	if request.Subject == "no-grant" || g.revoked.Load() {
+	grants := recordSubjectGrants(request.Subject)
+	if g.revoked.Load() {
 		grants = nil
 	}
 	return workbenchcontext.GrantResult{Source: source, Grants: grants}, nil
@@ -159,7 +144,7 @@ func TestSheinDiagnosticPermissionsAndReadOnlyPostgres(t *testing.T) {
 	for _, tc := range []struct {
 		user, org string
 		status    int
-	}{{"operator", "200", 200}, {"operator", "", 200}, {"readonly", "200", 200}, {"admin", "200", 200}, {"", "200", 401}, {"viewer", "200", 403}, {"store", "200", 403}, {"no-grant", "200", 403}, {"operator", "100", 403}, {"foreign-admin", "100", 404}, {"other", "200", 404}, {"admin", "100", 403}} {
+	}{{"operator", "200", 200}, {"operator", "", 200}, {"readonly", "200", 200}, {"admin", "200", 200}, {"", "200", 401}, {"viewer", "200", 403}, {"store", "200", 403}, {"no-grant", "200", 403}, {"operator", "100", 403}, {"foreign-admin", "100", 404}, {"other", "200", 403}, {"admin", "100", 403}} {
 		t.Run(tc.user+tc.org, func(t *testing.T) {
 			status, body := diagnosticGet(t, ts, receipt.RecordID, "action=publish", tc.user, tc.org)
 			require.Equal(t, tc.status, status, string(body))

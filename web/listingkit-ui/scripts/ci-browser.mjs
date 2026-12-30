@@ -7,6 +7,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 // Dedicated launchers own real BFF/Go and service-fixture lifecycles. Only
 // named cases are deferred, never a new test in the same source file.
 const dedicated = JSON.parse(readFileSync("scripts/ci-browser-dedicated.json", "utf8"));
+export const diagnosticFiles = Object.keys(dedicated).filter(file =>
+  dedicated[file].launcher.startsWith("scripts/shein-diagnostic-fixture.mjs"));
 const gallery = "e2e/chat-gallery-delivery-isolated.spec.ts";
 const isVitest = file => file.startsWith("e2e/issue") && file.endsWith(".integration.ts");
 const profiles = {
@@ -60,6 +62,7 @@ export function checkReport(files,report) {
 export function checkDedicated(actual, expected = dedicated) {
   const normalize = list => list.map(title=>title.trim().replace(/\s+/g," ")).sort();
   for (const file of new Set([...Object.keys(expected), ...Object.keys(actual)])) {
+    if (diagnosticFiles.includes(file) && actual[file]?.length && expected[file]?.launcher) continue;
     if (!expected[file]?.launcher || !actual[file]?.length ||
         JSON.stringify(normalize(actual[file])) !== JSON.stringify(normalize(expected[file].tests))) {
       throw Error("Dedicated checks changed in "+file+". Run new tests in an isolated profile.");

@@ -1,3 +1,4 @@
+import { completedResponse } from "../completed-response";
 import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
@@ -13,7 +14,7 @@ const diagnosticPath = `/api/listing/shein-records/${fixture.recordId}/offline-d
 test.beforeEach(async ({ context }) => { await context.addCookies(fixture.sessions.owner); });
 
 async function openReport(page: Page) {
-  const response = page.waitForResponse((r) => r.url().includes(diagnosticPath));
+  const response = completedResponse(page, diagnosticPath);
   await page.goto(pagePath);
   const actual = await response;
   expect(actual.status()).toBe(200);
@@ -36,25 +37,25 @@ test("actual browser → BFF → Go → isolated PG: refresh, digest, action and
   const first = await openReport(page);
   expect((await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze()).violations).toEqual([]);
   await page.screenshot({ path: info.outputPath("desktop-real-bff.png"), fullPage: true });
-  let response = page.waitForResponse((r) => r.url().includes(diagnosticPath));
+  let response = completedResponse(page, diagnosticPath);
   await page.getByRole("button", { name: "重新检查", exact: true }).click();
   const refresh = await response;
   expect(new URL(refresh.url()).searchParams.has("expected_digest")).toBe(false);
   expect((await refresh.json()).input.actual_digest).toBe(first.input.actual_digest);
-  response = page.waitForResponse((r) => r.url().includes(diagnosticPath));
+  response = completedResponse(page, diagnosticPath);
   await page.getByRole("button", { name: "复核同一内容" }).click();
   expect(new URL((await response).url()).searchParams.get("expected_digest")).toBe(first.input.actual_digest);
-  response = page.waitForResponse((r) => r.url().includes(diagnosticPath));
+  response = completedResponse(page, diagnosticPath);
   await page.getByLabel("检查动作").selectOption("save_draft");
   const draft = await response;
   expect(new URL(draft.url()).searchParams.has("expected_digest")).toBe(false);
   expect((await draft.json()).action).toBe("save_draft");
-  response = page.waitForResponse((r) => r.url().includes(diagnosticPath));
+  response = completedResponse(page, diagnosticPath);
   await selectWorkbenchOrganization(page, "100");
   expect((await response).status()).toBe(404);
   await expect(page.getByRole("main").getByRole("alert")).toContainText("资料不存在或当前账号不可读取");
   await expect(page.getByText("发现需要处理的问题")).toHaveCount(0);
-  response = page.waitForResponse((r) => r.url().includes(diagnosticPath));
+  response = completedResponse(page, diagnosticPath);
   await selectWorkbenchOrganization(page, "200");
   expect((await response).status()).toBe(200);
   await expect(page.getByLabel("检查动作")).toHaveValue("publish");
@@ -87,7 +88,7 @@ test("actual controlled Store-only identity cannot read Listing diagnostics", as
 test("actual Go identity timeout clears prior UI success", async ({ page, context }) => {
   await openReport(page);
   await context.addCookies(fixture.sessions.slow);
-  const response = page.waitForResponse((r) => r.url().includes(diagnosticPath));
+  const response = completedResponse(page, diagnosticPath);
   await page.getByRole("button", { name: "重新检查", exact: true }).click();
   await expect(page.getByText("发现需要处理的问题")).toHaveCount(0);
   expect((await response).status()).toBe(504);

@@ -214,7 +214,7 @@ test("isolated runtime applicability reaches its job and required gate", () => {
   assert.match(job, /needs: changes/);
   assert.match(
     job,
-    /github\.event_name == 'pull_request' && needs\.changes\.outputs\.isolated_runtime == 'true'/,
+    /github\.event_name == 'push' \|\| needs\.changes\.outputs\.isolated_runtime == 'true'/,
   );
 
   const required = workflow.slice(
@@ -298,7 +298,10 @@ test("capture extension has a precise independent classification including its C
     assert.equal(classifyChangedPaths([changedPath]).capture_extension, false, changedPath);
   }
   const extension=classifyChangedPaths(["extensions/product-capture/src/extractor.ts"]);
-  assert.deepEqual([extension.backend,extension.frontend,extension.code_health,extension.release_authority],[false,false,false,false]);
+  assert.deepEqual([extension.backend,extension.frontend,extension.code_health,extension.release_authority],[true,false,false,false]);
+  for (const dir of ["e2e","integration","scripts"]) {
+    assert.equal(classifyChangedPaths(["web/listingkit-ui/"+dir+"/new.spec.ts"]).backend,true);
+  }
   assert.equal(classifyChangedPaths([],{full:true}).capture_extension,true);
 });
 
@@ -337,8 +340,9 @@ test("frontend uses the pinned browser image and rejects a Playwright version mi
   assert.match(vitest, /^    runs-on: ubuntu-latest$/m);
   assert.doesNotMatch(vitest, /^    container:/m);
   assert.match(vitest, /^    defaults: \*frontend-defaults$/m);
-  assert.match(vitest, /^        run: pnpm test$/m);
-  assert.doesNotMatch(frontend, /^        run: pnpm test$/m);
+  assert.match(vitest, /^ +pnpm test --allowOnly=false --passWithNoTests=false /m);
+  assert.match(vitest, /check-vitest\.cjs/);
+  assert.doesNotMatch(frontend, /^ +(?:run: )?pnpm test(?: |$)/m);
   assert.match(required, /^      - frontend-vitest$/m);
   assert.match(required, /^          FRONTEND_VITEST_RESULT: \$\{\{ needs\.frontend-vitest\.result \}\}$/m);
   const image = frontend.match(/image: mcr\.microsoft\.com\/playwright:v([\d.]+)-noble@sha256:[0-9a-f]{64}\n/);
@@ -406,7 +410,6 @@ function gateEnvironment(event) {
   }
   if (push) {
     env.ARCHITECTURE_CONTRACT_RESULT = "skipped";
-    env.ISOLATED_RUNTIME_RESULT = "skipped";
   }
   return env;
 }
@@ -440,9 +443,7 @@ test("the actual main push gate keeps all existing push jobs required", () => {
   assert.equal(runShell(script, env).status, 0);
   for (const job of conditionalJobs) {
     assert.notEqual(runShell(script, { ...env, [`${job}_SELECTED`]: "false" }).status, 0, job);
-    if (job !== "ISOLATED_RUNTIME") {
-      assert.notEqual(runShell(script, { ...env, [`${job}_RESULT`]: "skipped" }).status, 0, job);
-    }
+    assert.notEqual(runShell(script, { ...env, [`${job}_RESULT`]: "skipped" }).status, 0, job);
   }
 });
 

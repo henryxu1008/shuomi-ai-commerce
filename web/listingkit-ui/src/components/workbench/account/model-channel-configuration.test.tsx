@@ -606,6 +606,45 @@ it("blocks a text choice opened before another window saves a new revision",asyn
  client.clear();
 });
 
+it.each(["platform","enterprise"] as const)("does not substitute another %s account after platform access is withdrawn during selection",async source=>{
+ const client=prepare(),user=userEvent.setup(),saved=vi.fn();
+ // The replacement has the same provider and model. It has its own reference,
+ // payer and quote and must never inherit approval for the withdrawn account.
+ const replacement=source==="platform"?b:{...b,source,billingMode:"usage_only",reference:{id:"um-owned",version:"v1"}};
+ let withdrawn=false;
+ const fetch=vi.fn(async(url:string,init?:RequestInit)=>{
+  expect(url).toMatch(/enterprise\/text-choice$/);
+  expect(init?.method??"GET").toBe("GET");
+  return Response.json({organizationId:scope.organizationId,view:{
+   revision:"prior",current:withdrawn?{...a,ready:false,reason:"PLATFORM_ACCESS_WITHDRAWN",quote:undefined}:a,
+   options:withdrawn?[replacement]:[a,replacement],
+  }});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><EnterpriseTextChoice workspace scope={scope} member="member" onSaved={saved}/></QueryClientProvider>);
+ const choose=await screen.findByRole("button",{name:"选择文本模型"});
+ await user.click(choose);
+ const dialog=within(screen.getByRole("dialog"));
+ await user.click(dialog.getByRole("radio",{name:/渠道甲/}));
+ const confirm=dialog.getByRole("button",{name:"确认切换"});
+ expect(confirm).toBeEnabled();
+ withdrawn=true;
+ await act(async()=>{await client.invalidateQueries({queryKey:["model-services",scope,"text-choice"]});});
+ expect(await dialog.findByText(/可选渠道或报价已变化/)).toBeVisible();
+ expect(confirm).toBeDisabled();
+ expect(dialog.queryByRole("radio",{name:/渠道甲/})).toBeNull();
+ expect(dialog.getByRole("radio",{name:/渠道乙/})).not.toBeChecked();
+ await user.click(confirm);
+ await user.click(dialog.getByRole("button",{name:"取消"}));
+ expect(await screen.findByText(/已停止向本企业开放/)).toBeVisible();
+ await user.click(choose);
+ expect(screen.getByRole("radio",{name:/渠道乙/})).not.toBeChecked();
+ expect(screen.queryByRole("button",{name:"确认切换"})).toBeNull();
+ expect(saved).not.toHaveBeenCalled();
+ expect(fetch.mock.calls.every(([url,init])=>url.endsWith("/enterprise/text-choice")&&(init?.method??"GET")==="GET")).toBe(true);
+ client.clear();
+});
+
 it("admits a selectable enterprise-owned model without a reference price",async()=>{
  const client=prepare(),user=userEvent.setup();
  const owned={...b,source:"enterprise",billingMode:"usage_only",reference:{id:"um-owned",version:"v1"},channelName:"企业模型"};
@@ -1134,6 +1173,8 @@ it.each([true,false,"expired"] as const)("stops on an expired selection or recov
    const body=JSON.parse(String(init.body));
    expect(body.expectedRevision).toBe(revision);expect(body.expectedConnectionRevision).toBe("1");
    expect(body.modelAction).toBe("register");expect(body.capabilityProfile).toBe("openai-responses-v1");expect(body.registeredText).toBe(true);
+   expect(body.channel).toEqual({connectionId,priceId:"",organizations:[]});
+   expect(body.expectedMemberId).toBe("member");
    expect(body.textModel).toEqual({model:keys.length===1?"gpt-4.1-2025-04-14":"gpt-5.3-codex",priceId:"",organizations:[]});
    if(keys.length===2&&!committed&&!lostBody){lostBody=String(init.body);throw Error("offline")}
    revision="rev-"+keys.length;
@@ -1167,7 +1208,9 @@ it.each([true,false,"expired"] as const)("stops on an expired selection or recov
  if(!committed)await user.click(await screen.findByRole("button",{name:"用原请求号重新提交"}));
  expect(await screen.findByText("已保存。")).toBeVisible();
  expect(fetch.mock.calls.filter(([url])=>url.endsWith("/publish"))).toHaveLength(committed?2:3);
- expect(keys).toHaveLength(2);client.clear();
+ expect(keys).toHaveLength(2);
+ expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST").every(([url])=>url.endsWith("/model-directory")||url.endsWith("/publish"))).toBe(true);
+ client.clear();
 });
 
 const chatPlan="aiworkbench_chat_plan";

@@ -1,11 +1,12 @@
 """Run the retained recovery contracts and the disposable ERPNext site suites."""
+
 import inspect
 import os
-from pathlib import Path
 import secrets
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 
 class Results(unittest.TextTestResult):
@@ -20,13 +21,19 @@ class Results(unittest.TextTestResult):
 
 def run_suite(directory, top=None):
     files = {path.resolve() for path in Path(directory).rglob("test_*.py")}
-    tests = unittest.TestLoader().discover(str(directory), pattern="test_*.py", top_level_dir=top)
+    tests = unittest.TestLoader().discover(
+        str(directory), pattern="test_*.py", top_level_dir=top
+    )
     expected = tests.countTestCases()
     if not expected:
         raise SystemExit(f"No tests discovered in {directory}")
     result = unittest.TextTestRunner(verbosity=2, resultclass=Results).run(tests)
-    if (not result.wasSuccessful() or result.skipped or result.expectedFailures
-            or len(result.passed) != expected):
+    if (
+        not result.wasSuccessful()
+        or result.skipped
+        or result.expectedFailures
+        or len(result.passed) != expected
+    ):
         raise SystemExit(f"Expected all {expected} tests to run and pass")
     missing = files.difference(result.passed)
     if missing:
@@ -40,8 +47,11 @@ def in_disposable_site():
 
     frappe.init(site="synthetic.localhost")
     try:
-        if not (frappe.conf.allow_tests and frappe.conf.commerce_fulfillment_test_site
-                and frappe.conf.db_host == "127.0.0.1"):
+        if not (
+            frappe.conf.allow_tests
+            and frappe.conf.commerce_fulfillment_test_site
+            and frappe.conf.db_host == "127.0.0.1"
+        ):
             raise SystemExit("Dedicated synthetic site required")
         frappe.connect()
         frappe.flags.in_test = True
@@ -55,21 +65,37 @@ def in_disposable_site():
 
 
 def erpnext():
-    compose = ["docker", "compose", "--env-file", os.devnull, "--project-name",
-               "cf-ci-" + secrets.token_hex(10), "-f", str(Path(__file__).with_name("isolated-erpnext.yml"))]
+    compose = [
+        "docker",
+        "compose",
+        "--env-file",
+        os.devnull,
+        "--project-name",
+        "cf-ci-" + secrets.token_hex(10),
+        "-f",
+        str(Path(__file__).with_name("isolated-erpnext.yml")),
+    ]
     env = dict(os.environ, CI_SITE_PASSWORD=secrets.token_hex(20))
     try:
-        subprocess.run([*compose, "up", "--build", "--exit-code-from", "tests"], env=env, check=True)
+        subprocess.run(
+            [*compose, "up", "--build", "--exit-code-from", "tests"],
+            env=env,
+            check=True,
+        )
     finally:
-        subprocess.run([*compose, "down", "--volumes", "--rmi", "local"], env=env, check=True)
+        subprocess.run(
+            [*compose, "down", "--volumes", "--rmi", "local"], env=env, check=True
+        )
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["retained"]:
+    if sys.argv[1:] == ["policy"]:
+        run_suite(".github/scripts")
+    elif sys.argv[1:] == ["retained"]:
         run_suite("tests/acceptance/retained")
     elif sys.argv[1:] == ["erpnext"]:
         erpnext()
     elif sys.argv[1:] == ["site"]:
         in_disposable_site()
     else:
-        raise SystemExit("Choose retained or erpnext")
+        raise SystemExit("Choose policy, retained or erpnext")

@@ -143,10 +143,13 @@ func TestAmazonCaptureRollbackPartialStateAndUnknown(t *testing.T) {
 	// A held original lock cannot become an authoritative not-found.
 	pendingKey := uuid.NewString()
 	tx := db.Begin()
+	require.NoError(t, tx.Error)
+	defer tx.Rollback()
 	require.NoError(t, sourcestore.LockPublication(ctx, tx, scope.OrganizationID, amazonCaptureID(scope, pendingKey)))
-	short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
-	defer cancel()
-	_, err = service.ByKey(short, pendingKey)
+	err = cancelBlockedProductCall(t, ctx, tx, "advisory", func(probe context.Context) error {
+		_, err := service.ByKey(probe, pendingKey)
+		return err
+	})
 	require.ErrorIs(t, err, sourcing.ErrSourcePublicationOutcomeUnknown)
 	require.NoError(t, tx.Rollback().Error)
 	_, err = service.ByKey(ctx, pendingKey)

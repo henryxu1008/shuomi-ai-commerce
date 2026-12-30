@@ -49,6 +49,32 @@ func acquisitionDatabase(t *testing.T) *gorm.DB {
 	return db
 }
 
+// Cancel only after PostgreSQL confirms this transaction is blocking the
+// caller. A short deadline alone can fail during connection setup or BEGIN.
+func cancelBlockedProductCall(t *testing.T, ctx context.Context, holder *gorm.DB, lockType string, call func(context.Context) error) error {
+	t.Helper()
+	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- call(probe) }()
+	var waiting bool
+	var pollErr error
+	for !waiting && len(result) == 0 {
+		pollErr = holder.WithContext(probe).Raw("SELECT EXISTS(SELECT FROM pg_locks WHERE locktype=? AND NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))", lockType).Row().Scan(&waiting)
+		if pollErr != nil {
+			break
+		}
+		if !waiting {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	cancel()
+	err := <-result
+	require.NoError(t, pollErr)
+	require.True(t, waiting, "operation never waited on the expected %s lock: %v", lockType, err)
+	return err
+}
+
 // Synthetic typed evidence keeps publication, authorization and recovery tests
 // independent of the retired static-HTML provider.
 type acquisitionFixtureProvider func(context.Context, sourcing.AcquisitionSource) (sourcing.AcquisitionEvidence, error)

@@ -45,6 +45,7 @@ const profiles: Record<string,Record<string,string>> = {
     RETAINED_READONLY_FIXTURE:"1",LISTINGKIT_SUPPLY_CHAIN_ENABLED:"true",LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED:"true",
   }),
   catalog:{},
+  diagnostic:{},
   tools: session("tool-market-ui","tool-market-ui-synthetic-fixture-only",{
     TOOL_MARKET_UI_FIXTURE:"1",LISTINGKIT_TOOL_MARKET_ENABLED:"true",
   }),
@@ -61,14 +62,14 @@ const env = {
 };
 Object.assign(process.env,env);
 export default defineConfig({
-  testDir:".", testMatch:files, forbidOnly:true, retries:0, workers:group==="stream"?1:2, fullyParallel:group!=="stream",
+  testDir:".", testMatch:files, forbidOnly:true, retries:0, workers:["stream","diagnostic"].includes(group)?1:2, fullyParallel:!["stream","diagnostic"].includes(group),
   // These four cases use the Go/PG gallery bridge and its signed archive.
   grepInvert:group==="workbench"?/chat-gallery-delivery-isolated\.spec\.ts.*@go-gallery/:undefined,
   timeout:120_000, expect:{timeout:10_000},
   outputDir:path.resolve(__dirname,"../../.local/playwright/ci",group),
   reporter:[["list"],["json"]],
-  use:{...devices["Desktop Chrome"],baseURL,actionTimeout:12_000,serviceWorkers:"block",
+  use:{...devices["Desktop Chrome"],baseURL,actionTimeout:group==="diagnostic"?60_000:12_000,serviceWorkers:"block",
     launchOptions:{args:["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"]}},
-  webServer:{command:"node .next/standalone/server.js",
+  webServer:group==="diagnostic"?undefined:{command:"node .next/standalone/server.js",
     url:baseURL,env:{...env,HOSTNAME:"127.0.0.1",PORT:String(port)},reuseExistingServer:false,timeout:60_000},
 });

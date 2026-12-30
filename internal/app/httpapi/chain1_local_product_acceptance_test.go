@@ -912,6 +912,13 @@ func chain1RestartTemporal(t *testing.T) {
 	command := exec.Command("docker", "compose", "-p", project, "-f", compose, "restart", "chain1-temporal")
 	output, err := command.CombinedOutput()
 	require.NoError(t, err, string(output))
+	// A successful restart returns before the gRPC service is ready.
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	require.Eventually(t, func() bool {
+		return exec.CommandContext(ctx, "docker", "compose", "-p", project, "-f", compose,
+			"exec", "-T", "chain1-temporal", "temporal", "operator", "cluster", "health").Run() == nil
+	}, time.Minute, 500*time.Millisecond)
 }
 
 // The controlled fixture supplies its own synthetic source bytes at the same

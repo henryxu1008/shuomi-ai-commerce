@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -34,11 +35,20 @@ type syntheticListingGoal struct {
 
 const syntheticGoalText = "把这款商品准备好并刊登到 Shopify"
 
+// The acquisition fixture connects to a loopback-only published port. PostgreSQL
+// sees its own private address when running on a container bridge.
+func checkGoalFixtureTarget(t *testing.T, target workstore.ChatTurnTarget) {
+	t.Helper()
+	require.Regexp(t, "^issue398_http_[a-f0-9]{32}$", target.Database)
+	address := net.ParseIP(target.Address)
+	require.True(t, address != nil && (address.IsLoopback() || address.IsPrivate()))
+}
+
 func installSyntheticGoal(t *testing.T, ctx context.Context, owner, runtime *gorm.DB) {
 	t.Helper()
 	var target workstore.ChatTurnTarget
 	require.NoError(t, owner.Raw("SELECT current_database() AS database, host(inet_server_addr()) AS address, inet_server_port() AS port").Scan(&target).Error)
-	require.Equal(t, "127.0.0.1", target.Address)
+	checkGoalFixtureTarget(t, target)
 	require.NoError(t, workstore.InstallMessageListingGoalSelections(ctx, owner, "ai_workbench_runtime", target))
 	require.NoError(t, workstore.VerifyMessageListingGoalSelections(ctx, runtime))
 }

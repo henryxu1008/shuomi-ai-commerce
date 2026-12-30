@@ -1,3 +1,4 @@
+import { completedResponse } from "../completed-response";
 import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Response } from "@playwright/test";
@@ -8,7 +9,7 @@ const manifest = process.env.ISSUE328_FIXTURE_MANIFEST;
 if (!manifest) throw new Error("Start --serve --completed-work and supply its current manifest.");
 const fixture = JSON.parse(readFileSync(manifest, "utf8"));
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(fixture.origin)) throw new Error("Loopback fixture required");
-const projection = (r: Response) => new URL(r.url()).pathname === "/api/workbench/completed-work";
+const projection = (page: Page) => completedResponse(page, "/api/workbench/completed-work");
 async function payload(response: Response) {
   expect(response.status()).toBe(200);
   expect(response.request().headers().authorization).toBeUndefined();
@@ -18,17 +19,9 @@ async function payload(response: Response) {
 }
 async function openCompleted(page: Page, width = 1440) {
   await page.setViewportSize({ width, height: 900 });
-  await page.goto(`${fixture.origin}/workbench`);
-  await expect(page.getByRole("heading", { level: 1, name: "运营驾驶舱" })).toBeVisible();
-  if (width === 390) await page.getByRole("button", { name: "打开工作台导航" }).click();
-  const nav = page.getByRole("navigation", { name: width === 390 ? "移动工作台导航" : "工作台导航", exact: true });
-  await nav.getByRole("button", { name: "展开AI工作台", exact: true }).click();
-  const initial = page.waitForResponse(projection);
-  await nav.getByRole("link", { name: "任务中心", exact: true }).click();
-  await initial;
-  const completed = page.waitForResponse(projection);
-  await page.getByRole("navigation", { name: "任务状态" }).getByRole("link", { name: "已完成", exact: true }).click();
-  await expect(page).toHaveURL(/\/workbench\/ai\/tasks\/completed$/);
+  const completed = projection(page);
+  await page.goto(`${fixture.origin}/workbench/ai/tasks/completed/history`);
+  await expect(page).toHaveURL(/\/workbench\/ai\/tasks\/completed\/history$/);
   return completed;
 }
 async function accessible(page: Page) {
@@ -57,40 +50,51 @@ for (const width of [1440, 390]) {
     expect(report.request().headers()["x-expected-organization-id"]).toBe("200");
     expect((await report.json()).diagnostic_only).toBe(true);
     await expect(page.getByText("发现需要处理的问题")).toBeVisible();
-    const returned = page.waitForResponse(projection);
-    await page.getByRole("link", { name: "返回任务中心" }).click();
+    const returned = projection(page);
+    await page.getByRole("link", { name: "返回历史工作记录" }).click();
     await payload(await returned);
-    await expect(page).toHaveURL(/\/workbench\/ai\/tasks\/completed$/);
+    await expect(page).toHaveURL(/\/workbench\/ai\/tasks\/completed\/history$/);
     await expect(page.getByText("选择一条工作记录")).toBeVisible();
     await expect(page.getByRole("link", { name: "查看诊断" })).toHaveCount(0);
     await page.goBack();
     await expect(page.getByText("发现需要处理的问题")).toBeVisible();
-    const forward = page.waitForResponse(projection);
+    const forward = projection(page);
     await page.goForward(); await payload(await forward);
-    await expect(page.getByRole("navigation", { name: "任务状态" }).getByRole("link", { name: "已完成", exact: true })).toHaveAttribute("aria-current", "page");
+    const trail = page.getByRole("navigation", { name: "面包屑" });
+    await expect(trail.getByRole("link", { name: "已完成", exact: true })).toHaveAttribute("href","/workbench/ai/tasks/completed");
+    await expect(trail.getByText("历史工作记录", { exact: true })).toBeVisible();
     if(width===390){const trigger=page.getByRole("button",{name:"打开工作台导航"});await trigger.click();await page.keyboard.press("Escape");await expect(trigger).toBeFocused();}
   });
 }
 
 test("actual bounded pagination, refresh, organization 200 → 100 → 200 and light theme", async ({ page }, info) => {
   const first = await payload(await openCompleted(page));
-  let response = page.waitForResponse(projection);
+  let response = projection(page);
   await page.getByRole("button", { name: "下一页" }).click();
   const second = await payload(await response); expect(second.items).toHaveLength(fixture.recordCount - 20);
   expect(second.items.every((item) => !first.items.some((old) => old.source_record_id === item.source_record_id))).toBe(true);
   await expect(page.getByText("第 2 页")).toBeFocused();
-  response = page.waitForResponse(projection); await page.getByRole("button", { name: "刷新记录" }).click();
+  response = projection(page); await page.getByRole("button", { name: "刷新记录" }).click();
   expect((await payload(await response)).items).toEqual(first.items);
   await rows(page).first().click();
-  response = page.waitForResponse(projection); await selectWorkbenchOrganization(page, "100");
+  response = projection(page); await selectWorkbenchOrganization(page, "100");
   expect((await payload(await response)).items).toEqual([]);
   await expect(page.getByText("当前授权范围内暂无本地资料准备记录")).toBeVisible();
   await expect(page.getByRole("link", { name: "查看诊断" })).toHaveCount(0);
   await accessible(page); await page.screenshot({ path: info.outputPath("empty-1440.png") });
-  response = page.waitForResponse(projection); await selectWorkbenchOrganization(page, "200");
+  response = projection(page); await selectWorkbenchOrganization(page, "200");
   expect((await payload(await response)).items).toEqual(first.items);
   await expect(page.getByText("选择一条工作记录")).toBeVisible();
-  await page.getByRole("combobox", { name: "显示主题" }).selectOption("light"); await accessible(page);
+  await page.getByRole("button", { name: "显示主题", exact: true }).click();
+  await page.getByRole("combobox", { name: "明暗模式" }).selectOption("light");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("html")).toHaveClass(/light/);
+  // Measure the settled theme, after foreground and background transitions.
+  await page.evaluate(async () => {
+    const transitions = document.getAnimations().filter(animation => animation instanceof CSSTransition);
+    await Promise.allSettled(transitions.map(transition => transition.finished));
+  });
+  await accessible(page);
   await page.screenshot({ path: info.outputPath("completed-light-1440.png") });
 });
 
@@ -107,7 +111,7 @@ test("actual late HTTP body cannot reintroduce organization 200 into 100", async
   });
   try {
     await page.getByRole("button", { name: "刷新记录" }).click(); await caught;
-    const changed = page.waitForResponse(projection);
+    const changed = projection(page);
     await selectWorkbenchOrganization(page, "100");
     expect((await payload(await changed)).items).toEqual([]);
     release();
@@ -121,7 +125,7 @@ for (const [identity, code, status] of [["revoked", "撤销", 403], ["store", "�
   test(`actual Go ${identity} after a valid result hides selection`, async ({ page, context }, info) => {
     await payload(await openCompleted(page)); await rows(page).first().click();
     await context.addCookies(fixture.sessions[identity]);
-    const response = page.waitForResponse(projection); await page.getByRole("button", { name: "刷新记录" }).click();
+    const response = projection(page); await page.getByRole("button", { name: "刷新记录" }).click();
     expect((await response).status()).toBe(status);
     await expect(page.getByRole("main").getByRole("alert")).toContainText(code);
     await expect(page.getByRole("link", { name: "查看诊断" })).toHaveCount(0);

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -46,16 +48,19 @@ func decodeCollection(t *testing.T, raw []byte) sheinRecordCollectionDTO {
 func TestSheinRecordCollectionPostgresPaginationAndScope(t *testing.T) {
 	db := recordTestDB(t)
 	publishRecordProduct(t, db, "200", "product")
-	server, _ := recordApplication(t, db, &recordGrants{})
+	server, reader := recordApplication(t, db, &recordGrants{})
 	ownerIDs := createCollectionRecords(t, server.URL, server.Client(), "operator", "owner", 22)
-	otherIDs := createCollectionRecords(t, server.URL, server.Client(), "other", "other", 3)
+	otherIDs := createCollectionRecords(t, server.URL, server.Client(), "other-writer", "other", 3)
+	allIDs := append(ownerIDs, otherIDs...)
+	before := diagnosticBusinessState(t, db)
+	// All HTTP identities permitted to read this collection are tenant admins.
 	status, raw := recordGet(t, server, "operator", "limit=20")
 	require.Equal(t, http.StatusOK, status, string(raw))
 	first := decodeCollection(t, raw)
 	require.Len(t, first.Items, 20)
 	require.NotNil(t, first.NextCursor)
 	for _, item := range first.Items {
-		require.Contains(t, ownerIDs, item.RecordID)
+		require.Contains(t, allIDs, item.RecordID)
 		require.Equal(t, "1", item.SnapshotVersion)
 		require.Equal(t, recordStoreID, item.StoreID)
 		require.Equal(t, "save_draft", item.Action)
@@ -63,18 +68,14 @@ func TestSheinRecordCollectionPostgresPaginationAndScope(t *testing.T) {
 	status, raw = recordGet(t, server, "operator", "limit=20&cursor="+url.QueryEscape(*first.NextCursor))
 	require.Equal(t, http.StatusOK, status, string(raw))
 	second := decodeCollection(t, raw)
-	require.Len(t, second.Items, 2)
+	require.Len(t, second.Items, len(allIDs)-len(first.Items))
 	require.Nil(t, second.NextCursor)
-	seen := map[string]bool{}
+	var seen []string
 	for _, item := range append(first.Items, second.Items...) {
-		require.False(t, seen[item.RecordID], "page boundary repeated %s", item.RecordID)
-		seen[item.RecordID] = true
+		seen = append(seen, item.RecordID)
 	}
-	require.Len(t, seen, len(ownerIDs))
+	require.ElementsMatch(t, allIDs, seen)
 
-	status, raw = recordGet(t, server, "other", "limit=20")
-	require.Equal(t, http.StatusOK, status, string(raw))
-	require.Len(t, decodeCollection(t, raw).Items, len(otherIDs))
 	status, raw = recordGet(t, server, "admin", "limit=100")
 	require.Equal(t, http.StatusOK, status, string(raw))
 	adminPage := decodeCollection(t, raw)
@@ -83,30 +84,49 @@ func TestSheinRecordCollectionPostgresPaginationAndScope(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, string(raw))
 	require.Len(t, decodeCollection(t, raw).Items, len(ownerIDs)+len(otherIDs))
 
-	// An operator cannot reuse an admin cursor whose anchor belongs to another owner.
-	status, raw = recordGet(t, server, "admin", "limit=1")
-	adminFirst := decodeCollection(t, raw)
-	require.NotNil(t, adminFirst.NextCursor)
-	anchorID := adminFirst.Items[0].RecordID
-	anchorIsOther := false
-	for _, id := range otherIDs {
-		anchorIsOther = anchorIsOther || id == anchorID
+	for _, user := range []string{"other", "store"} {
+		status, raw = recordGet(t, server, user, "limit=20")
+		require.Equal(t, http.StatusForbidden, status)
+		require.NotContains(t, string(raw), "items")
 	}
-	if !anchorIsOther {
-		// Make an other-owned row the newest scoped admin anchor without seeding a row.
-		require.NoError(t, db.Exec("UPDATE listing_shein_records SET created_at = ? WHERE id = ?", time.Now().UTC().Add(time.Minute), otherIDs[0]).Error)
-		status, raw = recordGet(t, server, "admin", "limit=1")
-		adminFirst = decodeCollection(t, raw)
-	}
-	before := diagnosticBusinessState(t, db)
-	status, raw = recordGet(t, server, "operator", "limit=20&cursor="+url.QueryEscape(*adminFirst.NextCursor))
+	status, raw = recordGetForOrganization(t, server, "foreign-admin", "100", "limit=20")
+	require.Equal(t, http.StatusOK, status, string(raw))
+	require.Empty(t, decodeCollection(t, raw).Items)
+	status, raw = recordGetForOrganization(t, server, "foreign-admin", "100", "limit=20&cursor="+url.QueryEscape(*first.NextCursor))
 	require.Equal(t, http.StatusBadRequest, status)
 	require.JSONEq(t, `{"error":"invalid_request"}`, string(raw))
-	require.NotContains(t, string(raw), otherIDs[0])
 
-	status, raw = recordGet(t, server, "store", "limit=20")
-	require.Equal(t, http.StatusForbidden, status)
-	require.NotContains(t, string(raw), "items")
+	// Exercise owner-only visibility at the repository, without granting
+	// listingkit_operator any access to the HTTP route.
+	collection := reader.(record.CollectionReader)
+	for user, expected := range map[string][]string{"operator": ownerIDs, "other-writer": otherIDs} {
+		actor := recordActor(user, "listingkit_operator")
+		page, err := collection.List(t.Context(), actor, record.PageRequest{Limit: 20})
+		require.NoError(t, err)
+		ids := []string{}
+		for _, item := range page.Items {
+			ids = append(ids, item.ID)
+		}
+		if len(expected) > 20 {
+			require.NotNil(t, page.NextCursor)
+			page, err = collection.List(t.Context(), actor, record.PageRequest{Limit: 20, Cursor: page.NextCursor})
+			require.NoError(t, err)
+			for _, item := range page.Items {
+				ids = append(ids, item.ID)
+			}
+		}
+		require.Nil(t, page.NextCursor)
+		require.ElementsMatch(t, expected, ids)
+	}
+
+	anchor, err := decodeSheinRecordCursor(*first.NextCursor)
+	require.NoError(t, err)
+	wrongOwner := "operator"
+	if slices.Contains(ownerIDs, anchor.ID) {
+		wrongOwner = "other-writer"
+	}
+	_, err = collection.List(t.Context(), recordActor(wrongOwner, "listingkit_operator"), record.PageRequest{Limit: 20, Cursor: &anchor})
+	require.ErrorIs(t, err, record.ErrInvalid)
 	require.Equal(t, before, diagnosticBusinessState(t, db), "collection GET changed business rows or xmin")
 }
 
@@ -141,14 +161,24 @@ func TestSheinRecordCollectionStableSameTimeAndRefresh(t *testing.T) {
 func TestSheinRecordCollectionSQLIsScopedAndMetadataOnly(t *testing.T) {
 	db := recordTestDB(t)
 	publishRecordProduct(t, db, "200", "product")
-	server, _ := recordApplication(t, db, &recordGrants{})
+	server, reader := recordApplication(t, db, &recordGrants{})
 	createCollectionRecords(t, server.URL, server.Client(), "operator", "sql", 2)
 
-	queries := []string{}
+	var lock sync.Mutex
+	var queries []string
+	takeQueries := func() []string {
+		lock.Lock()
+		defer lock.Unlock()
+		out := queries
+		queries = nil
+		return out
+	}
 	capture := func(tx *gorm.DB) {
 		query := tx.Statement.SQL.String()
 		if strings.Contains(query, "listing_shein_records") && strings.HasPrefix(strings.TrimSpace(query), "SELECT") {
+			lock.Lock()
 			queries = append(queries, query)
+			lock.Unlock()
 		}
 	}
 	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("issue327:capture-query", capture))
@@ -160,15 +190,29 @@ func TestSheinRecordCollectionSQLIsScopedAndMetadataOnly(t *testing.T) {
 	status, raw := recordGet(t, server, "operator", "limit=1")
 	require.Equal(t, http.StatusOK, status)
 	first := decodeCollection(t, raw)
-	queries = nil
+	takeQueries()
+	checkScope := func(owner bool) {
+		t.Helper()
+		queries := takeQueries()
+		require.Len(t, queries, 2, queries)
+		for _, query := range queries {
+			query = strings.ToLower(query)
+			require.NotContains(t, query, "payload")
+			require.Contains(t, query, "organization_id =")
+			require.Contains(t, query, "owner_user_id <> ''")
+			require.Equal(t, owner, strings.Contains(query, "owner_user_id ="), query)
+		}
+		require.Contains(t, strings.ToLower(queries[1]), "order by created_at desc, id desc limit")
+	}
+	require.NotNil(t, first.NextCursor)
 	status, raw = recordGet(t, server, "operator", "limit=1&cursor="+url.QueryEscape(*first.NextCursor))
 	require.Equal(t, http.StatusOK, status, string(raw))
-	require.Len(t, queries, 2, queries)
-	joined := strings.ToLower(strings.Join(queries, "\n"))
-	require.NotContains(t, joined, " payload")
-	require.Contains(t, joined, "organization_id =")
-	require.Contains(t, joined, "owner_user_id =")
-	require.Contains(t, joined, "order by created_at desc, id desc limit")
+	checkScope(false)
+	anchor, err := decodeSheinRecordCursor(*first.NextCursor)
+	require.NoError(t, err)
+	_, err = reader.(record.CollectionReader).List(t.Context(), recordActor("operator", "listingkit_operator"), record.PageRequest{Limit: 1, Cursor: &anchor})
+	require.NoError(t, err)
+	checkScope(true)
 }
 
 func TestSheinRecordCollectionUsesBothScopedIndexes(t *testing.T) {

@@ -142,10 +142,9 @@ func TestPriceAlignmentNativeOwnerPreservesAndReenters(t *testing.T) {
 		require.NoError(t, writer.Error)
 		defer writer.Rollback()
 		require.NoError(t, writer.Exec(`LOCK TABLE data_acquisition_jobs,data_acquisition_items IN ACCESS EXCLUSIVE MODE`).Error)
-		short, stop := context.WithTimeout(ctx, 500*time.Millisecond)
-		defer stop()
-		// Direct pinned owner helper avoids spending the short deadline in ACL-file parsing.
-		require.Error(t, alignAcquisitionPriceDB(short, owner, "product_acquisition", manifest))
+		require.Error(t, cancelBlockedProductCall(t, ctx, writer, "relation", func(probe context.Context) error {
+			return alignAcquisitionPriceDB(probe, owner, "product_acquisition", manifest)
+		}))
 		require.NoError(t, writer.Rollback().Error)
 		got, err := pricePreservation(owner)
 		require.NoError(t, err)

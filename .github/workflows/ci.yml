@@ -73,14 +73,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
       - name: Test CI policy evaluators and documentation link validation
-        run: node --test .github/scripts/pr-scope-guard.test.cjs .github/scripts/ci-change-classifier.test.cjs .github/scripts/ci-document-links.test.cjs .github/scripts/local-test-entrypoints.test.cjs .github/scripts/check-vitest.test.cjs
+        run: node .github/scripts/isolated-node.cjs admission
 
       - name: Verify test discovery and rejection of skipped tests
-        run: python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
+        run: python3 -B .github/scripts/isolated-python.py policy
 
-      - name: Test source-only ListingKit image builds
-        run: node --test tests/scripts/build-listingkit-images.test.mjs
 
   architecture-contracts:
     name: Architecture Contract Guards
@@ -117,7 +119,7 @@ jobs:
   isolated-runtime-contracts:
     name: Isolated Runtime Windows Contracts
     needs: changes
-    if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.isolated_runtime == 'true' }}
+    if: ${{ github.event_name == 'push' || needs.changes.outputs.isolated_runtime == 'true' }}
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -126,10 +128,10 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version: "24"
 
       - name: Test ownership, native lock and process failure recovery
-        run: node --test tests/acceptance/issue357/*.test.mjs
+        run: node .github/scripts/isolated-node.cjs windows
 
   release-authority:
     name: Release Authority Policy
@@ -230,7 +232,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [http-0, http-1, http-2, http-3, owners, workbench, services]
+        suite: [http-0, http-1, http-2, http-3, diagnostic, owners, workbench, services, contracts, capture, products]
     needs: changes
     if: ${{ github.event_name == 'push' || needs.changes.outputs.backend == 'true' }}
     runs-on: ubuntu-latest
@@ -256,20 +258,19 @@ jobs:
         run: go test -race ./internal/storecenter/racetest -count=1
 
       - name: Install browser dependencies for isolated HTTP tests
-        if: startsWith(matrix.suite, 'http-')
+        if: matrix.suite == 'diagnostic' || startsWith(matrix.suite, 'http-')
         uses: pnpm/action-setup@v4
         with:
           package_json_file: web/listingkit-ui/package.json
           run_install: false
 
       - name: Install Node for client contracts
-        if: startsWith(matrix.suite, 'http-') || matrix.suite == 'services' || matrix.suite == 'owners'
         uses: actions/setup-node@v4
         with:
           node-version: "24"
 
       - name: Prepare synthetic browser and extension fixtures
-        if: matrix.suite == 'services' || matrix.suite == 'owners'
+        if: matrix.suite == 'capture' || matrix.suite == 'owners'
         working-directory: extensions/product-capture
         env:
           CAPTURE_APP_URL: http://127.0.0.1:4399/capture/1688
@@ -288,14 +289,14 @@ jobs:
           echo "BATCHCAPTURE_EXTENSION_DIST=$PWD/dist-fixture" >> "$GITHUB_ENV"
 
       - name: Install isolated HTTP client fixtures
-        if: startsWith(matrix.suite, 'http-')
+        if: matrix.suite == 'diagnostic' || startsWith(matrix.suite, 'http-')
         working-directory: web/listingkit-ui
         run: |
           pnpm install --frozen-lockfile
           pnpm exec playwright install chromium
 
       - name: Build disposable object storage from the shipped recipes
-        if: matrix.suite == 'services' || matrix.suite == 'owners'
+        if: contains(fromJSON('["capture","owners","services","contracts"]'), matrix.suite)
         working-directory: deployments/docker/knowledge
         run: |
           docker pull alpine:3.22
@@ -305,7 +306,13 @@ jobs:
             echo "MINIO_TEST_${target^^}_IMAGE=$image" >> "$GITHUB_ENV"
           done
 
+      - name: Exercise task history and diagnostic permissions through the isolated BFF
+        if: matrix.suite == 'diagnostic'
+        working-directory: web/listingkit-ui
+        run: node scripts/shein-diagnostic-fixture.mjs --ci-browser
+
       - name: Discover and check isolated tests with the race detector
+        if: matrix.suite != 'diagnostic'
         env:
           GORACE: atexit_sleep_ms=0
         run: xvfb-run -a python3 -Bu .github/scripts/critical_go.py "${{ matrix.suite }}"
@@ -331,6 +338,17 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Build the isolated tool-market download fixture
+        shell: pwsh
+        run: |
+          npm.cmd ci --prefix extensions/product-capture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $folder = [IO.Directory]::CreateTempSubdirectory("toolmarket-").FullName
+          ./scripts/release/build-tool-market-plugin.ps1 -CaptureAppUrl 'https://localhost:42891/capture/1688' -OutputDirectory $folder
+          "TOOLMARKET_PACKAGE_TEST_DIR=$folder" >> $env:GITHUB_ENV
       - run: pwsh -NoProfile -File .github/scripts/isolated-pester.ps1
       - run: python -Bu .github/scripts/critical_go.py windows
 
@@ -607,7 +625,7 @@ jobs:
               exit 1
             fi
             allow_skip "architecture contracts" "$ARCHITECTURE_CONTRACT_RESULT"
-            allow_skip "isolated runtime contracts" "$ISOLATED_RUNTIME_RESULT"
+            require_success "isolated runtime contracts" "$ISOLATED_RUNTIME_RESULT"
           else
             echo "unsupported CI event: $CI_EVENT" >&2
             exit 1

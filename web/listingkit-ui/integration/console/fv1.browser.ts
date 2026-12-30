@@ -25,8 +25,8 @@ for (const state of ["loading", "failure", "no-organization"] as const) {
       await expect(page.locator("html")).toHaveClass(/dark/);
       await page.screenshot({ path: info.outputPath(`fv1-${state}.png`), fullPage: true });
       const main = page.getByRole("main");
-      expect(await main.evaluate((element) => getComputedStyle(element).getPropertyValue("--background").trim())).toBe("#07111e");
-      if (state === "failure") expect(await main.locator("section").evaluate((element) => getComputedStyle(element).borderTopColor)).toBe("rgb(32, 60, 86)");
+      expect(await main.evaluate((element) => getComputedStyle(element).getPropertyValue("--background").trim())).toBe("#25293c");
+      if (state === "failure") expect(await main.locator("section").evaluate((element) => getComputedStyle(element).borderTopColor)).toBe("rgb(72, 79, 104)");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       expect((await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze()).violations).toEqual([]);
       // Existing ToastProvider is mounted but currently has no public consumer/API.
@@ -46,7 +46,7 @@ test("FV1 actual Go revocation removes the report and retains Console tokens", a
   expect((await revoked).status()).toBe(403);
   await expect(page.getByText("发现需要处理的问题")).toHaveCount(0);
   await expect(page.getByRole("main").getByRole("alert")).toContainText("撤销");
-  expect(await page.getByRole("main").evaluate((element) => getComputedStyle(element).getPropertyValue("--background").trim())).toBe("#07111e");
+  expect(await page.getByRole("main").evaluate((element) => getComputedStyle(element).getPropertyValue("--background").trim())).toBe("#25293c");
   await page.screenshot({ path: info.outputPath("fv1-revoked-390.png"), fullPage: true });
   expect((await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze()).violations).toEqual([]);
 });
