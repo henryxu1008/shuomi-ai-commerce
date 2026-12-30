@@ -20,22 +20,10 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
  await page.setViewportSize({width:1440,height:920});
  let attempts=0,claims=0,card="",adoptions=0,saves=0,bindings=0,previews=0,planPreviews=0;
  const checks:string[]=[];
- const listingReads:Promise<void>[]=[];
- const receipts=new Map<string,string>();
+ let receipts=new Map<string,string>();
  const photos=new Map<string,Buffer>();
  // Only synthetic navigation data and the thumbnail host are supplied here.
  // All business requests go through the signed session and the Next route.
- // Viewport changes and navigation can cancel a read after its headers arrive.
- // Inspect only completed responses, and finish reading each body before reload.
- page.on("requestfinished",async req=>{
-   const path=new URL(req.url()).pathname;
-   if(!path.startsWith(chatPath+"/listing/messages/")||req.method()!=="GET")return;
-   const response=await req.response();
-   if(!response?.ok())return;
-   listingReads.push(response.json().then(result=>{
-     if(result.draft?.receiptId)receipts.set(path,result.draft.receiptId);
-   }));
- });
  await page.route("**/*",async route=>{
   const req=route.request(),url=new URL(req.url()),p=url.pathname;
   if(photos.has(url.href))return route.fulfill({contentType:"image/png",body:photos.get(url.href)});
@@ -44,7 +32,23 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
     const image=photos.get(url.searchParams.get("url")??"");
     return image?route.fulfill({contentType:"image/png",body:image}):route.abort();
   }
+  if(req.isNavigationRequest()&&req.frame()===page.mainFrame())receipts=new Map();
   if(!p.startsWith("/api/"))return route.continue();
+  // Capture the exact signed GET once before the UI can navigate away. Keep
+  // in-flight reads with the original document, never with the reloaded one.
+  if(p.startsWith(chatPath+"/listing/messages/")&&req.method()==="GET"){
+    const documentReceipts=receipts;
+    const response=await route.fetch({maxRetries:0,maxRedirects:0});
+    if(response.ok()){
+      const result=await response.json();
+      if(result.draft?.receiptId){
+        const old=documentReceipts.get(p);
+        if(old)expect(result.draft.receiptId).toBe(old);
+        documentReceipts.set(p,result.draft.receiptId);
+      }
+    }
+    return route.fulfill({response});
+  }
   // Match the bytes to the actual upload receipt before the page can use its
   // thumbnail. A detached requestfinished listener can lag behind the UI.
   if(p==="/api/workbench/collections/media" && req.method()==="POST"){
@@ -274,9 +278,9 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
  expect(card).toBeTruthy();
  expect(message).toBe(chatPath+"/listing/messages/"+card);
  await page.setViewportSize({width:390,height:920});
- await Promise.all(listingReads);
- receipts.clear();
+ const beforeReload=receipts;
  await page.reload();
+ expect(receipts).not.toBe(beforeReload);
  await btn("查看原刊登记录").click({timeout:15000});
  await inline();
  expect(checks).toHaveLength(continuous?0:1);
@@ -295,7 +299,6 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
  await preview.getByText("刊登记录",{exact:true}).click();
  await inline();
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
- await Promise.all(listingReads);
  await expect.poll(()=>[...receipts]).toEqual([[message,previous]]);
  await expect(receipt).toBeVisible();
  await expect(page.getByAltText(sku+" 配图")).toHaveAttribute("src",selectedPhoto!);
