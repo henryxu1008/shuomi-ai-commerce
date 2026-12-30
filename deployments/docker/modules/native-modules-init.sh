@@ -107,6 +107,7 @@ product_run_dsn="host=127.0.0.1 port=5433 user=product_agent_owner password=$(ca
 product_review_dsn="host=127.0.0.1 port=5433 user=acquisition_owner password=$(cat /secrets/acquisition-owner/acquisition-db-password) dbname=product_acquisition sslmode=disable"
 MARKET_RESEARCH_SCHEMA_DSN="$product_review_dsn" market-research-schema-init --runtime-role product_research_runtime
 PRODUCT_REVIEW_SCHEMA_DSN="$product_review_dsn" product-agent-runtime-prepare --target review
+PRODUCT_REVIEW_SCHEMA_DSN="$product_review_dsn" product-agent-runtime-prepare --target review-drafts
 PRODUCT_AGENT_SCHEMA_DSN="$product_run_dsn" product-agent-runtime-prepare --target run
 # The original shared invocation ledger must be ready before enabling the
 # bounded enterprise model test owner. Fresh installation only; no new

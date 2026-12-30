@@ -13,6 +13,7 @@ export const productTitleIDSchema = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[
 const version = z.string().max(19).regex(/^[1-9][0-9]*$/).refine((v) => /^[1-9][0-9]*$/.test(v) && BigInt(v) <= BigInt("9223372036854775807"));
 export const productTitleOrganizationSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/);
 const productTitleKeySchema = text.min(1).refine((v) => bytes(v) <= 128 && v.trim() === v && !/\p{Cc}/u.test(v));
+export { productTitleKeySchema, version as productTitleVersionSchema };
 // A browser Header cannot preserve Unicode or distinguish a comma-joined pair
 // from one value. Use a single visible ASCII key (UUID recommended), unchanged.
 export const productTitleIdempotencyKeySchema = z.string().min(1).max(128).regex(/^[\x21-\x7e]+$/).refine((v) => !v.includes(","));

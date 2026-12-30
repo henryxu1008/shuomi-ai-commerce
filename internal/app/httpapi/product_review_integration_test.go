@@ -362,7 +362,7 @@ func candidateReviewFixtureApplication(db *gorm.DB, verifier zitadelruntime.Veri
 		return nil, nil, err
 	}
 	binder := productReviewCapabilityBinder{now: time.Now}
-	app := buildCurrentApplicationHTTPServer(productReviewRoutes(service, binder.Bind), routeAuthDependencies{
+	app := buildCurrentApplicationHTTPServer(productAgentReviewRoutes(service, binder.Bind), routeAuthDependencies{
 		workbenchVerifier: verifier, organizationResolver: resolver, authorizer: auth,
 	})
 	return app, service, nil

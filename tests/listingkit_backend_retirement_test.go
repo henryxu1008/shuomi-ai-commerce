@@ -1328,7 +1328,7 @@ func TestLegacyOpenAIAdapterClosureIsRetired(t *testing.T) {
 		"internal/integration/persistence/channelcredential": "Store New Store.Metadata Store.Resolve Store.Publish Store.Receipt Protection NewProtection",
 		"internal/product/review":                            "Service NewCandidateService Service.CreateFromCandidate Service.CreateFromCandidateWithTransactionAttempt Service.ValidateCandidate Service.Decide Service.Apply CreateInput CandidateInput Record View",
 		"internal/product/review/proposal":                   "Request PolicySnapshot Proposal Candidate FieldChange Evidence QualityScore ValidationResult Warning Rejection ContentSelection ContentPolicyVersion NewContentSelection ValidateCandidate CanonicalEvidenceID ContentSelection.Absent ContentSelection.Valid ContentSelection.Fields ContentSelection.TitleOnly",
-		"internal/app/httpapi":                               "InstallProductReviewSchema buildProductReviewCore newProductReviewRepository productReviewRoutes buildLocalTrialReviewRoutes Issue36LocalTrialSourceWiring",
+		"internal/app/httpapi":                               "InstallProductReviewSchema buildProductReviewCore newProductReviewRepository productReviewRoutes productAgentReviewRoutes productReviewRoutesForProfile buildLocalTrialReviewRoutes Issue36LocalTrialSourceWiring",
 	} {
 		for _, name := range strings.Fields(names) {
 			retained[owner+":"+name] = false
@@ -1418,7 +1418,9 @@ func TestLegacyOpenAIAdapterClosureIsRetired(t *testing.T) {
 				if slices.Contains(retired[owner], name) {
 					t.Errorf("%s retains retired generation function %s", path, name)
 				}
-				if owner == "internal/app/httpapi" && name == "productReviewRoutes" || owner == "internal/product/review" && name == "Service.create" {
+				routeProfile := owner == "internal/app/httpapi" && (name == "productReviewRoutes" || name == "productAgentReviewRoutes")
+				routeTable := owner == "internal/app/httpapi" && name == "productReviewRoutesForProfile"
+				if routeProfile || routeTable || owner == "internal/product/review" && name == "Service.create" {
 					var body bytes.Buffer
 					if err := format.Node(&body, token.NewFileSet(), declaration); err != nil {
 						t.Fatal(err)
@@ -1426,8 +1428,12 @@ func TestLegacyOpenAIAdapterClosureIsRetired(t *testing.T) {
 					if strings.Contains(body.String(), `"create"`) || strings.Contains(body.String(), ".proposer") {
 						t.Errorf("%s keeps the fixed generation branch", name)
 					}
-					if name == "productReviewRoutes" {
-						for _, current := range []string{`"list"`, `"get"`, `"decision"`, `"apply"`} {
+					if routeProfile {
+						if !strings.Contains(body.String(), "productReviewRoutesForProfile(") {
+							t.Errorf("review profile %s lost the shared review routes", name)
+						}
+					} else if routeTable {
+						for _, current := range []string{`"list"`, `"get"`, `"decision"`, `"apply"`, `"decision-receipt"`, `"apply-receipt"`, `"draft"`} {
 							if !strings.Contains(body.String(), current) {
 								t.Errorf("current review route missing %s", current)
 							}

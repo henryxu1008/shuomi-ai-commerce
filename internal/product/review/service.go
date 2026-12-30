@@ -471,22 +471,11 @@ func (s *Service) changeOnce(ctx context.Context, key, id, kind string, input an
 		}
 		return View{}, s.authorizeCopy(ctx, current.Execution, current.Restoration)
 	}
-	var gated *ExecutionProvenance
-	if s.executionGate != nil {
-		before, err := s.store.Read(ctx, a, id)
-		if err != nil {
-			return View{}, err
-		}
-		if origin := accessExecution(before.Execution, before.Restoration); origin != nil {
-			copy := *origin
-			gated = &copy
-		}
-		release, err := s.acquireExecutionGate(ctx, gated)
-		if err != nil {
-			return View{}, err
-		}
-		defer release()
+	gated, release, err := s.changeGate(ctx, a, id)
+	if err != nil {
+		return View{}, err
 	}
+	defer release()
 	return s.store.Run(ctx, op, func(tx Tx) (View, error) {
 		if v, found, e := tx.Replay(); e != nil || found {
 			if e == nil {
@@ -497,34 +486,9 @@ func (s *Service) changeOnce(ctx context.Context, key, id, kind string, input an
 			}
 			return v, nil
 		}
-		r, e := tx.Load(id)
+		r, e := s.loadForChange(ctx, tx, a, id, gated, sourceRead)
 		if e != nil {
 			return View{}, e
-		}
-		if err := s.authorizeCopy(ctx, r.Execution, r.Restoration); err != nil {
-			return View{}, err
-		}
-		origin, inputs, e := s.restoredOrigin(ctx, tx, r, sourceRead)
-		if e != nil {
-			return View{}, e
-		}
-		if s.executionGate != nil && !sameExecution(gated, origin.Execution) {
-			return View{}, ErrConflict
-		}
-		if origin.Execution != nil && !origin.Execution.SkillVersionRef.Absent() && s.executionGate == nil {
-			return View{}, ErrUnavailable
-		}
-		if origin.Execution != nil || s.executionPolicy != nil {
-			proof, e := s.resolveRecordExecutionPolicy(ctx, origin)
-			if e != nil {
-				return View{}, e
-			}
-			if e = s.checkCopyPolicies(ctx, proof, inputs); e != nil {
-				return View{}, e
-			}
-			if proof.Mode == agent.ModeReadOnly {
-				return View{}, ErrForbidden
-			}
 		}
 		// Applying a combined proposal also invalidates the pending point it used.
 		point := r.Execution != nil && r.Execution.Binding.ContextKind == "own_product" &&
@@ -544,4 +508,59 @@ func (s *Service) changeOnce(ctx context.Context, key, id, kind string, input an
 		v := r.View()
 		return v, tx.Complete(v)
 	})
+}
+
+// Drafts and formal changes use the same execution gate and authorization
+// checks, including the source and every input of a restored proposal.
+func (s *Service) changeGate(ctx context.Context, a Scope, id string) (*ExecutionProvenance, func(), error) {
+	var gated *ExecutionProvenance
+	if s.executionGate != nil {
+		before, err := s.store.Read(ctx, a, id)
+		if err != nil {
+			return nil, nil, err
+		}
+		if origin := accessExecution(before.Execution, before.Restoration); origin != nil {
+			copy := *origin
+			gated = &copy
+		}
+		release, err := s.acquireExecutionGate(ctx, gated)
+		if err != nil {
+			return nil, nil, err
+		}
+		return gated, release, nil
+	}
+	return nil, func() {}, nil
+}
+
+func (s *Service) loadForChange(ctx context.Context, tx Tx, a Scope, id string, gated *ExecutionProvenance, sourceRead bool) (Record, error) {
+	r, e := tx.Load(id)
+	if e != nil {
+		return Record{}, e
+	}
+	if err := s.authorizeCopy(ctx, r.Execution, r.Restoration); err != nil {
+		return Record{}, err
+	}
+	origin, inputs, e := s.restoredOrigin(ctx, tx, r, sourceRead)
+	if e != nil {
+		return Record{}, e
+	}
+	if s.executionGate != nil && !sameExecution(gated, origin.Execution) {
+		return Record{}, ErrConflict
+	}
+	if origin.Execution != nil && !origin.Execution.SkillVersionRef.Absent() && s.executionGate == nil {
+		return Record{}, ErrUnavailable
+	}
+	if origin.Execution != nil || s.executionPolicy != nil {
+		proof, e := s.resolveRecordExecutionPolicy(ctx, origin)
+		if e != nil {
+			return Record{}, e
+		}
+		if e = s.checkCopyPolicies(ctx, proof, inputs); e != nil {
+			return Record{}, e
+		}
+		if proof.Mode == agent.ModeReadOnly {
+			return Record{}, ErrForbidden
+		}
+	}
+	return r, nil
 }

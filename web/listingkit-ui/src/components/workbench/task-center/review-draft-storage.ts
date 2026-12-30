@@ -17,7 +17,12 @@ export function reviewTarget(data: ProductTitleProposal) {
 export const reviewVersion = (p: ProductTitleProposal) =>
   JSON.stringify([p.input.base_version, p.revision, p.state]);
 
+const sync = z.strictObject({
+  change:z.uuid(), base:z.string().regex(/^(0|[1-9][0-9]{0,18})$/).optional(),
+  prior:z.uuid().optional(), clear:z.literal(true).optional(),
+});
 const schema = z.strictObject({
+  sync:sync.optional(),
   identity: z.string(), target: z.string(), version: z.string(), updated: z.number().int().nonnegative(),
   values: z.record(z.string(), z.string()), scope: z.string().optional(),
   sent: z.union([z.strictObject({listing:z.uuid()}), z.strictObject({image:z.uuid()}), z.strictObject({ key: z.uuid() })]).optional(),
@@ -27,8 +32,8 @@ export type Entry = { draft: Draft; key?: string; failed?: boolean; restored?: b
 
 function prefix(identity: string) {
   const ids = JSON.parse(identity);
-  if (!Array.isArray(ids[4]) || !ids.slice(0,4).every((id: unknown) => typeof id === "string" && id.trim())) throw Error("Incomplete identity");
-  return "listingkit.review-draft.v1:" + identity + ":";
+  if (!Array.isArray(ids) || ids.length!==6 || !Array.isArray(ids[4]) || !Array.isArray(ids[5]) || !ids.slice(0,4).every((id: unknown) => typeof id === "string" && id.trim())) throw Error("Incomplete identity");
+  return namespace + identity + ":";
 }
 
 // Never mutate a shared "current draft" pointer. A delayed callback can only
@@ -54,8 +59,9 @@ export function saveDraft(draft: Draft, prior?: Entry): Entry {
   }
 }
 
-function permittedFields(p: ProductTitleProposal, draft: Draft) {
+export function permittedFields(p: ProductTitleProposal, draft: Draft) {
   const fields = Object.keys(draft.values);
+  if (draft.sync?.clear) return !draft.sent && !fields.length;
   if (!fields.length) return false;
   if (p.policy === "title-review-v1") return draft.scope === undefined && fields.length === 1 && fields[0] === "title";
   const {scope} = draft;
@@ -66,20 +72,29 @@ function permittedFields(p: ProductTitleProposal, draft: Draft) {
   return fields.every(field => inputs.some(input => input.id === field));
 }
 
-function recordsFor(identity: string): Entry[] {
-  const start = prefix(identity);
+const namespace = "listingkit.review-draft.v1:";
+
+function recordsFor(identity?: string): Entry[] {
+  const start = identity ? prefix(identity) : namespace;
   const records: Entry[] = [];
   for (const key of Object.keys(localStorage)) {
-    if (!key.startsWith(start) || !z.uuid().safeParse(key.slice(start.length)).success) continue;
+    if (!key.startsWith(start)) continue;
     const raw = localStorage.getItem(key);
     if (!raw || raw.length > 262144) continue;
     try {
       const draft = schema.parse(JSON.parse(raw));
-      if (draft.identity !== identity) continue;
+      if (identity && draft.identity !== identity) continue;
+      const own = prefix(draft.identity);
+      if (!key.startsWith(own) || !z.uuid().safeParse(key.slice(own.length)).success) continue;
       records.push({draft, key, restored:true});
     } catch { /* An invalid record cannot authorize another field or block valid siblings. */ }
   }
   return records;
+}
+
+export function queuedEdits() {
+  try { return recordsFor().filter(e=>e.draft.sync && !e.draft.sent); }
+  catch { return []; }
 }
 
 export function removeImageSubmission(identity: string, key: string) {

@@ -20,7 +20,7 @@ func agentAndPointRoutes(agent, points bool) []httproute.Descriptor {
 	if agent {
 		routes = append(routes, productAgentRoutes(nil)...)
 		routes = append(routes, registeredProductAgentRoutes(nil, true)...)
-		routes = append(routes, productReviewRoutes(nil, nil)...)
+		routes = append(routes, productAgentReviewRoutes(nil, nil)...)
 	}
 	if points {
 		routes = append(routes, (memberPointLimitModule{}).routes()...)

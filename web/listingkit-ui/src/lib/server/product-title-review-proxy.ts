@@ -1,5 +1,6 @@
-import { PRODUCT_REVIEW_RESPONSE_BYTES, parseProductReviewReceipt, parseProductTitleProposal, parseProductTitleProposalList, parseProductTitleReviewFailure, productTitleApplySchema, productTitleCursorSchema, productTitleDecisionSchema, productTitleIDSchema, productTitleIdempotencyKeySchema } from "@/lib/api/product-title-review";
+import { PRODUCT_REVIEW_RESPONSE_BYTES, parseProductReviewReceipt, parseProductTitleProposal, parseProductTitleProposalList, parseProductTitleReviewFailure, productTitleApplySchema, productTitleCursorSchema, productTitleDecisionSchema, productTitleIDSchema, productTitleIdempotencyKeySchema, productTitleOrganizationSchema } from "@/lib/api/product-title-review";
 import { readProductReviewJSON } from "@/lib/api/product-title-review-json";
+import { parseReviewDraftView, reviewDraftInputSchema, REVIEW_DRAFT_BYTES, type ReviewDraftInput } from "@/lib/api/product-review-draft";
 import { InvalidStrictJSONResponseError } from "@/lib/api/strict-json-response";
 import { configuredProductReviewOrigin, hasTrustedReviewWriteOrigin, reviewSelectedOrganization } from "./product-title-review-request";
 import { productReviewFailure, productReviewJSON, type ProductReviewDispatch } from "./product-title-review-deadline";
@@ -11,13 +12,15 @@ function reject(request: Request, status = 400, code = "INVALID_REQUEST") {
   void request.body?.cancel().catch(() => undefined);
   return productReviewFailure(status, code);
 }
-async function writeBody(request: Request, apply: boolean): Promise<string | null> {
+async function readWriteBody(request: Request, maxBytes: number): Promise<unknown> {
   let size = 0;
   const stream = request.body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform(chunk, controller) {
-    size += chunk.byteLength; if (size > 32768) throw new InputTooLarge(); controller.enqueue(chunk);
+    size += chunk.byteLength; if (size > maxBytes) throw new InputTooLarge(); controller.enqueue(chunk);
   } }));
   if (!stream) return null;
-  const payload = await readProductReviewJSON(new Response(stream, { headers: { "Content-Type": "application/json" } }), 32768, request.signal);
+  return readProductReviewJSON(new Response(stream, { headers: { "Content-Type": "application/json" } }), maxBytes, request.signal);
+}
+function encodeReviewBody(payload: unknown, apply: boolean): string | null {
   if (apply) {
     const result = productTitleApplySchema.safeParse(payload);
     return result.success ? `{"expected_revision":${result.data.expected_revision}}` : null;
@@ -37,8 +40,10 @@ export async function proxyProductTitleReview(request: Request, accessToken: str
   if (!org || org !== request.headers.get("X-Expected-Organization-ID")) return reject(request, 409, "ORGANIZATION_CONTEXT_CHANGED");
   const incoming = new URL(request.url);
   const collection = incoming.pathname === base;
-  const match = incoming.pathname.match(/^\/api\/product\/text-proposals\/([^/]+)(?:\/(decisions|apply)(\/receipt)?)?$/);
+  const match = incoming.pathname.match(/^\/api\/product\/text-proposals\/([^/]+)(?:\/(decisions|apply|draft)(\/receipt)?)?$/);
   const id = match?.[1]; const action = match?.[2];
+  const draft = action === "draft";
+  if (draft && (match?.[3] || request.url.endsWith("?"))) return reject(request);
   if (!collection && (!match || !productTitleIDSchema.safeParse(id).success)) return reject(request);
   if (write ? collection || !action : !!action) return reject(request, 405);
   if (!collection && incoming.search) return reject(request);
@@ -58,27 +63,56 @@ export async function proxyProductTitleReview(request: Request, accessToken: str
   if (!origin) return reject(request, 503, "DEPENDENCY_UNAVAILABLE");
   const headers = new Headers({ Accept: "application/json", Authorization: `Bearer ${accessToken}`, "X-Requested-Organization-ID": org });
   let body: string | undefined;
+  let draftInput: ReviewDraftInput | undefined;
   if (write) {
     if (!hasTrustedReviewWriteOrigin(request)) return reject(request, 403, "PERMISSION_DENIED");
     if (!/^application\/json(?:;\s*charset=utf-8)?$/i.test(request.headers.get("content-type") ?? "")) return reject(request);
     const key = request.headers.get("idempotency-key");
     // Headers combines duplicates with comma; the browser contract excludes comma
     // so two keys cannot be mistaken for one operation identity.
-    if (!productTitleIdempotencyKeySchema.safeParse(key).success || key!.includes(",")) return reject(request);
-    try { const encoded = await writeBody(request, action === "apply"); if (encoded === null) return reject(request); body = encoded; }
+    if (draft) {
+      // The route compares the user with Auth.js. The Go owner independently
+      // binds all three preconditions to its live, verified identity.
+      const user = request.headers.get("X-Expected-User-ID");
+      const member = request.headers.get("X-Expected-Member-ID");
+      if (!user || !member || !productTitleOrganizationSchema.safeParse(user).success || !productTitleOrganizationSchema.safeParse(member).success)
+        return reject(request, 409, "IDENTITY_CONTEXT_CHANGED");
+      if (key !== null || request.headers.has("Content-Encoding")) return reject(request);
+      headers.set("X-Expected-User-ID", user);
+      headers.set("X-Expected-Member-ID", member);
+      headers.set("X-Expected-Organization-ID", org);
+    } else {
+      if (!key || !productTitleIdempotencyKeySchema.safeParse(key).success) return reject(request);
+      headers.set("Idempotency-Key", key);
+    }
+    try {
+      const payload = await readWriteBody(request, draft ? REVIEW_DRAFT_BYTES : 32768);
+      if (draft) {
+        draftInput = reviewDraftInputSchema.parse(payload);
+        body = JSON.stringify(draftInput);
+      } else {
+        const encoded = encodeReviewBody(payload, action === "apply");
+        if (encoded === null) return reject(request);
+        body = encoded;
+      }
+    }
     catch (e) {
       if (request.signal.aborted) return reject(request, 504, "DEADLINE_EXCEEDED");
       return e instanceof InputTooLarge ? reject(request, 413, "INPUT_TOO_LARGE") : reject(request);
     }
-    headers.set("Content-Type", "application/json"); headers.set("Idempotency-Key", key!);
+    headers.set("Content-Type", "application/json");
   }
   const url = new URL(incoming.pathname, origin); url.search = query.toString();
   const invalidResponse = () => write ? productReviewFailure(502, "RESULT_UNVERIFIED", "unknown") : productReviewFailure(502, "INVALID_UPSTREAM_RESPONSE");
   try {
     request.signal.throwIfAborted(); state.forwarded = true;
     const upstream = await fetch(url, { method: request.method, headers, ...(body !== undefined ? { body } : {}), cache: "no-store", redirect: "manual", signal: request.signal });
-    const payload = await readProductReviewJSON(upstream, PRODUCT_REVIEW_RESPONSE_BYTES, request.signal);
+    const payload = await readProductReviewJSON(upstream, draft ? REVIEW_DRAFT_BYTES : PRODUCT_REVIEW_RESPONSE_BYTES, request.signal);
     if (upstream.status === 200) {
+      if (draftInput) {
+        const result = parseReviewDraftView(payload, draftInput);
+        return result ? productReviewJSON(result) : invalidResponse();
+      }
       if (match?.[3] && id) {
         const receipt = parseProductReviewReceipt(payload, id);
         return receipt ? productReviewJSON(receipt) : invalidResponse();

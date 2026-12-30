@@ -124,7 +124,7 @@ func TestSharedTitleRoutesGlobalAdmission(t *testing.T) {
 		routes := append(agentAndPointRoutes(false, false), collectionhttp.Routes(nil, nil)...)
 		routes = append(routes, productAgentProfileRoutes(nil, cfg.contentRoutesOnly())...)
 		routes = append(routes, ownContentAgentRoutes(nil)...)
-		routes = append(routes, productReviewRoutes(nil, nil)...)
+		routes = append(routes, productAgentReviewRoutes(nil, nil)...)
 		routes = append(routes, aiWorkbenchRoutes(nil)...)
 		options := currentApplicationOptionalRoutes{ProductAgent: true, ContentOnly: cfg.ContentOnly && cfg.contentRoutesOnly(), Collections: true, AIWorkbench: true}
 		check := func() error {
