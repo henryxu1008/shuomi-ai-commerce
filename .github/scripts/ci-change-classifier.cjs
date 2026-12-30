@@ -44,6 +44,7 @@ function classifyChangedPaths(paths, { full = false } = {}) {
     if (!path) throw new Error("empty changed path");
 
     if (path === ".github/workflows/ci.yml" ||
+        path.startsWith(".github/scripts/check-vitest.") ||
         path.startsWith(".github/scripts/critical_") ||
         path.startsWith(".github/scripts/isolated-") ||
         path.startsWith(".github/scripts/test_") ||

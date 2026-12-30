@@ -149,6 +149,7 @@ func retainedPlatformMessage(t *testing.T, content, action, purpose string) {
 			}
 			require.Equal(t, ai.InvocationSucceeded, fact.Outcome)
 			require.Equal(t, ai.InvocationDirectSettlementV1, fact.SettlementVersion)
+			require.True(t, fact.ReserveBeforeSend)
 			require.Equal(t, ai.CommerceDecisionSchemaV2, fact.PromptKey)
 			require.Equal(t, 94, fact.TotalTokens)
 			require.NotNil(t, fact.BillableUsage)
@@ -159,6 +160,10 @@ func retainedPlatformMessage(t *testing.T, content, action, purpose string) {
 			want.Available -= debit
 			want.Consumed += debit
 			want.MemberConsumed += debit
+			// The reserve and its release remain as evidence after finalization.
+			want.Reservations++
+			want.HoldEvents += 2
+			want.NonDirect++
 			want.DirectReceipts++
 			require.Equal(t, want, readGoalBalance(t, f))
 			require.JSONEq(t, string(raw), string(send()))
@@ -188,6 +193,10 @@ func retainedPlatformMessage(t *testing.T, content, action, purpose string) {
 				want.Available -= debit
 				want.Consumed += debit
 				want.MemberConsumed += debit
+				// The reserve and its release remain as evidence after finalization.
+				want.Reservations++
+				want.HoldEvents += 2
+				want.NonDirect++
 				want.DirectReceipts++
 				require.Equal(t, want, readGoalBalance(t, f))
 			}

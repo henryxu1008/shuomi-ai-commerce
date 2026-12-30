@@ -44,6 +44,7 @@ const profiles: Record<string,Record<string,string>> = {
   retained: session("retained-readonly","retained-readonly-synthetic-ui-only",{
     RETAINED_READONLY_FIXTURE:"1",LISTINGKIT_SUPPLY_CHAIN_ENABLED:"true",LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED:"true",
   }),
+  catalog:{},
   tools: session("tool-market-ui","tool-market-ui-synthetic-fixture-only",{
     TOOL_MARKET_UI_FIXTURE:"1",LISTINGKIT_TOOL_MARKET_ENABLED:"true",
   }),
@@ -62,12 +63,12 @@ Object.assign(process.env,env);
 export default defineConfig({
   testDir:".", testMatch:files, forbidOnly:true, retries:0, workers:group==="stream"?1:2, fullyParallel:group!=="stream",
   // These four cases use the Go/PG gallery bridge and its signed archive.
-  grepInvert:/ (?:saves the available storyboard, verifies it and preserves old images when one becomes ready|requires an explicit same-release close-up and leaves archived images untouched) at (?:390|1440)$/,
+  grepInvert:group==="workbench"?/chat-gallery-delivery-isolated\.spec\.ts.*@go-gallery/:undefined,
   timeout:120_000, expect:{timeout:10_000},
   outputDir:path.resolve(__dirname,"../../.local/playwright/ci",group),
   reporter:[["list"],["json"]],
   use:{...devices["Desktop Chrome"],baseURL,actionTimeout:12_000,serviceWorkers:"block",
     launchOptions:{args:["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"]}},
-  webServer:{command:"node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port "+port,
-    url:baseURL,env,reuseExistingServer:false,timeout:60_000},
+  webServer:{command:"node .next/standalone/server.js",
+    url:baseURL,env:{...env,HOSTNAME:"127.0.0.1",PORT:String(port)},reuseExistingServer:false,timeout:60_000},
 });

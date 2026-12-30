@@ -6,10 +6,10 @@ import {chromium,expect,test} from "@playwright/test";
 // Temporal concurrency and lost-ack tests run separately in a no-network container.
 const secret="synthetic-fx-browser-only";
 const issuer="https://fx-browser.invalid",client="fx-browser-fixture";
-test.skip(process.env.FX_BROWSER_ISOLATED!=="1"||process.env.AUTH_SECRET!==secret||(!process.env.BROWSER_PROFILE&&(!process.env.FX_CHROME_PATH||!process.env.FX_EDGE_PATH)),"requires the explicit isolated FX fixture and two browser executables");
+test.skip(process.env.FX_BROWSER_ISOLATED!=="1"||process.env.AUTH_SECRET!==secret||(process.env.BROWSER_PROFILE!=="fx"&&(!process.env.FX_CHROME_PATH||!process.env.FX_EDGE_PATH)),"requires the explicit isolated FX fixture and two browser executables");
 
 test("two separate browsers do not create a second initialization after a lost response",async({baseURL})=>{
- const origin=process.env.BROWSER_PROFILE?baseURL!:"http://127.0.0.1:39211",namespace=createHash("sha256").update(JSON.stringify([origin,issuer,client])).digest("hex").slice(0,32),name=`shuomi.${namespace}.session-token`;
+ const origin=process.env.BROWSER_PROFILE==="fx"?baseURL!:"http://127.0.0.1:39211",namespace=createHash("sha256").update(JSON.stringify([origin,issuer,client])).digest("hex").slice(0,32),name=`shuomi.${namespace}.session-token`;
  const token=await encode({secret,salt:name,maxAge:600,token:{accessToken:"synthetic-only",expiresAt:Math.floor(Date.now()/1000)+600,identityVersion:3,identity:{tenantId:"fixture-org",userId:"maintainer",userType:"zitadel",roles:[]}}});
  const chrome=await chromium.launch({executablePath:process.env.FX_CHROME_PATH,headless:true}),edge=await chromium.launch({executablePath:process.env.FX_EDGE_PATH,headless:true});
  const contexts=await Promise.all([chrome.newContext(),edge.newContext()]);let initialized=false,starts=0,commits=0;

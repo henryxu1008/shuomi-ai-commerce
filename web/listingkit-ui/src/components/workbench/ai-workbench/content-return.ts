@@ -2,6 +2,18 @@ import type {AIWorkbenchTask, AITaskSubject} from "@/lib/contracts/ai-workbench"
 import {contentFieldLabels,type ContentField,type ContentSelection} from "@/lib/contracts/content-selection";
 import type {AIScope} from "@/lib/api/ai-workbench";
 
+// The task view and Chat must bind the one-use intent to the same access snapshot.
+export function taskAuthorizationKey(context: {
+  effectiveMemberId?: string;
+  roles: readonly string[];
+  permissions: readonly string[];
+  aiWorkbenchAvailable: boolean;
+  imageDeliveryTasksAvailable: boolean;
+}) {
+  return JSON.stringify([context.effectiveMemberId, context.roles, context.permissions,
+    context.aiWorkbenchAvailable, context.imageDeliveryTasksAvailable]);
+}
+
 // This one-use navigation hint lives only in the current browser document.
 // It contains neither the product nor the user's text. All data is reread.
 let intent: {key:string; until:number} | undefined;

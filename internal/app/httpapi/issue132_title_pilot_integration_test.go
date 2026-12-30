@@ -84,7 +84,7 @@ func (r *titleRehearsal) runPilotOperator(t *testing.T, db *gorm.DB, app *produc
 	srv := &http.Server{Handler: handler}
 	t.Cleanup(func() { _ = srv.Close() })
 	go func() { _ = srv.Serve(listener) }()
-	client := &http.Client{Timeout: 2 * time.Minute, Transport: &http.Transport{}}
+	client := &http.Client{Transport: &http.Transport{}}
 	t.Cleanup(client.CloseIdleConnections)
 	type reply struct {
 		status int
@@ -92,7 +92,15 @@ func (r *titleRehearsal) runPilotOperator(t *testing.T, db *gorm.DB, app *produc
 		err    error
 	}
 	call := func(method, operation, token string) reply {
-		req, err := http.NewRequest(method, "http://"+op.Host+"/title-pilot/"+operation, nil)
+		// The start request includes all 60 run slots. Mirror its separate
+		// route limit and the fixture's approval window, even in a slow race run.
+		timeout := 2 * time.Minute
+		if method == http.MethodPost && operation == "start" {
+			timeout = min(TitlePilotRequestLimit, time.Until(op.NotAfter))
+		}
+		requestCtx, cancel := context.WithTimeout(t.Context(), timeout)
+		defer cancel()
+		req, err := http.NewRequestWithContext(requestCtx, method, "http://"+op.Host+"/title-pilot/"+operation, nil)
 		if err != nil {
 			return reply{err: err}
 		}

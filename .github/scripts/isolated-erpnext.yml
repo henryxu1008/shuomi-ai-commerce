@@ -2,6 +2,8 @@
 services:
   database:
     network_mode: none
+    tmpfs:
+      - /var/lib/mysql:size=1g
     image: mariadb:10.6@sha256:75079c0fb96894284d00d035bc4bef94234814f6f6c28b79877bc69d3285d760
     command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci", "--skip-character-set-client-handshake"]
     environment:
@@ -41,7 +43,7 @@ services:
         bench new-site synthetic.localhost --db-host 127.0.0.1 --db-root-password "$$CI_SITE_PASSWORD" \
           --mariadb-user-host-login-scope '%' --admin-password "$$CI_SITE_PASSWORD" \
           --install-app erpnext --install-app commerce_fulfillment
-        bench --site synthetic.localhost set-config -p allow_tests true
-        bench --site synthetic.localhost set-config -p commerce_fulfillment_test_site true
+        bench --site synthetic.localhost set-config -p allow_tests True
+        bench --site synthetic.localhost set-config -p commerce_fulfillment_test_site True
         cd sites
         ../env/bin/python -B /tmp/run.py site

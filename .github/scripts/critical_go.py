@@ -1,7 +1,10 @@
 """Run all Go tests in disposable jobs. Use the Go tool's own test inventory."""
 import argparse
 import collections
+import hashlib
+from contextlib import nullcontext
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -10,12 +13,17 @@ from critical_services import clean_env, services
 
 # Tools that require an operator, a historical copy or a parent process are
 # separate entry points. Never infer exemptions from test names or skip text.
+HTTP_SHARDS = ("http-0","http-1","http-2","http-3")
 EXTERNAL = {
     "cmd/ai-workbench-retained-prepare": {
         "TestFormalCoordinatorAgainstIsolatedCopy", "TestFormalCaptureAgainstIsolatedOldCopy",
         "TestRecordedIsolatedProvenance",
     },
     "internal/app/httpapi": {
+        # The provision/serve tools bind to a separately owned local manifest.
+        "TestIssue357Provision","TestIssue357Seed","TestIssue357GrantSourceAccountRuntime",
+        "TestIssue357SourceAccountSnapshot","TestIssue357SourceAccountPermission",
+        "TestIssue357Snapshot","TestIssue357Serve","TestIssue411CapabilityBrowserFixture",
         "TestControlledLocalDraftRetainedCopy", "TestDraftCoexistenceRetainedCopy",
         "TestChatGalleryBrowserBridge", "TestShopTitleReceiptsBrowser",
         "TestBrowserCaptureWebFixture", "TestMembershipBrowserFixture",
@@ -39,6 +47,24 @@ WINDOWS = {
     "cmd/1688-batch-import": {"TestOperationalWrapperResolvesPathsBeforeChangingDirectory"},
     "tests": {"TestIssue388Chain1ScriptExecutionReceipts"},
 }
+
+
+def http_partition(shard, tests):
+    index = HTTP_SHARDS.index(shard)
+    return {test for test in tests if int.from_bytes(hashlib.sha256(test.encode()).digest()) % len(HTTP_SHARDS) == index}
+
+
+def check_inventory(files, compiled):
+    # Compare to the tracked source, including completely tag-hidden packages.
+    # Windows sources are checked on the Windows runner. The two named files
+    # only provide endpoints to dedicated POD browser launchers.
+    exceptions = {"internal/app/listing/shopify_pod_browser_preview_test.go",
+                  "internal/app/listing/shopify_pod_readiness_browser_test.go"}
+    missing = {p for p in files if p not in compiled and not p.endswith("_windows_test.go")}
+    for name in sorted(missing & exceptions):
+        print("Dedicated POD server:", name)
+    if missing - exceptions:
+        raise RuntimeError("unassigned Go test files: "+str(sorted(missing-exceptions)))
 
 
 def bucket(path):
@@ -89,6 +115,13 @@ def events(command, env):
 
 
 def inventory(tags):
+    if os.name != "nt":
+        files = subprocess.check_output(["git","ls-files","-z","*_test.go"]).decode().rstrip("\0").split("\0")
+        fmt = "{{range .TestGoFiles}}{{println $.Dir .}}{{end}}{{range .XTestGoFiles}}{{println $.Dir .}}{{end}}"
+        included = subprocess.check_output(["go","list","-tags",tags,"-race","-f",fmt,"./..."],text=True)
+        compiled = {(Path(folder)/file).relative_to(Path.cwd()).as_posix()
+                    for folder,file in (line.rsplit(" ",1) for line in included.splitlines() if line)}
+        check_inventory(files,compiled)
     fmt = "{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}} {{.Dir}}{{end}}"
     lines = subprocess.check_output(["go", "list", "-tags", tags, "-f", fmt, "./..."], text=True)
     return {pkg: Path(folder).relative_to(Path.cwd()).as_posix()
@@ -128,14 +161,14 @@ def checked_run(flags, packages, required, env, select=()):
 
 def run_suite(shard):
     windows = shard == "windows"
-    tags = "integration,podformaloffline,shuomi_isolated_fx" if not windows else ""
+    tags = "integration,podformaloffline,shuomi_isolated_fx,issue357" if not windows else ""
     flags = ["-count=1","-json","-race","-tags",tags]
     packages = inventory(tags)
     if windows:
         packages = {pkg:p for pkg,p in packages.items() if p in WINDOWS or
                     any(Path(p).glob("*_windows_test.go"))}
     else:
-        packages = {pkg:p for pkg,p in packages.items() if bucket(p)==shard}
+        packages = {pkg:p for pkg,p in packages.items() if bucket(p)==("http" if shard in HTTP_SHARDS else shard)}
     if not packages:
         raise RuntimeError("no packages discovered")
     print("Discovering",len(packages),"test packages",flush=True)
@@ -159,12 +192,16 @@ def run_suite(shard):
                 for name in table.get(path, set()) & tests:
                     print(f"Separate entry point ({reason}): {path}/{name}")
                     tests.remove(name)
+        if shard in HTTP_SHARDS:
+            tests = http_partition(shard, tests)
+            if not tests:
+                raise RuntimeError("empty HTTP shard: "+shard)
         if not tests:
             continue
         names = {(pkg,n) for n in tests}
         if windows or path in EXTERNAL or path in HELPERS or path in WINDOWS or needs_services(path):
-            with services(path) as env:
-                selector = ["-run=^("+"|".join(sorted(tests))+")$"] if windows else []
+            with (nullcontext(clean_env()) if windows else services(path)) as env:
+                selector = ["-run=^("+"|".join(sorted(tests))+")$"] if windows or shard in HTTP_SHARDS else []
                 if not windows:
                     outside = set().union(*(table.get(path, set()) for table in (EXTERNAL,HELPERS,WINDOWS)))
                     if outside:
@@ -191,5 +228,5 @@ def needs_services(path):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("shard",choices=["http","workbench","owners","services","windows"])
+    parser.add_argument("shard",choices=[*HTTP_SHARDS,"workbench","owners","services","windows"])
     run_suite(parser.parse_args().shard)

@@ -378,6 +378,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	var projectReads atomic.Int32
 	var goal atomic.Value
 	goal.Store("original project goal")
+	initialVersion := binding.CatalogVersion
 	provider := httptest.NewServer(httpfixture.AfterUpload(func(w http.ResponseWriter, r *http.Request) {
 		planningCalls.Add(1)
 		var wire struct {
@@ -397,7 +398,19 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		if os.Getenv("CODEX_PRODUCT_CONTEXT_FIXTURE") == "1" {
 			require.Contains(t, wire.Messages[len(wire.Messages)-1].Content, `"product_context"`)
 			if own && !strings.Contains(wire.Messages[len(wire.Messages)-1].Content, "Synthetic product B") {
-				require.Contains(t, wire.Messages[len(wire.Messages)-1].Content, "Saved own product description")
+				var prompt struct {
+					Selection aiworkbench.TaskSelection `json:"task_selection"`
+					Product   struct {
+						Description string `json:"description"`
+					} `json:"product_context"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(wire.Messages[len(wire.Messages)-1].Content), &prompt))
+				if prompt.Selection.Subject.CatalogVersion == initialVersion {
+					require.Equal(t, "Saved own product description", prompt.Product.Description)
+				} else {
+					require.True(t, strings.HasPrefix(prompt.Selection.Subject.PublicationID, "review:"))
+					require.Equal(t, "Description of the saved product", prompt.Product.Description, "the next turn must use the adopted description")
+				}
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")

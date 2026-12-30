@@ -643,7 +643,7 @@ test("aligns the task center and all four status lists with the shared title pan
   await page.route("**/api/workbench/context", route => route.fulfill({ json: {
     user: { id: userId }, homeOrganizationId: "org", effectiveOrganizationId: "org",
     effectiveMemberId: "member", selectionRequired: false, aiWorkbenchAvailable: true,
-    organizations: [{ id: "org", name: "测试企业", roles: [], permissions: [] }],
+    organizations: [{ id: "org", name: "测试企业", roles: [], permissions: ["workbench.task.read"] }],
   } }));
   const views = [
     ["进行中", "running", "RUNNING"],

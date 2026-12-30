@@ -1122,6 +1122,11 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 	if mode == "content assembly" || strings.HasPrefix(mode, "content flow") || strings.HasPrefix(mode, "own content ") || mode == "supply content" {
 		policy := settings.TextPolicies["B"]
 		policy.Profile.PromptVersion, policy.Profile.OutputSchemaVersion = agentconfig.ContentPromptVersion, agentconfig.ContentActionVersion
+		if miniAllocation || turnBudgetFixture || qwenDaily {
+			// The synthetic turn includes database work before the transport
+			// is reached. Keep the credential and transaction timeouts unchanged.
+			policy.Profile.DeadlineBound = 15 * time.Second
+		}
 		settings.ContentTextPolicies = map[string]governed.RoutePolicy{"B": policy}
 	}
 	if chatTasks && !fullRuntime {

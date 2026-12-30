@@ -1,6 +1,6 @@
 import unittest
 
-from critical_go import Results, bucket
+from critical_go import Results, bucket, http_partition, check_inventory, HTTP_SHARDS
 
 
 class CriticalChecks(unittest.TestCase):
@@ -42,6 +42,19 @@ class CriticalChecks(unittest.TestCase):
     def test_new_packages_get_a_shard(self):
         self.assertIn(bucket("internal/new"), ["services", "owners"])
         self.assertEqual(bucket("internal/app/httpapi"), "http")
+
+    def test_http_partition_covers_each_test_once(self):
+        tests = {f"TestIntegration{i}" for i in range(500)}
+        shards = [http_partition(name, tests) for name in HTTP_SHARDS]
+        self.assertTrue(all(shards))
+        self.assertEqual(set.union(*shards),tests)
+        self.assertEqual(sum(map(len,shards)),len(tests))
+
+    def test_unknown_constraints_must_not_hide_tests(self):
+        check_inventory({"allowed_test.go","n_windows_test.go"},{"allowed_test.go"})
+        for file in ("new_build_tag_test.go", "example_darwin_test.go"):
+            with self.assertRaisesRegex(RuntimeError, file):
+                check_inventory({file},set())
 
     def complete(self, checks, pkg, name):
         for action in ["run","pass"]:

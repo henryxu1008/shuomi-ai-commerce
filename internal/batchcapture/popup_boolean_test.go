@@ -8,16 +8,8 @@ import (
 	"time"
 )
 
-// These three helpers used to read only the TYPE of the popup script's reply
-// (`if ok, _ := value.(bool); ok`), which asks "was the answer a boolean?" instead of
-// "what was the answer?". The scripts all answer a real boolean, so that test was
-// always true: a control that was still enabled - exactly what waitDisabled exists to
-// keep waiting for - was accepted as proof that the click had engaged it, and Capture
-// then treated the unchanged enabled control as a settled failed capture and paused a
-// valid item. click() and waitVisible() had the same defect.
-//
-// The helpers take their evaluate function as a parameter, so the value is asserted
-// directly here rather than through a browser.
+// A false reply is a valid boolean but never confirms a click or a
+// visible control. Probe both cases without launching a browser.
 
 func TestEvaluateBoolReadsTheValueNotTheType(t *testing.T) {
 	reply := func(value any) func(string) (any, error) {
@@ -117,7 +109,7 @@ func TestControlClickRequiresTheClickToHaveHappened(t *testing.T) {
 }
 
 // TestPopupControlScriptsCheckTheBooleanValue pins the source so a future edit cannot
-// quietly reintroduce the discarded-value assertion the three call sites all shared.
+// quietly reintroduce the discarded-value assertion these controls shared.
 func TestPopupControlScriptsCheckTheBooleanValue(t *testing.T) {
 	raw, err := os.ReadFile("popup.go")
 	if err != nil {
@@ -134,7 +126,7 @@ func TestPopupControlScriptsCheckTheBooleanValue(t *testing.T) {
 	}
 	// The gate has to keep using the value-aware helper.
 	if !strings.Contains(text, "return pollControl(p.raw.evaluate,") {
-		t.Fatal("waitDisabled/waitVisible no longer go through pollControl")
+		t.Fatal("waitVisible no longer goes through pollControl")
 	}
 	if !strings.Contains(text, "clicked, ok, err := evaluateBool(evaluate, script)") {
 		t.Fatal("click no longer goes through evaluateBool")

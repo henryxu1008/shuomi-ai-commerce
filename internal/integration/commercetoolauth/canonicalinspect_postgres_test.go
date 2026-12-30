@@ -26,6 +26,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/commercetoolauth"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/internal/rolefixture"
 	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	canonicalinspect "github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
@@ -91,13 +92,13 @@ func TestCanonicalInspectPostgresExactBoundedReaderChain(t *testing.T) {
 	requestB.RequestedOrganizationID = "org-b"
 	assertPostgresCode(t, invoker, requestB, foreign.Version, "org-b-without-grant", commercetool.ErrorIdentityIntegrity)
 	authorization.grants = []authidentity.OrganizationGrant{
-		{OrganizationID: "org-a", ProjectID: "project-1", Roles: []string{"listingkit_operator"}},
-		{OrganizationID: "org-b", ProjectID: "project-1", Roles: []string{"listingkit_operator"}},
+		{OrganizationID: "org-a", ProjectID: "project-1", Roles: []string{authz.EnterpriseRoleKey("org-a", 1)}},
+		{OrganizationID: "org-b", ProjectID: "project-1", Roles: []string{authz.EnterpriseRoleKey("org-b", 1)}},
 	}
 	grantResolver.Invalidate("user-1", "project-1")
 	assertPostgresTitle(t, invokePostgresCanonical(t, invoker, requestB, foreign.Version, "org-b-exact"), "Organization B bottle", "1")
 
-	authorization.grants = []authidentity.OrganizationGrant{{OrganizationID: "org-a", ProjectID: "project-1", Roles: []string{"listingkit_viewer"}}}
+	authorization.grants = []authidentity.OrganizationGrant{{OrganizationID: "org-a", ProjectID: "project-1", Roles: []string{authz.EnterpriseRoleKey("org-a", 2)}}}
 	grantResolver.Invalidate("user-1", "project-1")
 	assertPostgresCode(t, invoker, request, first.Version, "permission-revoked", commercetool.ErrorPermissionDenied)
 	authorization.err = errors.New("authorization backend unavailable")
@@ -105,7 +106,7 @@ func TestCanonicalInspectPostgresExactBoundedReaderChain(t *testing.T) {
 	assertPostgresCode(t, invoker, request, first.Version, "authorization-dependency", commercetool.ErrorIdentityIntegrity)
 
 	authorization.err = nil
-	authorization.grants = []authidentity.OrganizationGrant{{OrganizationID: "org-a", ProjectID: "project-1", Roles: []string{"listingkit_operator"}}}
+	authorization.grants = []authidentity.OrganizationGrant{{OrganizationID: "org-a", ProjectID: "project-1", Roles: []string{authz.EnterpriseRoleKey("org-a", 1)}}}
 	grantResolver.Invalidate("user-1", "project-1")
 	assertPostgresTitle(t, invokePostgresCanonical(t, invoker, request, first.Version, "authorization-restored"), "Bottle v1", "1")
 	audits.fail = true
@@ -228,7 +229,7 @@ func newPostgresCanonicalInvoker(t *testing.T, db *gorm.DB) (*canonicalinspect.I
 		t.Fatalf("NewBoundedSnapshotReader(): %v", err)
 	}
 	now := time.Date(2026, 9, 11, 12, 0, 0, 0, time.UTC)
-	authorization := &postgresAuthorizationClient{grants: []authidentity.OrganizationGrant{{OrganizationID: "org-a", ProjectID: "project-1", Roles: []string{"listingkit_operator"}}}}
+	authorization := &postgresAuthorizationClient{grants: []authidentity.OrganizationGrant{{OrganizationID: "org-a", ProjectID: "project-1", Roles: []string{authz.EnterpriseRoleKey("org-a", 1)}}}}
 	grantResolver := workbenchcontext.NewGrantResolver(authorization, workbenchcontext.NewGrantCache(func() time.Time { return now }))
 	organizationResolver := workbenchcontext.NewResolver(grantResolver, "project-1", "v1", nil, workbenchcontext.WithResolverClock(func() time.Time { return now }))
 	principalResolver, err := commercetoolauth.NewWorkbenchPrincipalResolver(commercetoolauth.CachedReadOrganizationResolverFunc(func(ctx context.Context, request commercetoolauth.OrganizationRequest) (authidentity.AuthenticatedIdentity, error) {
@@ -243,6 +244,7 @@ func newPostgresCanonicalInvoker(t *testing.T, db *gorm.DB) (*canonicalinspect.I
 	if err != nil {
 		t.Fatalf("NewListingKitAuthorizer(): %v", err)
 	}
+	policy.SetRolePolicyReader(rolefixture.Module("agents"))
 	authorizer, err := commercetoolauth.NewCasbinAuthorizer(policy)
 	if err != nil {
 		t.Fatalf("NewCasbinAuthorizer(): %v", err)

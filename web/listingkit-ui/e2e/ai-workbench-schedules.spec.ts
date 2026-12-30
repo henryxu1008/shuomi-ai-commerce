@@ -43,7 +43,14 @@ test("creates only store reports while preserving existing content plans and rec
   if(path==="/api/workbench/schedules/quote"){
    quotes++;const body=req.postDataJSON();if(!body.scheduleId)expect(body.kind).toBe("store.operating-daily-report");
    if(quoteUnavailable)return json({code:"DEPENDENCY_UNAVAILABLE"},503);
-   return json({confirmation:"a".repeat(64),consumedOccurrences:"0",...(body.kind==="store.operating-daily-report"?{kind:body.kind,report:body.report,storeName:store.name,unit:"none",perRunUpperBoundMicros:"0",totalUpperBoundMicros:"0"}:{selection:body.selection??selection,unit:plan.unit,perRunUpperBoundMicros:plan.perRunUpperBoundMicros,totalUpperBoundMicros:plan.totalUpperBoundMicros,executionMode:"default"}),goalSummary:body.goalSummary??report.goalSummary,rule:body.rule,maxOccurrences:body.maxOccurrences,nextAt:body.rule.atUtc??at});
+   return json({confirmation:"a".repeat(64),consumedOccurrences:"0",...(body.kind==="store.operating-daily-report"?{kind:body.kind,report:body.report,storeName:store.name,unit:"none",perRunUpperBoundMicros:"0",totalUpperBoundMicros:"0"}:{selection:body.selection??selection,unit:plan.unit,perRunUpperBoundMicros:plan.perRunUpperBoundMicros,totalUpperBoundMicros:plan.totalUpperBoundMicros,executionMode:"default",modelId:"synthetic-platform-model",billingMode:"platform_points"}),goalSummary:body.goalSummary??report.goalSummary,rule:body.rule,maxOccurrences:body.maxOccurrences,nextAt:body.rule.atUtc??at});
+  }
+  if(path==="/api/workbench/schedules/receipt"&&req.method()==="POST"){
+   const key=req.headers()["idempotency-key"],edit=key===editKey;
+   expect(key).toBe(edit?editKey:firstKey);
+   const action=edit?"edit":"create",planId=edit?id:reportID;
+   expect(req.postDataJSON()).toEqual(edit?{action,planId,control:JSON.parse(editBody)}:{action,create:JSON.parse(firstBody)});
+   return json({key,action,planId,found:true});
   }
   if(path==="/api/workbench/schedules"&&req.method()==="POST"){
    creates++;const body=req.postDataJSON();expect(body.kind).toBe("store.operating-daily-report");
@@ -94,7 +101,7 @@ test("creates only store reports while preserving existing content plans and rec
  }
  quoteUnavailable=true;await page.getByRole("button",{name:"核对计划",exact:true}).click();await expect(page.getByRole("group",{name:"计划操作"}).getByRole("alert")).toBeVisible();await expect(page.getByLabel("最多执行次数")).toHaveValue("3");
  quoteUnavailable=false;await page.getByRole("button",{name:"核对计划",exact:true}).click();await expect(page.getByText("每次执行自动保存一份个人报告")).toBeVisible();expect(creates).toBe(0);
- await page.getByRole("button",{name:"确认并保存计划"}).click();await expect(page.getByRole("heading",{name:"上次操作结果待核实"})).toBeVisible();await page.reload();await page.getByRole("button",{name:"核实原操作"}).click();await expect(page.getByRole("heading",{name:`${store.name} · 店铺经营日报`})).toBeVisible();expect(creates).toBe(2);expect(JSON.stringify(plan)).toBe(originalPlan);
+ await page.getByRole("button",{name:"确认并保存计划"}).click();await expect(page.getByRole("heading",{name:"上次操作结果待核实"})).toBeVisible();await page.reload();await page.getByRole("button",{name:"核实原操作"}).click();await expect(page.getByRole("heading",{name:`${store.name} · 店铺经营日报`})).toBeVisible();expect(creates).toBe(1);expect(JSON.stringify(plan)).toBe(originalPlan);
  reportSaved=true;report.consumedOccurrences="1";
  await page.goto("/workbench/ai/tasks?view=schedules");
  for(const width of [1440,1920,390])for(const theme of ["light","dark"]){
@@ -113,9 +120,9 @@ test("creates only store reports while preserving existing content plans and rec
  await page.goto(`/workbench/ai/tasks?view=schedules&schedule_id=${id}`);await expect(page.getByRole("heading",{name:plan.goalSummary,exact:true})).toBeVisible();await expect(page.getByRole("button",{name:"复制新建",exact:true})).toHaveCount(0);await expect(page.getByRole("link",{name:"查看原任务与人工审核"})).toHaveAttribute("href",`/workbench/ai/tasks/${taskID}`);
  await page.getByRole("button",{name:"暂停未来执行"}).click();await expect(page.getByRole("button",{name:"恢复未来执行"})).toBeVisible();await page.getByRole("button",{name:"恢复未来执行"}).click();await expect(page.getByRole("button",{name:"暂停未来执行"})).toBeVisible();
  await page.getByRole("button",{name:"编辑计划",exact:true}).click();const goal="保留原商品事实、三个规格组合和两个尺码，不补充缺失信息。".repeat(12);await page.getByRole("textbox",{name:"任务目标",exact:true}).fill(goal);await page.getByLabel("执行日期与时间（本机时区）").fill("2030-11-21T10:00");await page.getByRole("button",{name:"核对时间与预算"}).click();await page.getByText("查看完整计划内容",{exact:true}).focus();await page.keyboard.press("Enter");await expect(page.locator("details[open] p")).toHaveText(goal);
- await page.getByRole("button",{name:"确认修改计划"}).click();await expect(page.getByRole("textbox",{name:"任务目标",exact:true})).toHaveValue(goal);await page.reload();await page.getByRole("button",{name:"核实原操作"}).click();expect(edits).toBe(2);await expect(page.getByRole("link",{name:"查看原任务与人工审核"})).toBeVisible();
+ await page.getByRole("button",{name:"确认修改计划"}).click();await expect(page.getByRole("textbox",{name:"任务目标",exact:true})).toHaveValue(goal);await page.reload();await page.getByRole("button",{name:"核实原操作"}).click();await expect(page.getByText(/已查到原操作的保存记录/)).toBeVisible();expect(edits).toBe(1);await expect(page.getByRole("link",{name:"查看原任务与人工审核"})).toBeVisible();
  for(const action of ["结束计划","删除计划"]){const trigger=page.getByRole("button",{name:action,exact:true});await trigger.click();const dialog=page.getByRole("dialog");await expect(dialog.getByRole("button",{name:"取消"})).toBeFocused();await page.keyboard.press("Escape");await expect(dialog).toHaveCount(0);await expect(trigger).toBeFocused();}
  plan.state="CLOSED";await page.reload();await expect(page.getByRole("button",{name:"复制新建",exact:true})).toHaveCount(0);await expect(page.getByRole("heading",{name:"执行历史"})).toBeVisible();
  report.state="CLOSED";report.rule={...report.rule,frequency:"once",hour:0,minute:0};report.maxOccurrences="1";report.consumedOccurrences="1";
- await page.goto(`/workbench/ai/tasks?view=schedules&schedule_id=${reportID}`);await page.getByRole("button",{name:"复制新建",exact:true}).click();await expect(page.getByLabel("执行日期与时间（本机时区）")).toHaveValue("");await page.getByLabel("执行日期与时间（本机时区）").fill("2030-11-22T10:00");await page.getByRole("button",{name:"核对计划",exact:true}).click();await page.getByRole("button",{name:"确认并保存计划"}).click();await expect(page.getByText("尚无触发记录",{exact:true})).toBeVisible();expect(creates).toBe(3);await page.reload();await expect(page.getByText("尚无触发记录",{exact:true})).toBeVisible();expect(creates).toBe(3);
+ await page.goto(`/workbench/ai/tasks?view=schedules&schedule_id=${reportID}`);await page.getByRole("button",{name:"复制新建",exact:true}).click();await expect(page.getByLabel("执行日期与时间（北京时间）")).toHaveValue("");await page.getByLabel("执行日期与时间（北京时间）").fill("2030-11-22T10:00");await page.getByRole("button",{name:"核对计划",exact:true}).click();await page.getByRole("button",{name:"确认并保存计划"}).click();await expect(page.getByText("尚无触发记录",{exact:true})).toBeVisible();expect(creates).toBe(2);await page.reload();await expect(page.getByText("尚无触发记录",{exact:true})).toBeVisible();expect(creates).toBe(2);
 });

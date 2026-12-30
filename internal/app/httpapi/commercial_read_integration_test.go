@@ -77,7 +77,7 @@ func startCommercialPostgres(t *testing.T, image string, runOptions ...string) (
 	require.NoError(t, err)
 	dsn := fmt.Sprintf("host=127.0.0.1 port=%d user=issue347 password=issue347-fixture dbname=issue347 sslmode=disable", port)
 	var db *gorm.DB
-	deadline := time.Now().Add(25 * time.Second)
+	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
 		db, err = gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 		if err == nil {

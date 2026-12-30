@@ -15,18 +15,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fixtureBrowserPath returns a Chromium binary or skips, mirroring the existing
-// BATCHCAPTURE_BROWSER opt-in so a CI box without a browser simply skips.
+// CI selects one pinned browser. A broken explicit path must not fall back
+// to a workstation's cached installation.
 func fixtureBrowserPath(t *testing.T) string {
 	t.Helper()
-	for _, candidate := range []string{
-		os.Getenv("A1688_BROWSER"),
-		filepath.Join(os.Getenv("LOCALAPPDATA"), "ms-playwright", "chromium-1234", "chrome-win64", "chrome.exe"),
-	} {
-		if candidate != "" {
-			if _, err := os.Stat(candidate); err == nil {
-				return candidate
-			}
+	if browser := os.Getenv("A1688_BROWSER"); browser != "" {
+		require.FileExists(t, browser, "configured A1688_BROWSER")
+		return browser
+	}
+	if local := os.Getenv("LOCALAPPDATA"); local != "" {
+		candidate := filepath.Join(local, "ms-playwright", "chromium-1234", "chrome-win64", "chrome.exe")
+		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
+			return candidate
 		}
 	}
 	t.Skip("set A1688_BROWSER (or install a playwright chromium) to run browser fixture tests")

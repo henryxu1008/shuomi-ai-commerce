@@ -21,15 +21,17 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	store "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/sourceaccountregistry"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	registry "github.com/henryxu1008/shuomi-ai-commerce/internal/sourceaccountregistry"
+	"gorm.io/gorm"
 
 	"github.com/google/uuid"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 )
 
-// Only external OIDC/UserInfo/grant HTTP and Auth.js session issuance are
-// synthetic. NewCurrentApplication, BFF, registry writes/history and PG are real.
+// Synthetic directory, module policies and session issuance. Exercise the
+// application, audit handlers and registry using their real PostgreSQL stores.
 func TestAccountAuditBrowserFixture(t *testing.T) {
 	owner, connection := commercialPostgres(t) // Newly created task-owned PostgreSQL.
 	ctx := context.Background()
@@ -62,7 +64,15 @@ func TestAccountAuditBrowserFixture(t *testing.T) {
 	cfg := &config.Config{Workbench: config.WorkbenchConfig{Enabled: true}, ListingKit: config.ListingKitConfig{Zitadel: config.ListingKitZitadelConfig{IssuerURL: external.provider.URL, ClientID: "fixture-client", ClientSecret: "fixture-secret", ProjectID: "project", AuthorizationAPIURL: external.provider.URL}}}
 	log := logrus.New()
 	log.SetOutput(io.Discard)
-	server, err := NewCurrentApplication(ctx, source, cfg, log)
+	// Use the shared enterprise role fixture for the synthetic directory. The
+	// real handler must still reject the retired grant and live revocation.
+	factories := defaultCurrentApplicationFactories(ctx, cfg.ListingKit.Zitadel.ProjectID)
+	buildSource := factories.buildSourceAccount
+	factories.buildSourceAccount = func(db *gorm.DB, authorizer *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
+		authorizer.SetRolePolicyReader(currentRolePolicyFixture{})
+		return buildSource(db, authorizer)
+	}
+	server, err := buildCurrentApplication(ctx, source, cfg, log, factories)
 	require.NoError(t, err)
 	running := httptest.NewServer(server.Handler)
 	defer running.Close()
@@ -81,6 +91,9 @@ func TestAccountAuditBrowserFixture(t *testing.T) {
 		}
 		return response.StatusCode, page
 	}
+	status, _ := get("?limit=20")
+	require.Equal(t, http.StatusForbidden, status)
+	external.role.Store(authz.EnterpriseRoleKey("B", 1))
 	status, page := get("?limit=20")
 	require.Equal(t, 200, status)
 	require.Len(t, page.Items, 20)

@@ -20,6 +20,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/commercetoolauth"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/internal/rolefixture"
 	tool "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/readiness/tools/readinessinspect"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	"github.com/moby/moby/api/types/container"
@@ -124,7 +125,10 @@ func TestToolInvokeFreshAuthorizationExactPostgresInputDiagnostics(t *testing.T)
 		assetReader, readErr := assetstore.NewBoundedApprovedInventoryReader(tx, tool.MaxSnapshotBytes)
 		require.NoError(t, readErr)
 		now := time.Now()
-		provider := &liveProvider{grants: []authidentity.OrganizationGrant{{OrganizationID: "org-a", ProjectID: "project", Roles: []string{"listingkit_operator"}}, {OrganizationID: "org-b", ProjectID: "project", Roles: []string{"listingkit_operator"}}}}
+		provider := &liveProvider{grants: []authidentity.OrganizationGrant{
+			{OrganizationID: "org-a", ProjectID: "project", Roles: []string{authz.EnterpriseRoleKey("org-a", 1)}},
+			{OrganizationID: "org-b", ProjectID: "project", Roles: []string{authz.EnterpriseRoleKey("org-b", 1)}},
+		}}
 		grants := workbenchcontext.NewGrantResolver(provider, workbenchcontext.NewGrantCache(func() time.Time { return now }))
 		owner := workbenchcontext.NewResolver(grants, "project", "v1", nil, workbenchcontext.WithResolverClock(func() time.Time { return now }))
 		request := commercetoolauth.OrganizationRequest{Identity: authidentity.AuthenticatedIdentity{UserID: "actor", HomeOrganizationID: "home", TokenExpiresAt: now.Add(time.Minute)}, BearerToken: "controlled-secret", RequestedOrganizationID: "org-a"}
@@ -136,6 +140,7 @@ func TestToolInvokeFreshAuthorizationExactPostgresInputDiagnostics(t *testing.T)
 		require.NoError(t, readErr)
 		policy, readErr := authz.NewListingKitAuthorizer(nil, nil)
 		require.NoError(t, readErr)
+		policy.SetRolePolicyReader(rolefixture.Module("agents"))
 		authorizer, readErr := commercetoolauth.NewCasbinAuthorizer(policy)
 		require.NoError(t, readErr)
 		audits := &toolAudits{}
@@ -175,7 +180,7 @@ func TestToolInvokeFreshAuthorizationExactPostgresInputDiagnostics(t *testing.T)
 		_, invokeErr = invoke(p1.Version)
 		require.Equal(t, commercetool.ErrorNotFound, commercetool.CodeOf(invokeErr))
 		request.RequestedOrganizationID = "org-a"
-		provider.grants[0].Roles = []string{"listingkit_viewer"}
+		provider.grants[0].Roles = []string{authz.EnterpriseRoleKey("org-a", 2)}
 		_, invokeErr = invoke(p1.Version)
 		require.Equal(t, commercetool.ErrorPermissionDenied, commercetool.CodeOf(invokeErr))
 		provider.grants = provider.grants[1:]

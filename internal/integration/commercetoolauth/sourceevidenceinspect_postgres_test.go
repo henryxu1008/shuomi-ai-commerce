@@ -29,6 +29,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/commercetoolauth"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/internal/rolefixture"
 	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
@@ -36,12 +37,12 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 )
 
-// The external IAM source alone is a fixture. The actual GrantResolver,
+// The IAM grants and role assignments are fixtures. The actual GrantResolver,
 // LiveWrite policy, ContextAuthorizer, Casbin, Registry, SRC-1 and PostgreSQL
 // owners are exercised; no repository, publisher or tool execution is mocked.
 type grantSource struct {
 	mu    sync.Mutex
-	roles []string
+	slot  int
 	fail  bool
 	calls int
 }
@@ -56,13 +57,15 @@ func (s *grantSource) ListOwnProjectAuthorizations(ctx context.Context, _, _, _ 
 	if s.fail {
 		return nil, errors.New("private-IAM-dependency")
 	}
-	roles := append([]string(nil), s.roles...)
-	return []authidentity.OrganizationGrant{{OrganizationID: "org-a", ProjectID: "project", Roles: roles}, {OrganizationID: "org-b", ProjectID: "project", Roles: roles}}, nil
+	return []authidentity.OrganizationGrant{
+		{OrganizationID: "org-a", ProjectID: "project", Roles: []string{authz.EnterpriseRoleKey("org-a", s.slot)}},
+		{OrganizationID: "org-b", ProjectID: "project", Roles: []string{authz.EnterpriseRoleKey("org-b", s.slot)}},
+	}, nil
 }
-func (s *grantSource) set(roles []string, fail bool) {
+func (s *grantSource) set(slot int, fail bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.roles = roles
+	s.slot = slot
 	s.fail = fail
 }
 func (s *grantSource) count() int { s.mu.Lock(); defer s.mu.Unlock(); return s.calls }
@@ -105,7 +108,8 @@ func TestSourceEvidencePostgresRegistryExactReadChain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	grants := &grantSource{roles: []string{"listingkit_operator"}}
+	policy.SetRolePolicyReader(rolefixture.Module("acquisition"))
+	grants := &grantSource{slot: 1}
 	resolver := workbenchcontext.NewResolver(workbenchcontext.NewGrantResolver(grants, workbenchcontext.NewGrantCache(time.Now)), "project", "v1", nil)
 	live := liveAccess{resolver: resolver}
 	producer, err := productsourcing.NewInternalProducer(db, live, policy)
@@ -118,9 +122,10 @@ func TestSourceEvidencePostgresRegistryExactReadChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := authidentity.WithAuthenticatedIdentity(context.Background(), resolved)
-	other := resolved
-	other.TenantID = "org-b"
-	other.EffectiveOrganizationID = "org-b"
+	other, err := resolver.Resolve(context.Background(), httproute.OrganizationAccessPolicyLiveWrite, workbenchcontext.ResolveInput{Identity: identity, BearerToken: "isolated-verified-IAM-fixture", RequestedOrganizationID: "org-b"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctxB := authidentity.WithAuthenticatedIdentity(context.Background(), other)
 	first := publishEvidence(t, ctx, producer, "publication-1", "first")
 	second := publishEvidence(t, ctx, producer, "publication-2", "second")
@@ -178,11 +183,11 @@ func TestSourceEvidencePostgresRegistryExactReadChain(t *testing.T) {
 	invokeEvidence(t, ctx, invoker, noReceipt.CatalogVersion, "missing-receipt", commercetool.ErrorInternal)
 	// Keep the verified request's old roles unchanged. The source owner must
 	// freshly deny this request after revocation without cache invalidation.
-	grants.set([]string{"listingkit_viewer"}, false)
+	grants.set(2, false)
 	invokeEvidence(t, ctx, invoker, first.CatalogVersion, "source-revoked", commercetool.ErrorPermissionDenied)
-	grants.set([]string{"listingkit_operator"}, true)
+	grants.set(1, true)
 	invokeEvidence(t, ctx, invoker, first.CatalogVersion, "IAM-unavailable", commercetool.ErrorDependencyUnavailable)
-	grants.set([]string{"listingkit_operator"}, false)
+	grants.set(1, false)
 	if grants.count()-callsBefore < 9 {
 		t.Fatalf("fresh authorizations missing: %d", grants.count()-callsBefore)
 	}
@@ -215,8 +220,12 @@ func TestSourceEvidencePostgresRegistryExactReadChain(t *testing.T) {
 	if after := businessState(t, db); after != before {
 		t.Fatal("read-only tool changed source/Catalog durable state")
 	}
+	if len(audits.records) == 0 {
+		t.Fatal("missing source evidence audit records")
+	}
+	ref := tool.Definition().Ref
 	for _, record := range audits.records {
-		if record.ToolID != tool.Definition().Ref.ID || record.ToolVersion != "v1.0.0" || record.BusinessTaskID != "synthetic-correlation-only" || record.AIInvocationID != "" {
+		if record.ToolID != ref.ID || record.ToolVersion != ref.Version || record.BusinessTaskID != "synthetic-correlation-only" || record.AIInvocationID != "" {
 			t.Fatalf("wrong audit metadata %#v", record)
 		}
 	}

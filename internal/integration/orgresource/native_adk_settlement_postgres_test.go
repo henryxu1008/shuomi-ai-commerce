@@ -91,8 +91,7 @@ func TestNativeADKContentLoopSettlesEveryRoundPostgres(t *testing.T) {
 	ctx := t.Context()
 	start := time.Now().UTC().Truncate(time.Microsecond)
 	db, _, _, auth, original := modelPointFixtureWithDatabases(t, resource, invocation, start)
-	require.NoError(t, db.Model(&organizationResourceBucketRow{}).
-		Where("organization_id = ?", original.TenantID).Update("available", 40).Error)
+
 	require.NoError(t, invocation.Exec("ALTER TABLE ai_invocations ADD COLUMN settlement_due_at timestamptz, ADD COLUMN shared_dispatch_account text, ADD COLUMN shared_usage_observed_at timestamptz").Error)
 	require.NoError(t, invocation.Exec("CREATE INDEX idx_ai_invocations_settlement_due ON ai_invocations (settlement_due_at, invocation_id) WHERE settlement_due_at IS NOT NULL").Error)
 
@@ -122,6 +121,18 @@ func TestNativeADKContentLoopSettlesEveryRoundPostgres(t *testing.T) {
 		MaximumPromptTokens: 4096, MaximumCompletionTokens: 128, MaximumInputBytes: 16384,
 		MaximumOutputBytes: 16384, DeadlineBound: 5 * time.Second,
 	}
+	// One dispatch remains pending after the crash. The next two must each
+	// reserve their full bound before charging 20 micropoints and releasing the rest.
+	bound, err := tariff.ReserveTextMicropoints(profile.MaximumPromptTokens, profile.MaximumCompletionTokens)
+	require.NoError(t, err)
+	require.Greater(t, bound, int64(20))
+	const actual = int64(20)
+	balance := 2*bound + actual
+	limits, err := NewGormMemberLimitRepository(db, TransactionConfig{})
+	require.NoError(t, err)
+	_, err = limits.SetMonthlyLimit(ctx, orgresource.SetMemberLimitExecution{UnitVersion: "ai-micropoint-v1", OrganizationID: original.TenantID, MemberID: original.MemberID, ActorID: "admin", OperationID: "native-limit", ExpectedVersion: 1, Target: balance})
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&organizationResourceBucketRow{}).Where("organization_id = ?", original.TenantID).Update("available", balance).Error)
 	input := aicapability.TextInputIdentity{Profile: profile, OrganizationID: original.TenantID,
 		ActorID: original.UserID, MemberID: original.MemberID, AgentRunID: original.AgentRunID, BusinessTaskID: "native-fixture-task",
 		Operation: aicapability.OperationProductContentDecision}
@@ -140,6 +151,7 @@ func TestNativeADKContentLoopSettlesEveryRoundPostgres(t *testing.T) {
 		probe.Input.AgentRunID = "interrupted-content-run"
 		probe.Input.InvocationID = "interrupted-content-run:step:2"
 		require.NoError(t, invocation.Raw("SELECT current_database()").Scan(&probe.Database).Error)
+		require.NoError(t, resource.Raw("SELECT current_database()").Scan(&probe.Resource).Error)
 		payload, err := json.Marshal(probe)
 		require.NoError(t, err)
 		binary, err := os.Executable()
@@ -171,9 +183,9 @@ func TestNativeADKContentLoopSettlesEveryRoundPostgres(t *testing.T) {
 		require.False(t, claimed)
 		var bucket organizationResourceBucketRow
 		require.NoError(t, resource.Take(&bucket).Error)
-		require.EqualValues(t, 40, bucket.Available)
+		require.EqualValues(t, balance-bound, bucket.Available)
 		require.Zero(t, bucket.Consumed)
-		require.Zero(t, bucket.Reserved)
+		require.Equal(t, bound, bucket.Reserved)
 	})
 
 	var sends int
@@ -220,7 +232,7 @@ func TestNativeADKContentLoopSettlesEveryRoundPostgres(t *testing.T) {
 			Take(&bucket).Error; err != nil {
 			return err
 		}
-		if bucket.Available <= 0 {
+		if bucket.Available < bound {
 			return orgresource.ErrInsufficientBalance
 		}
 		return nil
@@ -261,11 +273,11 @@ func TestNativeADKContentLoopSettlesEveryRoundPostgres(t *testing.T) {
 	var bucket organizationResourceBucketRow
 	require.NoError(t, db.Take(&bucket).Error)
 	require.EqualValues(t, 40, bucket.Consumed)
-	require.Zero(t, bucket.Available)
-	require.Zero(t, bucket.Reserved)
+	require.Equal(t, bound-actual, bucket.Available)
+	require.Equal(t, bound, bucket.Reserved)
 	var reservations int64
 	require.NoError(t, db.Model(&organizationResourceReservationRow{}).Count(&reservations).Error)
-	require.Zero(t, reservations)
+	require.EqualValues(t, 3, reservations)
 
 	input.InvocationID = "native-after-balance-exhausted"
 	_, err = executor.GenerateNativeProductContent(ctx, input, messages, source, admission)
@@ -282,6 +294,7 @@ const nativeContentInterruptedExitCode = 91
 
 type nativeContentInterruptedProcess struct {
 	Database string
+	Resource string
 	Input    aicapability.TextInputIdentity
 	Policy   aicapability.SharedPlatformSendPolicy
 }
@@ -301,6 +314,12 @@ func TestNativeContentExitAtProviderHandoff(t *testing.T) {
 	require.NoError(t, err)
 	recorder, err := aistore.NewStartupInvocationRecorder(t.Context(), db)
 	require.NoError(t, err)
+	require.Regexp(t, regexp.MustCompile("^unbilled_[a-f0-9]{32}$"), probe.Resource)
+	resource, err := gorm.Open(postgres.Open(dsn+" dbname="+probe.Resource), &gorm.Config{})
+	require.NoError(t, err)
+	repo, err := NewGormModelInvocationRepository(resource, TransactionConfig{}, recorder, &modelTestAuthorizer{})
+	require.NoError(t, err)
+	recorder.SetUsageSettler(repo)
 	executor := &nativeeino.Executor{
 		Ledger: recorder, Admission: nativeeino.NewBoundedAdmission(),
 		Resolve: func(context.Context, aicapability.TextInputIdentity) (nativeeino.QualifiedRoute, error) {

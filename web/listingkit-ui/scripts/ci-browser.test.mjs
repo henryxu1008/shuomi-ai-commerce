@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import test from "node:test";
-import { checkReport, classify } from "./ci-browser.mjs";
+import { test } from "vitest";
+import { checkDedicated, checkReport, classify } from "./ci-browser.mjs";
 
 const file = "e2e/new-permission.spec.ts";
 const passed = { expectedStatus: "passed", status: "expected", results: [{ status: "passed" }] };
@@ -17,4 +17,12 @@ test("missing files, skips, expected failures and an empty result break the requ
   assert.throws(() => checkReport([file],report({...passed,results:[]})));
   assert.throws(() => checkReport([file],report({...passed,status:"skipped",results:[{status:"skipped"}]})));
   assert.throws(() => checkReport([file],report({...passed,expectedStatus:"failed",results:[{status:"failed"}]})));
+});
+
+test("a new scenario in an existing launcher cannot silently inherit its exemption", () => {
+  const expected = {[file]:{launcher:"mock database",tests:["already   provisioned"]}};
+  checkDedicated({[file]:["already provisioned"]},expected);
+  assert.throws(() => checkDedicated({[file]:["already provisioned","new cap"]},expected));
+  assert.throws(() => checkDedicated({[file]:["already provisioned","already provisioned"]},expected));
+  assert.throws(() => checkDedicated({},expected));
 });

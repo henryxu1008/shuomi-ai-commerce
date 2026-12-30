@@ -292,6 +292,23 @@ func TestEcoservicesPostgresRecoveryWorkersRotatePastUnpaidHead(t *testing.T) {
 		t.Fatal("unpaid first page prevented later paid command selection")
 	}
 }
+
+// Supply only the admission for this exact paid request. The repository must
+// still serialize fulfillment and cancellation on the original request.
+type paidStartFixture struct {
+	originalPaymentRecovery
+	expected e.FulfillmentAdmission
+}
+
+func (fixture paidStartFixture) AdmitServiceFulfillment(_ context.Context, in e.FulfillmentAdmission) (e.FulfillmentProof, error) {
+	if e.Fingerprint(in) != e.Fingerprint(fixture.expected) {
+		return e.FulfillmentProof{}, e.ErrConflict
+	}
+	proof := e.FulfillmentProof{ReceiptID: "fixture-admission", PaymentReceiptID: in.PaymentReceiptID, InputFingerprint: e.Fingerprint(in)}
+	proof.ResultFingerprint = proof.Fingerprint()
+	return proof, nil
+}
+
 func TestEcoservicesPostgresStartCancelExclusiveAndCounts(t *testing.T) {
 	ctx, db, repo, service := postgresFixture(t)
 	app := e.Application{ID: uuid.NewString(), OrganizationID: "provider", CompanyName: "qualified fixture", State: "ACTIVE", Version: 1, MerchantID: "original-sub", AgreementAccepted: true, AgreementVersion: e.PolicyVersion, OnboardingState: "FINISH"}
@@ -307,12 +324,17 @@ func TestEcoservicesPostgresStartCancelExclusiveAndCounts(t *testing.T) {
 	}
 	// This test exercises the E request lock; current canonical funds are an
 	// explicit supplied proof, rather than a missing trading dependency.
-	var err error
-	service, err = e.NewService(repo, originalPaymentRecovery{paidOrder: request.OrderID}, 180)
+	commands := []e.Command{{Scope: e.Scope{OrganizationID: "buyer", ActorID: "b"}, Kind: "cancel", Key: uuid.NewString(), ID: id, Version: 1}, {Scope: e.Scope{OrganizationID: "provider", ActorID: "p"}, Kind: "start", Key: uuid.NewString(), ID: id, Version: 1}}
+	start := commands[1]
+	start.Fingerprint = e.Fingerprint(start)
+	expected, err := e.BuildFulfillmentAdmission(start, request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	commands := []e.Command{{Scope: e.Scope{OrganizationID: "buyer", ActorID: "b"}, Kind: "cancel", Key: uuid.NewString(), ID: id, Version: 1}, {Scope: e.Scope{OrganizationID: "provider", ActorID: "p"}, Kind: "start", Key: uuid.NewString(), ID: id, Version: 1}}
+	service, err = e.NewService(repo, paidStartFixture{originalPaymentRecovery{paidOrder: request.OrderID}, expected}, 180)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var wg sync.WaitGroup
 	successes := make(chan e.Result, 2)
 	failures := make(chan error, 2)

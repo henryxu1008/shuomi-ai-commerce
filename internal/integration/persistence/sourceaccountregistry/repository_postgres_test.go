@@ -23,6 +23,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/schema/sourceaccountregistry"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/internal/rolefixture"
 	registrystore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/sourceaccountregistry"
 	registry "github.com/henryxu1008/shuomi-ai-commerce/internal/sourceaccountregistry"
 )
@@ -42,7 +43,7 @@ func TestSourceAccountRegistryPostgresBusinessChain(t *testing.T) {
 	assertTableExists(t, db, "goose_source_account_registry_version", true)
 	assertTableExists(t, db, "organization_source_accounts", false)
 	assertTableExists(t, db, "source_account", false)
-	assertPublicTableInventory(t, db, []string{"goose_source_account_registry_version", "source_account_operations", "source_account_resources"})
+	assertPublicTableInventory(t, db)
 
 	now := time.Date(2026, 9, 9, 1, 2, 3, 123456789, time.UTC)
 	wantTimestamp := now.Truncate(time.Microsecond)
@@ -420,7 +421,7 @@ func TestSourceAccountRegistrySchemaHistoryAlwaysUsesPublic(t *testing.T) {
 	if err := sourceaccountregistry.Migrate(ctx, db); err != nil {
 		t.Fatalf("public-first repeat Migrate() error = %v", err)
 	}
-	assertPublicTableInventory(t, db, []string{"goose_source_account_registry_version", "source_account_operations", "source_account_resources"})
+	assertPublicTableInventory(t, db)
 }
 
 func openRegistryPostgres(t *testing.T) *gorm.DB {
@@ -496,7 +497,7 @@ func newRegistryService(t *testing.T, db *gorm.DB, now time.Time) *registry.Serv
 	if err != nil {
 		t.Fatal(err)
 	}
-	authorizer.SetRolePolicyReader(sourceRoleFixture{})
+	authorizer.SetRolePolicyReader(rolefixture.Module("source-accounts"))
 	service, err := registry.NewService(repository, authorizer, registry.WithClock(func() time.Time { return now }))
 	if err != nil {
 		t.Fatal(err)
@@ -524,8 +525,16 @@ func assertSchemaTableExists(t *testing.T, db *gorm.DB, schema, table string, wa
 	}
 }
 
-func assertPublicTableInventory(t *testing.T, db *gorm.DB, want []string) {
+func assertPublicTableInventory(t *testing.T, db *gorm.DB) {
 	t.Helper()
+	// The registry migrations now install account profiles and both kinds
+	// of subject verification in the same schema. Reject any additional table.
+	want := []string{
+		"account_business_profile_audit_events", "account_business_profiles",
+		"account_user_preferences", "goose_account_profile_version", "goose_source_account_registry_version",
+		"personal_verification_applications", "source_account_operations", "source_account_resources",
+		"subject_verification_applications", "subject_verification_messages",
+	}
 	var tables []string
 	if err := db.Raw(`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name`).Scan(&tables).Error; err != nil {
 		t.Fatal(err)
@@ -557,16 +566,4 @@ func registryBusinessState(t *testing.T, db *gorm.DB) string {
 		t.Fatal(err)
 	}
 	return state
-}
-
-type sourceRoleFixture struct{}
-
-func (sourceRoleFixture) RoleModules(_ context.Context, org string, keys []string) (map[string][]string, error) {
-	result := map[string][]string{}
-	for _, key := range keys {
-		if key == authz.EnterpriseRoleKey(org, 1) {
-			result[key] = []string{"source-accounts"}
-		}
-	}
-	return result, nil
 }

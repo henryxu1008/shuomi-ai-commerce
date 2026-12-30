@@ -50,7 +50,7 @@ import {useChatPhotoHandoff} from "./chat-photo-handoff";
 import type {ReplyTarget} from "./chat-product-reply";
 import {NativeOwnProductPreparation} from "./native-own-product-preparation";
 import {ChatOwnProductIntake,type IntakeProduct,ChatOwnProductStart,ChatProductPhotos,useProductPhotos} from "./chat-own-product-intake";
-import {routeAvailable,type ContentRevision} from "./content-return";
+import {routeAvailable,taskAuthorizationKey,type ContentRevision} from "./content-return";
 import {ChatTaskOrigin} from "./chat-task-origin";
 import {VersionHistory,type RevisionSource} from "./chat-copy-versions";
 import {CopyRestoreSlot} from "./chat-copy-restore";
@@ -2309,7 +2309,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     </Card> : null}
     <ChatTaskOrigin scope={scope} authorizationKey={authorizationKey} conversation={id}
       revision={{
-        access:JSON.stringify([execution.effectiveMemberId,execution.roles,execution.permissions]),
+        access:taskAuthorizationKey(execution),
         ready:!canChooseContentRoute||!!current?.Archived||!!draftSaveError||draftHydrated&&conversationStore.ready,
         // Navigation precedes any explicit product choice in this conversation.
         isInitialSelection:()=>selectionSequence.current===0,

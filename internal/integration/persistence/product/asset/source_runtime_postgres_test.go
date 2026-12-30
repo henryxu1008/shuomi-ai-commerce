@@ -69,6 +69,17 @@ func TestImageDeliveryAssetRuntimeUsesStateOnlyGrant(t *testing.T) {
 	require.NoError(t, err)
 	proposed := asset.DeliveryRecord{TenantID: "org", ActorID: "actor", MemberID: "member", ProductKey: "product",
 		ActionID: "00000000-0000-4000-8000-000000000001", RequestHash: strings.Repeat("a", 64), Fingerprint: strings.Repeat("b", 64), State: asset.DeliveryPending}
+	_, err = repository.BeginDelivery(ctx, proposed)
+	require.ErrorIs(t, err, asset.ErrDeliveryInput, "an empty selection cannot be delivered")
+	proposed.Selection = asset.DeliverySelection{
+		Spec: asset.ImageDeliveryBatchSpec,
+		Source: asset.SourceSelectionRequest{ContextKind: asset.ImageDeliverySupplySource, ItemID: "source", OriginalPublicationID: "public",
+			OriginalSnapshotVersion: 1, EffectiveCatalogVersion: 1, TargetPlatform: "product"},
+		Slots: []asset.DeliverySlot{{Material: asset.DeliveryMaterial{SourceID: "source-photo"}, Edit: asset.DeliveryEdit{Operation: asset.DeliveryPad}}},
+	}
+	digest := strings.Repeat("d", 64)
+	proposed.Manifest = asset.DeliveryManifest{Spec: asset.ImageDeliveryBatchSpec, Renderer: "go-square-v1", Bytes: 200, SHA256: digest,
+		Files: []asset.DeliveryFile{{InputSHA256: digest, OutputSHA256: digest, PreviewDigest: digest, Bytes: 100}}}
 	stored, err := repository.BeginDelivery(ctx, proposed)
 	require.NoError(t, err)
 	require.Equal(t, proposed, stored)
