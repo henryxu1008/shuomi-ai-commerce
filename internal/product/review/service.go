@@ -100,7 +100,13 @@ func (s *Service) CreateFromCandidateWithTransactionAttempt(ctx context.Context,
 	if err := json.Unmarshal(raw, &isolated); err != nil {
 		return View{}, false, ErrInvalid
 	}
-	return s.create(ctx, key, isolated.Base, &isolated)
+	attempted := false
+	view, err := withSourceRenewal(ctx, func(ctx context.Context) (View, error) {
+		v, ran, e := s.create(ctx, key, isolated.Base, &isolated)
+		attempted = attempted || ran
+		return v, e
+	})
+	return view, attempted, err
 }
 
 // ValidateCandidate uses the same exact source and fixed field policy as intake,
@@ -135,16 +141,6 @@ func (s *Service) ValidateCandidate(ctx context.Context, in CandidateInput) (rev
 }
 
 func (s *Service) create(ctx context.Context, key string, in CreateInput, supplied *CandidateInput) (View, bool, error) {
-	attempted := false
-	view, err := withSourceRenewal(ctx, func(ctx context.Context) (View, error) {
-		v, ran, e := s.createOnce(ctx, key, in, supplied)
-		attempted = attempted || ran
-		return v, e
-	})
-	return view, attempted, err
-}
-
-func (s *Service) createOnce(ctx context.Context, key string, in CreateInput, supplied *CandidateInput) (View, bool, error) {
 	a, err := s.authorize(ctx, true, false)
 	if err != nil {
 		return View{}, false, err
