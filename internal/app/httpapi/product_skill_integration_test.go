@@ -16,9 +16,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -35,19 +32,7 @@ func testSkillBFFClient(t *testing.T, f *acquisitionHTTPFixture, server *httptes
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	args := []string{"exec", "vitest", "run", "--config", "e2e/issue688-skill.config.ts"}
-	command := exec.CommandContext(ctx, "pnpm", args...)
-	if runtime.GOOS == "windows" {
-		command = exec.CommandContext(ctx, "cmd", "/c", "pnpm.cmd")
-		command.Args = append(command.Args, args...)
-	}
-	web, e := filepath.Abs(filepath.Join("..", "..", "..", "web", "listingkit-ui"))
-	require.NoError(t, e)
-	command.Dir = web
-	command.Env = append(os.Environ(), "SKILL_INTEGRATION_ORIGIN="+server.URL, "SKILL_INTEGRATION_OPERATION="+operation, "SKILL_INTEGRATION_MODE_REVISION="+modeRevision)
-	output, e := command.CombinedOutput()
-	t.Log(string(output))
-	require.NoError(t, e)
+	runBFFContract(t, ctx, "e2e/issue688-skill.config.ts", "SKILL_INTEGRATION_ORIGIN="+server.URL, "SKILL_INTEGRATION_OPERATION="+operation, "SKILL_INTEGRATION_MODE_REVISION="+modeRevision)
 	var adopted int64
 	require.NoError(t, f.owner.Table("product_title_proposals").Where("state='applied'").Count(&adopted).Error)
 	require.EqualValues(t, 1, adopted)

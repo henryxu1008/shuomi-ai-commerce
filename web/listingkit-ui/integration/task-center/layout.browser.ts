@@ -44,7 +44,7 @@ for (const width of [1440, 390]) {
     if (width === 1440) await page.evaluate(() => scrollTo(0,0));
     await page.screenshot({ path: info.outputPath(`completed-${width}.png`), fullPage: width === 390 });
     if (width === 1440) await page.getByRole("region", { name: "工作记录详情" }).screenshot({ path: info.outputPath("result-detail-1440.png") });
-    const diagnostic = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/listing/shein-records/${data.items[0].source_record_id}/offline-diagnostic`);
+    const diagnostic = completedResponse(page, `/api/listing/shein-records/${data.items[0].source_record_id}/offline-diagnostic`);
     await result.click();
     const report = await diagnostic; expect(report.status()).toBe(200);
     expect(report.request().headers()["x-expected-organization-id"]).toBe("200");
@@ -125,7 +125,8 @@ for (const [identity, code, status] of [["revoked", "撤销", 403], ["store", "�
   test(`actual Go ${identity} after a valid result hides selection`, async ({ page, context }, info) => {
     await payload(await openCompleted(page)); await rows(page).first().click();
     await context.addCookies(fixture.sessions[identity]);
-    const response = projection(page); await page.getByRole("button", { name: "刷新记录" }).click();
+    const response = page.waitForResponse(r => new URL(r.url()).pathname === "/api/workbench/completed-work");
+    await page.getByRole("button", { name: "刷新记录" }).click();
     expect((await response).status()).toBe(status);
     await expect(page.getByRole("main").getByRole("alert")).toContainText(code);
     await expect(page.getByRole("link", { name: "查看诊断" })).toHaveCount(0);
