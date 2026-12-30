@@ -14,6 +14,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
+	orgresourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	"github.com/stretchr/testify/require"
@@ -167,18 +168,19 @@ func TestPublicImageTaskRecoveryStaysAvailableWithoutACurrentModel(t *testing.T)
 }
 
 func TestImagePlanningHoldRequiresOriginalDispatchAndLiveWorker(t *testing.T) {
-	agent := &productAgentApplication{}
+	agent := &productAgentApplication{points: &orgresourceadapter.GormModelInvocationRepository{}}
+	worker := *agent
 	scope := aiworkbench.Scope{OrganizationID: "org", ActorID: "actor"}
 	fact := aicapability.InvocationRecord{Operation: aicapability.OperationProductImagePlanning, BillingMode: aicapability.ModelPlatformPoints,
 		TenantID: scope.OrganizationID, UserID: scope.ActorID, MemberID: "member", BusinessTaskID: "task", InvocationID: "first",
 		InputHash: "quote", ReserveBeforeSend: true, Outcome: aicapability.InvocationDispatched, SettlementVersion: aicapability.InvocationDirectSettlementV1}
 	var revoked error
 	var checks int
-	ctx := context.WithValue(t.Context(), imagePlanningHoldKey{}, imagePlanningHold{owner: agent, inputHash: "quote",
+	ctx := context.WithValue(t.Context(), imagePlanningHoldKey{}, imagePlanningHold{owner: worker.points, inputHash: "quote",
 		invocation: platformImageInvocation{scope: scope, member: "member", task: "task", invocation: "first"},
 		check:      func(context.Context) error { checks++; return revoked }})
 	require.Error(t, agent.AuthorizeModelInvocation(t.Context(), fact))
-	require.Error(t, (&productAgentApplication{}).AuthorizeModelInvocation(ctx, fact))
+	require.Error(t, (&productAgentApplication{points: &orgresourceadapter.GormModelInvocationRepository{}}).AuthorizeModelInvocation(ctx, fact))
 	for _, change := range []func(*aicapability.InvocationRecord){
 		func(f *aicapability.InvocationRecord) { f.InputHash = "changed" },
 		func(f *aicapability.InvocationRecord) { f.InvocationID = "retry" },

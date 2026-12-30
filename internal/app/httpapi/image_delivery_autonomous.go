@@ -697,7 +697,7 @@ func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkben
 	}
 	if input.DirectImagePlanning {
 		ctx = context.WithValue(ctx, imagePlanningHoldKey{}, imagePlanningHold{
-			owner: product, inputHash: quote.InputHash, check: check,
+			owner: product.points, inputHash: quote.InputHash, check: check,
 			invocation: platformImageInvocation{scope: task.Scope, member: intent.MemberID,
 				task: task.ID, invocation: aiworkbench.ImagePlanningInvocationID(task.ID)},
 		})

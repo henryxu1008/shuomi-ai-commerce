@@ -467,7 +467,7 @@ func (a *productAgentApplication) AuthorizeModelInvocation(ctx context.Context, 
 		i, err = a.freshChatIdentity(ctx)
 	} else if fact.Operation == aicapability.OperationProductImagePlanning {
 		if hold, ok := ctx.Value(imagePlanningHoldKey{}).(imagePlanningHold); ok || fact.ReserveBeforeSend {
-			if !ok || hold.owner != a || hold.check == nil || !hold.invocation.matches(fact) ||
+			if !ok || hold.owner == nil || hold.owner != a.points || hold.check == nil || !hold.invocation.matches(fact) ||
 				!fact.ReserveBeforeSend || fact.SettlementVersion != aicapability.InvocationDirectSettlementV1 ||
 				fact.Outcome != aicapability.InvocationDispatched || hold.inputHash == "" || hold.inputHash != fact.InputHash {
 				return review.ErrForbidden

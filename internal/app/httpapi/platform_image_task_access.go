@@ -10,6 +10,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	orgresourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 )
 
@@ -17,9 +18,10 @@ type platformImageInvocationKey struct{}
 
 // Only the worker which owns this dispatch can issue this check. The job
 // itself carries no browser credential and is not a grant to spend.
+// Workbench copies the Product Agent while retaining its point owner.
 type imagePlanningHoldKey struct{}
 type imagePlanningHold struct {
-	owner      *productAgentApplication
+	owner      *orgresourceadapter.GormModelInvocationRepository
 	invocation platformImageInvocation
 	inputHash  string
 	check      func(context.Context) error
