@@ -12,8 +12,11 @@ import (
 )
 
 var (
-	ErrAuthenticationRequired = errors.New("authentication required")
-	ErrOrganizationSuspended  = errors.New("organization suspended")
+	// Only lookup failures are eligible for bounded read recovery. Invalid
+	// configuration and malformed grant sets keep the generic dependency error.
+	ErrAuthorizationReadFailed = fmt.Errorf("%w: authorization read failed", ErrAuthorizationDependencyUnavailable)
+	ErrAuthenticationRequired  = errors.New("authentication required")
+	ErrOrganizationSuspended   = errors.New("organization suspended")
 )
 
 // GrantLoader is the verified ZITADEL grant source needed by request-time
@@ -124,7 +127,7 @@ func (resolver *Resolver) Resolve(
 		TokenExpiresAt:  input.Identity.TokenExpiresAt,
 	})
 	if err != nil {
-		return authidentity.AuthenticatedIdentity{}, fmt.Errorf("%w: grant lookup failed", ErrAuthorizationDependencyUnavailable)
+		return authidentity.AuthenticatedIdentity{}, authorizationReadError(err)
 	}
 	grants, err := normalizeGrants(result.Grants, resolver.projectID)
 	if err != nil {
@@ -147,7 +150,7 @@ func (resolver *Resolver) Resolve(
 	if resolver.status != nil {
 		suspended, statusErr := resolver.status.IsOrganizationSuspended(ctx, selected.OrganizationID)
 		if statusErr != nil {
-			return authidentity.AuthenticatedIdentity{}, fmt.Errorf("%w: organization status check failed", ErrAuthorizationDependencyUnavailable)
+			return authidentity.AuthenticatedIdentity{}, authorizationReadError(statusErr)
 		}
 		if suspended {
 			return authidentity.AuthenticatedIdentity{}, ErrOrganizationSuspended
@@ -161,4 +164,15 @@ func (resolver *Resolver) Resolve(
 	identity.OrganizationGrants = grants
 	identity, _ = authidentity.AuthenticatedIdentityFromContext(authidentity.WithAuthenticatedIdentity(ctx, identity))
 	return identity, nil
+}
+
+// Preserve the public dependency classification and the caller's cancellation
+// semantics without returning any grant provider diagnostic or identifier.
+func authorizationReadError(err error) error {
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, cause) {
+			return fmt.Errorf("%w: %w", ErrAuthorizationDependencyUnavailable, cause)
+		}
+	}
+	return ErrAuthorizationReadFailed
 }

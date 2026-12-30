@@ -195,6 +195,21 @@ func TestResolverMapsGrantDependencyFailureWithoutExposingProviderError(t *testi
 	}
 }
 
+func TestGrantFailureRetainsOnlySafeCause(t *testing.T) {
+	for _, tc := range []struct{ cause, want error }{
+		{errors.New("transport unavailable"), ErrAuthorizationReadFailed},
+		{context.Canceled, context.Canceled},
+		{context.DeadlineExceeded, context.DeadlineExceeded},
+	} {
+		loader := &grantLoaderStub{err: tc.cause}
+		resolver := NewResolver(loader, "project-1", "v1", nil)
+		_, err := resolver.Resolve(context.Background(), httproute.OrganizationAccessPolicyLiveWrite, ResolveInput{Identity: authidentity.AuthenticatedIdentity{UserID: "user-1", TokenExpiresAt: time.Now().Add(time.Minute)}, BearerToken: "fixture"})
+		if !errors.Is(err, tc.want) || !errors.Is(err, ErrAuthorizationDependencyUnavailable) || tc.want != ErrAuthorizationReadFailed && errors.Is(err, ErrAuthorizationReadFailed) {
+			t.Fatalf("unexpected access lookup classification for %v: %v", tc.cause, err)
+		}
+	}
+}
+
 func equalStrings(got, want []string) bool {
 	if len(got) != len(want) {
 		return false

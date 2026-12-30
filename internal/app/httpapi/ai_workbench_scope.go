@@ -42,11 +42,14 @@ func (a *aiWorkbenchApplication) scopeIdentity(ctx context.Context, owner aiwork
 		}
 		return ctx, nil
 	}
-	i, err := a.freshWorkbenchIdentity(ctx, permission)
 	original, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
-	if err != nil || !ok || i.TenantID != owner.OrganizationID || i.UserID != owner.ActorID ||
-		i.EffectiveMemberID == "" || original.EffectiveMemberID != i.EffectiveMemberID {
+	if !ok || original.TenantID != owner.OrganizationID || original.UserID != owner.ActorID {
 		return nil, aiworkbench.ErrNotFound
+	}
+	i, err := a.freshWorkbenchIdentity(ctx, permission)
+	if err != nil || i.TenantID != owner.OrganizationID || i.UserID != owner.ActorID ||
+		i.EffectiveMemberID == "" || original.EffectiveMemberID != i.EffectiveMemberID {
+		return nil, reviewHistoryError(err, aiworkbench.ErrNotFound)
 	}
 	return authidentity.WithAuthenticatedIdentity(ctx, i), nil
 }

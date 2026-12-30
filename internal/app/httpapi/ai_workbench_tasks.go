@@ -52,24 +52,24 @@ func taskChatOrigin(task aiworkbench.BusinessTask, proposal aiworkbench.Executio
 
 // Opening a message is weaker than restoring its product selection. A
 // return requires a verified command and its original, unscheduled task.
-func (a *aiWorkbenchApplication) contentReturnRoute(ctx context.Context, task aiworkbench.BusinessTask, p aiworkbench.ExecutionProposal, request agent.Request, view workbenchTaskView, member string) string {
+func (a *aiWorkbenchApplication) contentReturnRoute(ctx context.Context, task aiworkbench.BusinessTask, p aiworkbench.ExecutionProposal, request agent.Request, view workbenchTaskView, member string) (string, error) {
 	if view.ChatOrigin == nil || view.TaskSelection == nil || !view.ProductDetailsAvailable ||
 		p.Kind != aiworkbench.ContentTaskKind || p.ContextKind != "own_product" ||
 		!p.MatchesRequest(request) || !request.ScheduledSource.Absent() ||
 		!task.WorkbenchContextRef.Valid() || task.WorkbenchContextRef != p.WorkbenchContextRef || request.WorkbenchContextRef != p.WorkbenchContextRef {
-		return ""
+		return "", nil
 	}
 	authorized, err := a.scopeIdentity(ctx, task.Scope, authz.PermissionWorkbenchChatUse)
 	if err != nil {
-		return ""
+		return "", reviewHistoryError(err, nil)
 	}
 	selection := p.Selection()
 	if selection == nil || *selection != *view.TaskSelection {
-		return ""
+		return "", nil
 	}
 	if method := a.agent.nativeContentMethod(task.Scope.OrganizationID, p.ContentSelection); method.subjectKind == "own_product" &&
 		(p.UsesNativeDescriptionExecution() || p.UsesNativeSellingPointsExecution()) != (method.isolated != nil || method.formal) {
-		return ""
+		return "", nil
 	}
 	_, cmd, err := a.store.HistoryForCommand(authorized, task.Scope, task.WorkbenchContextRef.CommandKey)
 	if err != nil || cmd.State != aiworkbench.PlanningComplete ||
@@ -77,44 +77,44 @@ func (a *aiWorkbenchApplication) contentReturnRoute(ctx context.Context, task ai
 		cmd.UserMessageID != task.SourceMessageID || cmd.SourceSequence != p.SourceSequence ||
 		cmd.ProposalID != task.ProposalID || cmd.AssistantMessageID != p.AssistantMessageID ||
 		cmd.WorkScope.TaskSelection == nil || *cmd.WorkScope.TaskSelection != *selection {
-		return ""
+		return "", nil
 	}
 	if cmd.PlannedOwnField() {
-		return "planned"
+		return "planned", nil
 	}
 	if !cmd.MatchesDirectContentProposal(p) || aicapability.WorkbenchDirectEvidenceDigest(request.BudgetVersion) != "" {
-		return ""
+		return "", nil
 	}
 	if p.ContentSelection.DescriptionOnly() || p.ContentSelection.TitleOnly() && cmd.WorkScope.RevisionTaskID != "" {
 		// Direct descriptions and scoped title revisions have one-message receipts.
 		f := cmd.FrozenScope
 		if f.Scope.Kind != "general" || f.Scope.TrialQuoteOnly || f.StoreChoice != nil && f.StoreChoice.Kind != "none" ||
 			!f.StoreChoice.Matches(cmd.WorkScope.StoreChoice) || cmd.WorkScope.PlainReply != "" {
-			return ""
+			return "", nil
 		}
 		seq, err := a.store.AssistantSequence(authorized, task.Scope, p.ConversationID, p.AssistantMessageID)
 		if err != nil || seq != p.SourceSequence+1 {
-			return ""
+			return "", nil
 		}
 	} else if !cmd.HasDirectCopyHistory() {
-		return ""
+		return "", nil
 	}
 	if field, err := a.store.ClaimedListingCopyProposal(authorized, task.Scope, p.WorkbenchContextRef, p.ID, p.Digest, request.Key); err != nil || field != nil {
-		return ""
+		return "", nil
 	}
 	if p.UsesNativeDescriptionExecution() || p.UsesNativeSellingPointsExecution() {
-		return "native"
+		return "native", nil
 	}
-	return "direct"
+	return "direct", nil
 }
 
 // The task keeps its original selection. Only a separate, authorized receipt
 // matching the current product head can suggest a new selection in Chat.
-func (a *aiWorkbenchApplication) appliedContent(ctx context.Context, identity authidentity.AuthenticatedIdentity, view workbenchTaskView, request agent.Request, revision uint64, route string) *appliedContentChoice {
+func (a *aiWorkbenchApplication) appliedContent(ctx context.Context, identity authidentity.AuthenticatedIdentity, view workbenchTaskView, request agent.Request, revision uint64, route string) (*appliedContentChoice, error) {
 	r, err := a.agent.reviews.Get(ctx, view.ReviewID)
 	if err != nil || r.ID != view.ReviewID || r.Revision != revision || r.State != "applied" || r.Owner != identity.UserID ||
 		r.Execution == nil || r.Receipt == nil || r.Content == nil || r.Content.Selection != request.ContentSelection {
-		return nil
+		return nil, reviewHistoryError(err, nil)
 	}
 	exec, receipt, base := r.Execution, r.Receipt, request.Binding
 	if exec.Scope.OrganizationID != identity.TenantID || exec.Scope.ActorID != identity.UserID ||
@@ -123,14 +123,14 @@ func (a *aiWorkbenchApplication) appliedContent(ctx context.Context, identity au
 		r.Input.ProductKey != base.ProductKey || strconv.FormatUint(r.Input.BaseVersion, 10) != base.CatalogVersion ||
 		receipt.ProposalID != r.ID || receipt.Actor != identity.UserID || receipt.Revision != r.Revision ||
 		receipt.ProductVersion <= r.Input.BaseVersion {
-		return nil
+		return nil, nil
 	}
 	// ResolveOwnSource validates the published lineage and collection access.
 	current, err := a.agent.workbenchCurrentBinding(ctx, identity, base)
 	if err != nil || current.ContextKind != base.ContextKind || current.ContextID != base.ContextID ||
 		current.ProductKey != base.ProductKey || current.CatalogVersion != strconv.FormatUint(receipt.ProductVersion, 10) ||
 		current.PublicationID != receipt.PublicationID {
-		return nil
+		return nil, reviewHistoryError(err, nil)
 	}
 	count := 0
 	if request.ContentSelection.SellingPoints {
@@ -138,20 +138,20 @@ func (a *aiWorkbenchApplication) appliedContent(ctx context.Context, identity au
 			if v.Field == "selling_points" {
 				var points []string
 				if json.Unmarshal([]byte(v.Value), &points) != nil {
-					return nil
+					return nil, nil
 				}
 				count = len(points)
 			}
 		}
 		if count == 0 {
-			return nil
+			return nil, nil
 		}
 	}
 	return &appliedContentChoice{
 		Subject:            aiworkbench.Subject{Kind: current.ContextKind, ID: current.ContextID, CatalogVersion: current.CatalogVersion, PublicationID: current.PublicationID},
 		Route:              route,
 		SellingPointsCount: count,
-	}
+	}, nil
 }
 
 type workbenchTaskView struct {
@@ -253,12 +253,20 @@ func (a *productAgentApplication) frozenTitleProfileReady(ctx context.Context, s
 }
 
 func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench.Scope, task aiworkbench.BusinessTask, includeDetails bool) (workbenchTaskView, error) {
-	return a.taskViewWithProjection(ctx, scope, task, includeDetails, nil)
+	return a.taskViewWithProjection(ctx, scope, task, includeDetails, nil, false)
 }
 
 // Chat has already read this exact task through the authorized projection
 // reader. Keep the run, review identity and action checks on that same read.
-func (a *aiWorkbenchApplication) taskViewWithProjection(ctx context.Context, scope aiworkbench.Scope, task aiworkbench.BusinessTask, includeDetails bool, snapshot *aiworkbench.AuthorizedTaskProjection) (workbenchTaskView, error) {
+func (a *aiWorkbenchApplication) taskViewWithProjection(ctx context.Context, scope aiworkbench.Scope, task aiworkbench.BusinessTask, includeDetails bool, snapshot *aiworkbench.AuthorizedTaskProjection, requireReview bool) (workbenchTaskView, error) {
+	// Normal projections may omit inaccessible details. A Review command
+	// needs an authoritative read before reporting a missing or stale receipt.
+	accessErr := func(err error) error {
+		if !requireReview || task.Kind != aiworkbench.ContentTaskKind {
+			return nil
+		}
+		return reviewHistoryError(err, nil)
+	}
 	view := workbenchTaskView{Kind: task.Kind, ID: task.ID, ConversationID: task.ConversationID, ProposalID: task.ProposalID,
 		Title: task.Title, GoalSummary: task.GoalSummary, CreatedAt: task.CreatedAt}
 	identity, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
@@ -271,11 +279,11 @@ func (a *aiWorkbenchApplication) taskViewWithProjection(ctx context.Context, sco
 	if !task.WorkbenchContextRef.Absent() {
 		f, err := a.authorizedFrozenScope(ctx, scope, task.WorkbenchContextRef, false)
 		if err != nil {
-			return workbenchTaskView{ID: task.ID, ScopeUnavailable: true}, nil
+			return workbenchTaskView{ID: task.ID, ScopeUnavailable: true}, accessErr(err)
 		}
 		scopeView, err := a.scopes.reader.View(ctx, scope, f.Scope)
 		if err != nil {
-			return workbenchTaskView{ID: task.ID, ScopeUnavailable: true}, nil
+			return workbenchTaskView{ID: task.ID, ScopeUnavailable: true}, accessErr(err)
 		}
 		view.BusinessScope = &scopeView
 		if f.StoreChoice != nil {
@@ -286,8 +294,8 @@ func (a *aiWorkbenchApplication) taskViewWithProjection(ctx context.Context, sco
 			view.SelectedStoreName = &name
 		}
 	}
-	if a.taskHistoryUnavailable(ctx, scope, task, identity) {
-		return workbenchTaskView{ID: task.ID, Kind: task.Kind, CreatedAt: task.CreatedAt, Title: "相关商品当前不可访问", HistoryUnavailable: true}, nil
+	if err := a.authorizeTaskHistory(ctx, scope, task, identity); err != nil {
+		return workbenchTaskView{ID: task.ID, Kind: task.Kind, CreatedAt: task.CreatedAt, Title: "相关商品当前不可访问", HistoryUnavailable: true}, accessErr(err)
 	}
 	var originProposal aiworkbench.ExecutionProposal
 	if includeDetails && task.ScheduledOccurrenceID == "" && acquisitionHTTPUUID(task.SourceMessageID) &&
@@ -309,6 +317,9 @@ func (a *aiWorkbenchApplication) taskViewWithProjection(ctx context.Context, sco
 		view.ScheduledOccurrenceID = task.ScheduledOccurrenceID
 	}
 	productErr := a.agent.workbenchAuthorizeBinding(ctx, identity, request.Binding)
+	if err := accessErr(productErr); err != nil {
+		return workbenchTaskView{}, err
+	}
 	if productErr == nil {
 		view.ProductDetailsAvailable = true
 		if task.Kind == aiworkbench.ContentTaskKind {
@@ -319,7 +330,7 @@ func (a *aiWorkbenchApplication) taskViewWithProjection(ctx context.Context, sco
 	if snapshot == nil {
 		current, err := a.taskProjectionReader().Read(ctx, scope, task)
 		if err != nil {
-			return view, nil
+			return view, accessErr(err)
 		}
 		snapshot = &current
 	}
@@ -345,6 +356,9 @@ func (a *aiWorkbenchApplication) taskViewWithProjection(ctx context.Context, sco
 		}
 	}
 	executionIdentity, executionErr := a.agent.freshIdentity(ctx)
+	if err := accessErr(executionErr); err != nil {
+		return workbenchTaskView{}, err
+	}
 	if executionErr == nil && (task.Kind != aiworkbench.ContentTaskKind || task.AgentVersion == agentconfig.ContentAgentVersion) {
 		runnable := request.RuntimeVersion != "" && !frozen.ExecutionModelProfile.IsConfirmedChatVerification()
 		titleReady := true
@@ -390,6 +404,9 @@ func (a *aiWorkbenchApplication) taskViewWithProjection(ctx context.Context, sco
 			// A historical version is readable, but submission must still target
 			// the same current binding required by performTaskAction.
 			current, err := a.agent.workbenchCurrentBinding(ctx, executionIdentity, request.Binding)
+			if e := accessErr(err); e != nil {
+				return workbenchTaskView{}, e
+			}
 			view.CanReview = err == nil && current == request.Binding
 		}
 		_, modeErr := a.agent.configuration.CheckRegisteredTextExecutionMode(ctx, agent.ExecutionIdentity{OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID}, request.ConfigurationSnapshotRef, request.ModeSnapshotRef)
@@ -406,9 +423,16 @@ func (a *aiWorkbenchApplication) taskViewWithProjection(ctx context.Context, sco
 		pending := view.State == aiworkbench.TaskWaitingConfirmation && (view.CanReview || view.ReviewState == "pending" && view.ReviewID != "")
 		applied := view.State == aiworkbench.TaskCompleted && view.ReviewState == "applied" && view.ReviewID != ""
 		if applied || pending && request.ContentSelection.TitleOnly() {
-			route := a.contentReturnRoute(ctx, task, originProposal, request, view, frozen.MemberID)
+			route, routeErr := a.contentReturnRoute(ctx, task, originProposal, request, view, frozen.MemberID)
+			if e := accessErr(routeErr); e != nil {
+				return workbenchTaskView{}, e
+			}
 			if applied && route != "" {
-				view.ChatOrigin.AppliedContent = a.appliedContent(ctx, executionIdentity, view, request, projection.Review.Revision, route)
+				choice, err := a.appliedContent(ctx, executionIdentity, view, request, projection.Review.Revision, route)
+				if e := accessErr(err); e != nil {
+					return workbenchTaskView{}, e
+				}
+				view.ChatOrigin.AppliedContent = choice
 			} else if pending && route == "planned" {
 				view.ChatOrigin.ResumeOwnTitle = true
 			}
@@ -634,8 +658,15 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 		return
 	}
 	i, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
-	if !ok || a.taskHistoryUnavailable(ctx, scope, task, i) {
+	if !ok {
 		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+		return
+	}
+	if err := a.authorizeTaskHistory(ctx, scope, task, i); err != nil {
+		if action != "task-review" && action != "task-review-receipt" {
+			err = aiworkbench.ErrNotFound
+		}
+		writeAIWorkbenchError(c, err)
 		return
 	}
 	if _, err := a.agent.freshIdentity(ctx); err != nil {
@@ -730,7 +761,7 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 		}
 		// A scoped key miss alone cannot authorize a retry. The project,
 		// store, product binding or run may have changed since the page opened.
-		view, viewErr := a.taskView(ctx, scope, task, false)
+		view, viewErr := a.taskViewWithProjection(ctx, scope, task, false, nil, true)
 		if viewErr != nil {
 			writeAIWorkbenchError(c, viewErr)
 			return
@@ -763,7 +794,7 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 	if replay {
 		switch receipt.State {
 		case aiworkbench.TaskActionComplete:
-			view, viewErr := a.taskView(ctx, scope, task, false)
+			view, viewErr := a.taskViewWithProjection(ctx, scope, task, false, nil, input.Action == aiworkbench.TaskActionReview)
 			replyCompletedTaskAction(c, view, viewErr, true)
 		case aiworkbench.TaskActionFailed:
 			if receipt.ErrorCode == "REVISION_MISMATCH" {
@@ -806,7 +837,7 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 		writeAIWorkbenchError(c, actionErr)
 		return
 	}
-	view, err := a.taskView(ctx, scope, task, false)
+	view, err := a.taskViewWithProjection(ctx, scope, task, false, nil, input.Action == aiworkbench.TaskActionReview)
 	replyCompletedTaskAction(c, view, err, false)
 }
 
@@ -847,6 +878,9 @@ func (a *aiWorkbenchApplication) performTaskAction(ctx context.Context, scope ai
 		return false, identityErr
 	}
 	binding, err := a.agent.workbenchCurrentBinding(ctx, identity, request.Binding)
+	if e := reviewHistoryError(err, nil); input.Action == aiworkbench.TaskActionReview && e != nil {
+		return false, e
+	}
 	if err != nil || binding != request.Binding {
 		return false, aiworkbench.ErrRevisionMismatch
 	}

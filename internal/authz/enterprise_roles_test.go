@@ -54,7 +54,14 @@ func TestEnterpriseRolePolicyIsScopedCurrentAndCannotEscalate(t *testing.T) {
 	require.False(t, allowed, "removed permission must not survive a process cache")
 	a.SetRolePolicyReader(failedRolePolicy{})
 	allowed, err = a.AuthorizeScoped(ctx, "member", "org-a", []string{key}, PermissionWorkbenchKnowledgeRead)
-	require.Error(t, err)
+	require.ErrorIs(t, err, ErrRolePolicyUnavailable)
+	require.Equal(t, ErrRolePolicyReadFailed, err)
+	require.False(t, allowed)
+	policy["org-a"][key] = []string{"invalid-module-reference"}
+	a.SetRolePolicyReader(policy)
+	allowed, err = a.AuthorizeScoped(ctx, "member", "org-a", []string{key}, PermissionWorkbenchKnowledgeRead)
+	require.ErrorIs(t, err, ErrRolePolicyUnavailable)
+	require.NotErrorIs(t, err, ErrRolePolicyReadFailed)
 	require.False(t, allowed)
 }
 

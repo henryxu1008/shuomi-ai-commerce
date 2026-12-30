@@ -38,6 +38,13 @@ const workbenchChatBase = "/api/v1/workbench/chat/conversations"
 const workbenchSubjectBase = "/api/v1/workbench/chat/subjects"
 const workbenchTaskBase = "/api/v1/workbench/tasks"
 
+const (
+	workbenchTaskReview             = workbenchTaskBase + "/:task_id/review"
+	workbenchTaskReviewReceipt      = workbenchTaskBase + "/:task_id/review-receipt"
+	workbenchTaskRestoreCopy        = workbenchTaskBase + "/:task_id/restore-copy"
+	workbenchTaskRestoreCopyReceipt = workbenchTaskBase + "/:task_id/restore-copy-receipt"
+)
+
 type imageTasksOnlyKey struct{}
 
 type aiWorkbenchModule struct {
@@ -330,6 +337,11 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 		status, code = http.StatusConflict, "CONVERSATION_ARCHIVED"
 	case errors.Is(err, aiworkbench.ErrTaskOutcomeUnknown):
 		status, code = http.StatusServiceUnavailable, "TASK_OUTCOME_UNKNOWN"
+	case err == context.Canceled || err == context.DeadlineExceeded:
+		switch c.FullPath() {
+		case workbenchTaskReview, workbenchTaskReviewReceipt, workbenchTaskRestoreCopy, workbenchTaskRestoreCopyReceipt:
+			status, code = http.StatusGatewayTimeout, "DEADLINE_EXCEEDED"
+		}
 	case errors.Is(err, rc.ErrForbidden), errors.Is(err, review.ErrForbidden), errors.Is(err, agentconfig.ErrForbidden):
 		status, code = http.StatusForbidden, "FORBIDDEN"
 	}
@@ -682,10 +694,10 @@ func aiWorkbenchRouteDescriptors(a *aiWorkbenchApplication, shopTitleReceipts bo
 		{"GET", workbenchTaskBase + "/:task_id", authz.PermissionWorkbenchTaskRead, "get-task", 15 * time.Second},
 		{"POST", workbenchTaskBase + "/:task_id/start", authz.PermissionWorkbenchAgentUse, "task-start", 2 * time.Minute},
 		{"POST", workbenchTaskBase + "/:task_id/resume", authz.PermissionWorkbenchAgentUse, "task-resume", 2 * time.Minute},
-		{"POST", workbenchTaskBase + "/:task_id/restore-copy", authz.PermissionWorkbenchAgentUse, "task-restore-copy", 30 * time.Second},
-		{"POST", workbenchTaskBase + "/:task_id/restore-copy-receipt", authz.PermissionWorkbenchAgentUse, "task-restore-copy-receipt", 30 * time.Second},
-		{"POST", workbenchTaskBase + "/:task_id/review", authz.PermissionWorkbenchAgentUse, "task-review", 2 * time.Minute},
-		{"POST", workbenchTaskBase + "/:task_id/review-receipt", authz.PermissionWorkbenchAgentUse, "task-review-receipt", 30 * time.Second},
+		{"POST", workbenchTaskRestoreCopy, authz.PermissionWorkbenchAgentUse, "task-restore-copy", 30 * time.Second},
+		{"POST", workbenchTaskRestoreCopyReceipt, authz.PermissionWorkbenchAgentUse, "task-restore-copy-receipt", 30 * time.Second},
+		{"POST", workbenchTaskReview, authz.PermissionWorkbenchAgentUse, "task-review", 2 * time.Minute},
+		{"POST", workbenchTaskReviewReceipt, authz.PermissionWorkbenchAgentUse, "task-review-receipt", 30 * time.Second},
 	}
 	if shopTitleReceipts {
 		path := workbenchChatBase + "/:conversation_id/title-receipts"

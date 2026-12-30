@@ -25,21 +25,25 @@ func (p *workbenchPlanner) authorizeProductHistory(ctx context.Context, scope ai
 }
 
 func (a *aiWorkbenchApplication) taskHistoryUnavailable(ctx context.Context, scope aiworkbench.Scope, task aiworkbench.BusinessTask, i authidentity.AuthenticatedIdentity) bool {
+	return a.authorizeTaskHistory(ctx, scope, task, i) != nil
+}
+
+func (a *aiWorkbenchApplication) authorizeTaskHistory(ctx context.Context, scope aiworkbench.Scope, task aiworkbench.BusinessTask, i authidentity.AuthenticatedIdentity) error {
 	if task.Kind != aiworkbench.ContentTaskKind {
-		return false
+		return nil
 	}
 	if a == nil || a.store == nil || task.Scope != scope || i.TenantID != scope.OrganizationID || i.UserID != scope.ActorID {
-		return true
+		return aiworkbench.ErrNotFound
 	}
 	var p aiworkbench.ExecutionProposal
 	if task.ScheduledOccurrenceID == "" {
 		if task.ProposalID == "" || a.store == nil {
-			return true
+			return aiworkbench.ErrNotFound
 		}
 		var err error
 		p, err = a.store.GetProposal(ctx, scope, task.ProposalID)
 		if err != nil || p.Digest != task.ProposalDigest || p.ConversationID != task.ConversationID {
-			return true
+			return aiworkbench.ErrNotFound
 		}
 	} else {
 		var request agent.Request
@@ -47,7 +51,7 @@ func (a *aiWorkbenchApplication) taskHistoryUnavailable(ctx context.Context, sco
 			!request.ManualReviewOnly || !request.ValidContentSelection() || request.Key != task.ExecutionRequestKey ||
 			request.ScheduledSource.OccurrenceID != task.ScheduledOccurrenceID || request.GoalSummary != task.GoalSummary ||
 			request.WorkbenchContextRef != task.WorkbenchContextRef || !request.WorkbenchContextRef.ValidOrAbsent() {
-			return true
+			return aiworkbench.ErrNotFound
 		}
 		// Future plan settings are mutable. A historical task keeps its original
 		// request and (for Chat) command provenance; the existing context reader
@@ -55,17 +59,20 @@ func (a *aiWorkbenchApplication) taskHistoryUnavailable(ctx context.Context, sco
 		// authored schedules have no Chat history; taskView/taskAction still
 		// authorize their frozen product binding through the original owner.
 		if request.WorkbenchContextRef.Absent() {
-			return false
+			return nil
 		}
 		if a.agent == nil {
-			return true
+			return aiworkbench.ErrNotFound
 		}
 		_, err := a.agent.authorizedContentWorkbenchInput(ctx, agent.ExecutionIdentity{
 			OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID,
 		}, request.WorkbenchContextRef)
-		return err != nil
+		if err != nil {
+			return reviewHistoryError(err, aiworkbench.ErrNotFound)
+		}
+		return nil
 	}
-	return a.proposalHistoryUnavailable(ctx, scope, p, i)
+	return a.authorizeProposalHistory(ctx, scope, p, i)
 }
 
 func (a *aiWorkbenchApplication) authorizeProductHistory(ctx context.Context, scope aiworkbench.Scope, conversation string, through uint64, i authidentity.AuthenticatedIdentity) error {
@@ -113,17 +120,27 @@ func (a *aiWorkbenchApplication) productHistoryUnavailable(ctx context.Context, 
 // A directly authored schedule has no originating Chat message. A persisted
 // proposal must retain an exact scoped assistant-message association.
 func (a *aiWorkbenchApplication) proposalHistoryUnavailable(ctx context.Context, scope aiworkbench.Scope, p aiworkbench.ExecutionProposal, i authidentity.AuthenticatedIdentity) bool {
-	if p.Scope != scope {
-		return true
+	return a.authorizeProposalHistory(ctx, scope, p, i) != nil
+}
+
+func (a *aiWorkbenchApplication) authorizeProposalHistory(ctx context.Context, scope aiworkbench.Scope, p aiworkbench.ExecutionProposal, i authidentity.AuthenticatedIdentity) error {
+	if p.Scope != scope || i.TenantID != scope.OrganizationID || i.UserID != scope.ActorID {
+		return aiworkbench.ErrNotFound
 	}
 	if p.ID == "" && p.ConversationID == "" && p.AssistantMessageID == "" && p.WorkbenchContextRef.Absent() {
-		return false
+		return nil
 	}
 	if a == nil || a.store == nil || p.ConversationID == "" || p.AssistantMessageID == "" {
-		return true
+		return aiworkbench.ErrNotFound
 	}
 	seq, err := a.store.AssistantSequence(ctx, scope, p.ConversationID, p.AssistantMessageID)
-	return err != nil || a.authorizeProductHistory(ctx, scope, p.ConversationID, seq, i) != nil
+	if err == nil {
+		err = a.authorizeProductHistory(ctx, scope, p.ConversationID, seq, i)
+	}
+	if err != nil {
+		return reviewHistoryError(err, aiworkbench.ErrNotFound)
+	}
+	return nil
 }
 
 func projectWorkbenchProduct(p catalog.ProductSnapshot, fullFacts bool) *einoplanner.ProductContext {
@@ -177,7 +194,7 @@ func (a *productAgentApplication) workbenchProductSnapshot(ctx context.Context, 
 	}
 	original, err := a.acquisitionSnapshot(ctx, i, s.Subject.ID)
 	if err != nil || a.snapshots == nil {
-		return catalog.ProductSnapshot{}, aiworkbench.ErrUnavailable
+		return catalog.ProductSnapshot{}, reviewHistoryError(err, aiworkbench.ErrUnavailable)
 	}
 	v, err := strconv.ParseUint(s.Subject.CatalogVersion, 10, 63)
 	if err != nil {

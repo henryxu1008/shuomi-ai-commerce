@@ -12,6 +12,9 @@ import (
 
 const publicationReadProofTTL = 5 * time.Second
 
+// The live grant provider failed before admitting a source read.
+var ErrReadAccessUnavailable = fmt.Errorf("%w: access read failed", ErrSourcePublicationUnavailable)
+
 // Only the human verifier can signal expiry of the short proof alone.
 // Wrapped, mixed or unrelated denials must never authorize a new attempt.
 var errReadProofExpired = fmt.Errorf("%w: read proof elapsed", ErrPublicationForbidden)
@@ -156,6 +159,15 @@ func (a *ContextAuthorizer) Authorize(ctx context.Context) (PublicationScope, er
 	}
 	allowed, policyErr := authz.AuthorizeOrganization(ctx, a.permissions, identity.UserID, identity.EffectiveOrganizationID, roles, authz.PermissionProductSourcingWrite)
 	if policyErr != nil {
+		if ctx.Err() != nil {
+			return PublicationScope{}, ctx.Err()
+		}
+		if policyErr == authz.ErrRolePolicyReadFailed {
+			return PublicationScope{}, ErrReadAccessUnavailable
+		}
+		if policyErr == context.Canceled || policyErr == context.DeadlineExceeded {
+			return PublicationScope{}, policyErr
+		}
 		return PublicationScope{}, ErrSourcePublicationUnavailable
 	}
 	if !allowed {

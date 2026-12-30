@@ -21,7 +21,7 @@ func (s *Service) acquireExecutionGate(ctx context.Context, p *ExecutionProvenan
 		if release != nil {
 			release()
 		}
-		return nil, e
+		return nil, accessReadError(e)
 	}
 	if release == nil {
 		return nil, ErrUnavailable

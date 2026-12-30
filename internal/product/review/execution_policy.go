@@ -9,6 +9,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
 	"reflect"
 	"strconv"
 	"time"
@@ -76,7 +77,7 @@ func (s *Service) resolveRecordExecutionPolicy(ctx context.Context, r Record) (P
 	}
 	proof, err := s.executionPolicy(ctx, *r.Execution, reviewproposal.Candidate{Changes: r.Original.Changes}, true)
 	if err != nil {
-		return PolicyProvenance{}, err
+		return PolicyProvenance{}, accessReadError(err)
 	}
 	action := TitlePolicyAdoptionVersion
 	if r.Policy == reviewproposal.ContentPolicyVersion {
@@ -163,7 +164,7 @@ func (p *PolicyAdoptionService) Adopt(ctx context.Context, key string, in Policy
 		var e error
 		var view View
 		view, decision, e = p.adoptOnce(ctx, key, in, &original)
-		if e == errTransactionProofExpired {
+		if renewableRead(e) {
 			decision = denied
 		}
 		return view, e
@@ -174,7 +175,10 @@ func (p *PolicyAdoptionService) Adopt(ctx context.Context, key string, in Policy
 func (p *PolicyAdoptionService) adoptOnce(ctx context.Context, key string, in PolicyAdoptionCommand, original *CandidateExecutionScope) (View, agent.ExecutionPolicyDecision, error) {
 	denied := agent.ExecutionPolicyDecision{Outcome: agent.PolicyDeny, Reason: "owner_validation_failed"}
 	identity, err := p.scope(ctx)
-	if err != nil || !ValidKey(identity.OrganizationID) || !ValidKey(identity.ActorID) || !ValidKey(identity.MemberID) {
+	if err != nil {
+		return View{}, denied, accessReadError(err)
+	}
+	if !ValidKey(identity.OrganizationID) || !ValidKey(identity.ActorID) || !ValidKey(identity.MemberID) {
 		return View{}, denied, ErrForbidden
 	}
 	if original.ActorID != "" && identity != *original {
@@ -211,11 +215,19 @@ func (p *PolicyAdoptionService) adoptOnce(ctx context.Context, key string, in Po
 	// change can block a new write, but not an authorized read of that result.
 	recheck := func(view View, decision agent.ExecutionPolicyDecision, cause error) (View, agent.ExecutionPolicyDecision, error) {
 		current, err := p.scope(ctx)
-		if err != nil || current != identity {
+		if err != nil {
+			return View{}, denied, err
+		}
+		if current != identity {
 			return View{}, denied, ErrForbidden
 		}
 		authorized, err := p.service.sourceReader.AuthorizeRead(ctx)
 		if err != nil {
+			// This read only checks for an existing receipt after a conflict
+			// or denial. Its failure must never restart the original write.
+			if err == sourcing.ErrReadAccessUnavailable {
+				return View{}, denied, ErrAccessUnavailable
+			}
 			return View{}, denied, mapSourceReadError(err)
 		}
 		if v, found, e := p.service.store.Preflight(authorized, op); e != nil {
@@ -234,6 +246,9 @@ func (p *PolicyAdoptionService) adoptOnce(ctx context.Context, key string, in Po
 	}
 	proof, err := p.resolve(ctx, in.Execution, reviewproposal.Candidate{Changes: record.Original.Changes}, false)
 	if err != nil {
+		if err == ErrAccessUnavailable {
+			return View{}, denied, errRecheckAccess
+		}
 		return recheck(record.View(), denied, err)
 	}
 	action, actionVersion := adoptionAction(record)
@@ -259,6 +274,9 @@ func (p *PolicyAdoptionService) adoptOnce(ctx context.Context, key string, in Po
 	}
 	release, err := p.service.acquireExecutionGate(ctx, &in.Execution)
 	if err != nil {
+		if err == errRecheckAccess {
+			return View{}, denied, err
+		}
 		return recheck(View{}, denied, err)
 	}
 	defer release()
@@ -279,7 +297,7 @@ func (p *PolicyAdoptionService) adoptOnce(ctx context.Context, key string, in Po
 		}
 		fresh, e := p.resolve(ctx, in.Execution, reviewproposal.Candidate{Changes: r.Original.Changes}, false)
 		if e != nil {
-			return View{}, e
+			return View{}, accessReadError(e)
 		}
 		fresh.ProposalDigest = proof.ProposalDigest
 		fresh.RequiresHuman = fresh.RequiresHuman || contentNeedsHuman(r)

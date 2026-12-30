@@ -152,6 +152,7 @@ type titleGrants struct {
 	revoked         atomic.Bool
 	failed          atomic.Bool
 	failAt          atomic.Int32
+	failOnceAt      atomic.Int32
 	live            atomic.Int32
 	cached          atomic.Int32
 	revokeAt        atomic.Int32
@@ -180,6 +181,9 @@ func (g *titleGrants) Load(ctx context.Context, source workbenchcontext.GrantSou
 		}
 	} else {
 		g.cached.Add(1)
+	}
+	if liveCall > 0 && g.failOnceAt.CompareAndSwap(liveCall, 0) {
+		return workbenchcontext.GrantResult{}, fmt.Errorf("transient grant dependency failure")
 	}
 	if g.failed.Load() || g.failAt.Load() > 0 && liveCall >= g.failAt.Load() {
 		return workbenchcontext.GrantResult{}, fmt.Errorf("controlled grant dependency failure")

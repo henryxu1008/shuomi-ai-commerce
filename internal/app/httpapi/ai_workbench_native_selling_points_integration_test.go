@@ -164,6 +164,12 @@ func checkNativeSellingPointsChat(t *testing.T, ctx context.Context, db *gorm.DB
 		BudgetVersion:               aicapability.AuthorizedTextBudgetVersion,
 	})
 	require.NoError(t, err)
+	if scenario == "5" {
+		// Keep the originating task and its product history in a long conversation.
+		for range 10 {
+			call("POST", chatPath+"/messages", uuid.NewString(), string(message))
+		}
+	}
 	if scenario == "2" {
 		message = prepareRevisionFixture(t, message, func(body string) { call("POST", chatPath+"/messages", uuid.NewString(), body) })
 	}
@@ -297,9 +303,40 @@ func checkNativeSellingPointsChat(t *testing.T, ctx context.Context, db *gorm.DB
 		edit, err := json.Marshal(review.DecisionInput{Action: "edit", ExpectedRevision: pending.Revision,
 			Content: []review.ContentValue{{Field: "selling_points", Value: string(updated)}}})
 		require.NoError(t, err)
-		edited := titleCall(t, server, "POST", reviewPath+"/decisions", owner.ActorID, owner.OrganizationID, uuid.NewString(), string(edit), 200)
+		editKey := uuid.NewString()
+		beforeReview := snapshotOwnedChannelPointLedger(t, db)
+		// After caller and source checks, re-read product history and the executor's membership.
+		const historyRead, executorRead = 3, 4
+		if scenario == "5" {
+			for _, at := range []int32{historyRead, executorRead} {
+				grants.failAt.Store(grants.live.Load() + at)
+				status, raw, err := titleRequest(server, "POST", reviewPath+"/decisions", owner.ActorID, owner.OrganizationID, editKey, string(edit))
+				grants.failAt.Store(0)
+				require.NoError(t, err)
+				require.Equal(t, http.StatusServiceUnavailable, status, string(raw))
+				require.NotContains(t, string(raw), points[0])
+				var operations int64
+				require.NoError(t, db.Table("product_title_operations").Where("operation_key=?", editKey).Count(&operations).Error)
+				require.Zero(t, operations)
+				require.Equal(t, pending, titleCall(t, server, "GET", reviewPath, owner.ActorID, owner.OrganizationID, "", "", 200))
+			}
+			grants.failOnceAt.Store(grants.live.Load() + historyRead)
+		}
+		edited := titleCall(t, server, "POST", reviewPath+"/decisions", owner.ActorID, owner.OrganizationID, editKey, string(edit), 200)
+		if scenario == "5" {
+			require.Zero(t, grants.failOnceAt.Load())
+			require.Equal(t, edited, titleCall(t, server, "POST", reviewPath+"/decisions", owner.ActorID, owner.OrganizationID, editKey, string(edit), 200))
+			grants.failOnceAt.Store(grants.live.Load() + executorRead)
+		}
 		accepted := titleDecision(t, server, edited, "accept", owner.ActorID, "", 200)
+		if scenario == "5" {
+			require.Zero(t, grants.failOnceAt.Load())
+			grants.failOnceAt.Store(grants.live.Load() + executorRead)
+		}
 		apply := titleApply(t, server, accepted, uuid.NewString(), 200)
+		require.Zero(t, grants.failOnceAt.Load())
+		require.Equal(t, beforeReview, snapshotOwnedChannelPointLedger(t, db))
+		require.Equal(t, baselineCalls+1, calls.Load())
 		require.NotNil(t, apply.Receipt)
 		oldVersion, err := strconv.ParseUint(binding.CatalogVersion, 10, 64)
 		require.NoError(t, err)

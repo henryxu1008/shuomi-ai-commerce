@@ -43,6 +43,8 @@ func mapSourceReadError(err error) error {
 	switch {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return err
+	case err == sourcing.ErrReadAccessUnavailable:
+		return errRecheckAccess
 	case errors.Is(err, sourcing.ErrPublicationForbidden):
 		return ErrForbidden
 	case errors.Is(err, sourcing.ErrSourcePublicationNotFound):

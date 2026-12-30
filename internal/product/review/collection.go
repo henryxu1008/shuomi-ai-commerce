@@ -44,8 +44,10 @@ type Page struct {
 }
 
 func (s *Service) List(ctx context.Context, request PageRequest) (Page, error) {
-	ctx, cancel := context.WithTimeout(ctx, Timeout)
-	defer cancel()
+	return withSourceRenewal(ctx, func(ctx context.Context) (Page, error) { return s.listOnce(ctx, request) })
+}
+
+func (s *Service) listOnce(ctx context.Context, request PageRequest) (Page, error) {
 	scope, err := s.authorize(ctx, false, false)
 	if err != nil {
 		return Page{}, err
@@ -66,13 +68,25 @@ func (s *Service) List(ctx context.Context, request PageRequest) (Page, error) {
 	}
 	if request.Cursor != nil {
 		anchor, e := s.store.Read(ctx, scope, request.Cursor.ID)
-		if e != nil || s.authorizeCopy(ctx, anchor.Execution, anchor.Restoration) != nil {
-			return Page{}, ErrInvalid
+		if e != nil {
+			if e == ErrNotFound {
+				return Page{}, ErrInvalid
+			}
+			return Page{}, e
+		}
+		if e = s.authorizeCopy(ctx, anchor.Execution, anchor.Restoration); e != nil {
+			if e == ErrNotFound || e == ErrForbidden {
+				return Page{}, ErrInvalid
+			}
+			return Page{}, e
 		}
 	}
 	kept := page.Items[:0]
 	for _, item := range page.Items {
-		if s.authorizeCopy(ctx, item.Execution, item.restoration) != nil {
+		if e := s.authorizeCopy(ctx, item.Execution, item.restoration); e != nil {
+			if e != ErrForbidden && e != ErrNotFound {
+				return Page{}, e
+			}
 			continue
 		}
 		kept = append(kept, item)

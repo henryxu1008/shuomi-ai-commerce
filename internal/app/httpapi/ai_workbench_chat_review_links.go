@@ -33,47 +33,61 @@ func (a *aiWorkbenchApplication) chatContentReviewLinks(ctx context.Context, sco
 }
 
 func (a *aiWorkbenchApplication) chatReviewLinksForAssistantIDs(ctx context.Context, scope aiworkbench.Scope, conversation string, assistantIDs []string) map[string][]chatContentResult {
+	links, _ := a.readChatReviewLinks(ctx, scope, conversation, assistantIDs)
+	return links
+}
+
+// Chat shows the authorized subset. Restoring specific versions must also
+// distinguish an interrupted authorization read from a changed version.
+func (a *aiWorkbenchApplication) readChatReviewLinks(ctx context.Context, scope aiworkbench.Scope, conversation string, assistantIDs []string) (map[string][]chatContentResult, error) {
 	if a.agent == nil || len(assistantIDs) == 0 {
-		return nil
+		return nil, nil
 	}
 	taskCtx, err := a.scopeIdentity(ctx, scope, authz.PermissionWorkbenchTaskRead)
 	if err != nil {
-		return nil
+		return nil, reviewHistoryError(err, nil)
 	}
 	identity, ok := authidentity.AuthenticatedIdentityFromContext(taskCtx)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	sources, err := a.store.ChatReviewSources(taskCtx, scope, identity.EffectiveMemberID, conversation, assistantIDs)
 	if err != nil {
-		return nil
+		return nil, reviewHistoryError(err, nil)
 	}
 	links := make(map[string][]chatContentResult)
+	var unavailable error
+	failed := func(err error) bool {
+		if e := reviewHistoryError(err, nil); e != nil {
+			unavailable = e
+		}
+		return err != nil
+	}
 	for _, source := range sources {
 		p, task := source.Proposal, source.Task
 		if p.Kind != task.Kind || !a.agent.workbenchKind(p.Kind) || taskChatOrigin(task, p) == nil ||
 			task.WorkbenchContextRef != p.WorkbenchContextRef || !chatReviewableProposal(p) ||
-			a.proposalHistoryUnavailable(taskCtx, scope, p, identity) {
+			failed(a.authorizeProposalHistory(taskCtx, scope, p, identity)) {
 			continue
 		}
 		ordinary := false
 		if !task.WorkbenchContextRef.Absent() {
 			frozen, err := a.authorizedFrozenScope(taskCtx, scope, task.WorkbenchContextRef, false)
-			if err != nil {
+			if failed(err) {
 				continue
 			}
 			ordinary = einoplanner.IsGeneralScopeWithoutStore(&frozen) && !frozen.Scope.TrialQuoteOnly
 			if p.ContentSelection.Description && !ordinary {
 				continue
 			}
-			if _, err := a.scopes.reader.View(taskCtx, scope, frozen.Scope); err != nil {
+			if _, err := a.scopes.reader.View(taskCtx, scope, frozen.Scope); failed(err) {
 				continue
 			}
 		}
 		var authorized *review.View
 		reader := a.taskReaderWithReview(func(r review.View) { authorized = &r })
 		projection, err := reader.Read(taskCtx, scope, task)
-		if err != nil {
+		if failed(err) {
 			continue
 		}
 		var req agent.Request
@@ -99,7 +113,7 @@ func (a *aiWorkbenchApplication) chatReviewLinksForAssistantIDs(ctx context.Cont
 		}}
 		own := ordinary && p.Kind == aiworkbench.ContentTaskKind && p.ContextKind == "own_product" && !p.ContentSelection.SEOKeywords
 		if acquisitionHTTPUUID(projection.Review.ID) {
-			if own && a.agent.workbenchAuthorizeBinding(taskCtx, identity, req.Binding) == nil {
+			if own && !failed(a.agent.workbenchAuthorizeBinding(taskCtx, identity, req.Binding)) {
 				link.Summary = chatReviewedSummary(p, projection, authorized)
 				link.Ordinary = !source.SplitPlan && (!p.ContentSelection.DescriptionOnly() || source.SelectedDescription)
 				// Only an authorized, intact single-task receipt connects
@@ -120,10 +134,12 @@ func (a *aiWorkbenchApplication) chatReviewLinksForAssistantIDs(ctx context.Cont
 			if !own || projection.Review.ID != "" || projection.Review.State != "" {
 				continue
 			}
-			view, err := a.taskViewWithProjection(taskCtx, scope, task, true, &projection)
+			view, err := a.taskViewWithProjection(taskCtx, scope, task, true, &projection, false)
 			if err != nil || !view.ProjectionAvailable || view.ReviewID != "" || view.ReviewState != "" ||
-				projection.Run != nil && view.AgentRunID != projection.Run.State.RunID ||
-				a.contentReturnRoute(taskCtx, task, p, req, view, identity.EffectiveMemberID) == "" {
+				projection.Run != nil && view.AgentRunID != projection.Run.State.RunID {
+				continue
+			}
+			if route, _ := a.contentReturnRoute(taskCtx, task, p, req, view, identity.EffectiveMemberID); route == "" {
 				continue
 			}
 			link.ProgressOnly = !projection.CanReview || !view.CanReview || projection.Run == nil
@@ -131,7 +147,7 @@ func (a *aiWorkbenchApplication) chatReviewLinksForAssistantIDs(ctx context.Cont
 		}
 		links[p.AssistantMessageID] = append(links[p.AssistantMessageID], link)
 	}
-	return links
+	return links, unavailable
 }
 
 func chatReviewableProposal(p aiworkbench.ExecutionProposal) bool {
