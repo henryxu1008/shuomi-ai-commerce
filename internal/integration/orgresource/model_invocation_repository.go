@@ -64,6 +64,11 @@ func (r *GormModelInvocationRepository) readFact(ctx context.Context, org, id st
 	if fact.BillingMode == aicapability.ModelUsageOnly || fact.TenantID != org || fact.InvocationID != id || modelPointBusinessScope(fact) == "" || fact.MemberID == "" || fact.UserID == "" || fact.InputHash == "" || fact.StartedAt.IsZero() || !fact.OfficialTariff.Valid() || !fact.OfficialTariff.MatchesWireModel(fact.ModelID) || !fact.ValidPointInvocationCapacity() || fact.MaximumPromptTokens > math.MaxInt64-fact.MaximumCompletionTokens {
 		return fact, orgresource.ErrInvalidOwnerProof
 	}
+	if fact.ReserveBeforeSend {
+		if _, err := fact.ReservedDispatchMicropoints(); err != nil {
+			return fact, orgresource.ErrInvalidOwnerProof
+		}
+	}
 	if fact.SettlementVersion == aicapability.InvocationDirectSettlementV1 {
 		if !fact.AllowsDirectModelSettlement() || fact.BillingMode != aicapability.ModelPlatformPoints ||
 			fact.TextEstimate != (aicapability.TextEstimate{}) || fact.ProviderRejectionProof != nil {
@@ -78,6 +83,13 @@ func (r *GormModelInvocationRepository) readFact(ctx context.Context, org, id st
 }
 
 func modelPointReserveTerms(fact aicapability.InvocationRecord) (tokens, quantity int64, err error) {
+	if fact.ReserveBeforeSend {
+		q, err := fact.ReservedDispatchMicropoints()
+		if err != nil || q <= 0 {
+			return 0, 0, orgresource.ErrInvalidOwnerProof
+		}
+		return fact.MaximumPromptTokens + fact.MaximumCompletionTokens, q, nil
+	}
 	if fact.SettlementVersion != "" {
 		return 0, 0, orgresource.ErrInvalidOwnerProof
 	}
@@ -135,6 +147,15 @@ func (r *GormModelInvocationRepository) ReserveAIInvocationUsage(ctx context.Con
 	frozenTokens, quantity, err := modelPointReserveTerms(fact)
 	if err != nil || fact.MemberID != member || maximumTokens != frozenTokens || !at.UTC().Truncate(time.Microsecond).Equal(fact.StartedAt.UTC().Truncate(time.Microsecond)) {
 		return orgresource.ErrInvalidOwnerProof
+	}
+	if fact.ReserveBeforeSend && fact.Operation == aicapability.OperationCommerceGoalDecision {
+		grant, err := r.originalCommerceGrant(ctx, fact)
+		if err != nil {
+			return err
+		}
+		if quantity > grant.MaxMicropoints {
+			return orgresource.ErrInvalidOwnerProof
+		}
 	}
 	if err := r.authorizer.AuthorizeModelInvocation(ctx, fact); err != nil {
 		return err
@@ -282,6 +303,9 @@ func modelPointTerminal(fact aicapability.InvocationRecord) (int64, bool, error)
 	if fact.FinishedAt.IsZero() || fact.FinishedAt.Before(fact.StartedAt) {
 		return 0, false, orgresource.ErrOwnerNotTerminal
 	}
+	if fact.ReserveBeforeSend && fact.CommerceCountWithoutGeneration() {
+		return 0, true, nil
+	}
 	if fact.Outcome == aicapability.InvocationFailed && fact.UsageKnown && fact.PromptTokens == 0 && fact.CompletionTokens == 0 && fact.TotalTokens == 0 && (fact.ErrorCode == "reservation_failed_before_dispatch" || fact.ErrorCode == "rejected_before_dispatch") {
 		return 0, true, nil
 	}
@@ -347,7 +371,7 @@ func (r *GormModelInvocationRepository) ReleaseAIInvocationUsage(ctx context.Con
 	if err != nil {
 		return err
 	}
-	if fact.SettlementVersion != "" {
+	if fact.SettlementVersion != "" && !fact.ReserveBeforeSend {
 		return orgresource.ErrInvalidOwnerProof
 	}
 	_, noDispatch, err := modelPointTerminal(fact)
@@ -385,6 +409,15 @@ func (r *GormModelInvocationRepository) finalize(ctx context.Context, fact aicap
 	fact.StartedAt = fact.StartedAt.UTC().Truncate(time.Microsecond)
 	fact.FinishedAt = fact.FinishedAt.UTC().Truncate(time.Microsecond)
 	proof := modelPointFactHash(fact)
+	var customerLimit *int64
+	finalType := "model_point_finalize"
+	if fact.ReserveBeforeSend && !noDispatch {
+		finalType = directModelSettlementOperation
+		proof, customerLimit, err = r.directDebitProof(ctx, fact, proof)
+		if err != nil {
+			return err
+		}
+	}
 	org, id := fact.TenantID, fact.InvocationID
 	var newlyTripped bool
 	err = r.runner.run(ctx, func(tx *gorm.DB) error {
@@ -393,11 +426,15 @@ func (r *GormModelInvocationRepository) finalize(ctx context.Context, fact aicap
 		if err != nil {
 			return err
 		}
-		final, err := lockFixedResourceOperation(tx, org, modelPointKey("finalize", id), "model_point_finalize", proof)
+		final, err := lockFixedResourceOperation(tx, org, modelPointKey("finalize", id), finalType, proof)
 		if err != nil {
 			return err
 		}
 		if final.State == "succeeded" {
+			if finalType == directModelSettlementOperation {
+				_, err := verifiedDirectReceipt(tx, fact, final, actual, proof, customerLimit)
+				return err
+			}
 			return nil
 		}
 		if final.State != "processing" {
@@ -409,6 +446,13 @@ func (r *GormModelInvocationRepository) finalize(ctx context.Context, fact aicap
 			state = "committed"
 		}
 		result := modelPointResult(fact, state, proof, actual, reserve.State == "succeeded")
+		payload, _ := json.Marshal(result)
+		if fact.ReserveBeforeSend && !noDispatch {
+			// Keep the observed-usage receipt contract for all readers. An
+			// overrun is never funded by a second withdrawal from the wallet.
+			result.Points = min(quantity, actual)
+			payload, _ = json.Marshal(directModelReceipt{Actual: actual, Charged: result.Points, Platform: actual - result.Points})
+		}
 		if reserve.State == "processing" {
 			if !noDispatch {
 				return orgresource.ErrInvalidOwnerProof
@@ -474,12 +518,10 @@ func (r *GormModelInvocationRepository) finalize(ctx context.Context, fact aicap
 			if err := tx.Model(&organizationResourceReservationRow{}).Where("organization_id = ? AND reservation_id = ?", org, row.ReservationID).Updates(map[string]any{"state": state, "settlement_operation_id": final.OperationID, "settled_at": now, "next_check_at": nil, "charge_evidence_id": proof}).Error; err != nil {
 				return err
 			}
-			payload, _ := json.Marshal(result)
 			if err := writeModelPointEvent(tx, row, bucket, final.OperationID, "model_point_"+state, credit.net, -quantity, charged, credit, string(payload), now); err != nil {
 				return err
 			}
 		}
-		payload, _ := json.Marshal(result)
 		return completeImageOperation(tx, final, string(payload), now)
 	})
 	if err == nil && newlyTripped {
@@ -529,6 +571,11 @@ func (r *GormModelInvocationRepository) recoverReservedModelPoints(ctx context.C
 	var failures []error
 	for _, row := range rows {
 		fact, err := r.readFact(ctx, row.OrganizationID, row.OwnerAttemptID)
+		// Known usage commits its existing due marker together with the
+		// terminal fact. Let that queue acknowledge the one settlement.
+		if err == nil && fact.ReserveBeforeSend && !fact.NotSent() {
+			continue
+		}
 		if err == nil {
 			err = r.finalize(ctx, fact)
 		}

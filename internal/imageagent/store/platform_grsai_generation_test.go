@@ -46,8 +46,8 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 		deny, direct                      bool
 	}{
 		{name: "direct-output", status: "succeeded", locator: "https://images.example.test/output.png", settlement: "committed", direct: true},
-		{name: "direct-no-output", status: "failed", settlement: "no_charge", direct: true},
-		{name: "direct-insufficient-balance", deny: true, settlement: "no_charge", direct: true},
+		{name: "direct-no-output", status: "failed", settlement: "released", direct: true},
+		{name: "direct-insufficient-balance", deny: true, settlement: "no_reservation", direct: true},
 		{name: "direct-late-output", status: "succeeded", lateStatus: "succeeded", settlement: "committed", direct: true, settleOriginalPlanning: true},
 		{name: "confirmed-output", status: "succeeded", locator: "https://images.example.test/output.png", settlement: "committed"},
 		{name: "confirmed-no-output", status: "failed", settlement: "released"},
@@ -75,6 +75,9 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 
 			const points int64 = 13_000_000
 			available := int64(20_000_000)
+			if scenario.direct && !scenario.settleOriginalPlanning {
+				available = points
+			}
 			if scenario.deny {
 				available = points - 1
 			}
@@ -82,7 +85,7 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 			require.NoError(t, commercial.Exec("INSERT INTO saas_organization_resource_buckets (quantity_unit,organization_id,resource_type,available,reserved,consumed,created_at,updated_at) VALUES ('ai-micropoint-v1','tenant-b','ai_point',50000000,0,0,?,?)", time.Now(), time.Now()).Error)
 			_, err = limits.SetMonthlyLimit(ctx, orgresource.SetMemberLimitExecution{
 				UnitVersion: aicapability.AIPointMicrounitV1, OrganizationID: seed.Identity.TenantID, MemberID: seed.MemberID,
-				ActorID: "admin-1", OperationID: "platform-grsai-limit", ExpectedVersion: 1, Target: 20_000_000,
+				ActorID: "admin-1", OperationID: "platform-grsai-limit", ExpectedVersion: 1, Target: available,
 			})
 			require.NoError(t, err)
 			connection := aicapability.ScopedCommandID("uc-", "test-product-image", "platform", "admin", "fixture")
@@ -159,10 +162,16 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 					require.True(t, scenario.direct)
 					require.True(t, intent.UsesDirectSettlement())
 					require.Zero(t, provider.dispatches)
-					if scenario.deny {
-						return imageagent.ErrAutonomousImagePointsInsufficient
-					}
-					return nil
+					before, err := owner.ReadGenerationFact(ctx, seed.Identity)
+					require.NoError(t, err)
+					require.NotEmpty(t, before.Reservation.ReservationID)
+					require.Equal(t, points, before.Reservation.Points)
+					unfunded, err := imageagent.NewGenerationFact(intent)
+					require.NoError(t, err)
+					_, won, err := unfunded.BeginDispatch()
+					require.ErrorIs(t, err, imageagent.ErrRevisionConflict)
+					require.False(t, won)
+					return resources.CheckGenerationDirectSpend(ctx, intent)
 				},
 				ReadMemberLimit: func(context.Context, string, string) (imageagent.GenerationMemberLimit, error) {
 					return imageagent.GenerationMemberLimit{Version: 2, MonthStart: seed.MonthStart}, nil
@@ -225,11 +234,10 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 			if scenario.lateStatus != "" {
 				require.Equal(t, imageagent.GenerationUnknown, fact.State)
 				require.Empty(t, fact.Settlement.State)
-				if scenario.direct {
-					require.Empty(t, fact.Reservation.ReservationID)
-				} else {
-					require.NotEmpty(t, fact.Reservation.ReservationID)
-				}
+				require.NotEmpty(t, fact.Reservation.ReservationID)
+				var held int64
+				require.NoError(t, commercial.Raw("SELECT reserved FROM saas_organization_resource_buckets WHERE organization_id=?", seed.Identity.TenantID).Scan(&held).Error)
+				require.Equal(t, points, held)
 				provider.result.Status = scenario.lateStatus
 				if scenario.lateStatus == "succeeded" {
 					provider.result.ResultURL = "https://images.example.test/output.png"
@@ -271,6 +279,23 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 				require.Equal(t, wantLookups, provider.lookups)
 				require.Equal(t, provider.result.TaskID, fact.ProviderTask.ID)
 			}
+			if scenario.name == "direct-output" {
+				// A pre-upgrade success has its original fingerprint, no hold
+				// and a direct debit. It must remain readable on recovery.
+				old := fact.Intent
+				old.ReserveBeforeSend = false
+				historic, err := imageagent.NewGenerationFact(old)
+				require.NoError(t, err)
+				require.NotEqual(t, fact.Fingerprint, historic.Fingerprint)
+				historic.State, historic.Success, historic.ProviderTask = fact.State, fact.Success, fact.ProviderTask
+				historic, err = historic.BindSettlement(imageagent.GenerationSettlementReceipt{
+					SettlementVersion: old.SettlementVersion, UnitVersion: old.Billing.OfficialTariff.UnitVersion,
+					IntentID: historic.IntentID, Fingerprint: historic.Fingerprint, ProofDigest: historic.TerminalProofDigest(),
+					OperationID: "image-finalize:" + historic.IntentID, State: "committed", ActualMicropoints: points, Points: points,
+				})
+				require.NoError(t, err)
+				require.NoError(t, historic.Validate())
+			}
 			if scenario.settlement == "" {
 				require.Equal(t, imageagent.GenerationUnknown, fact.State)
 				require.NotEmpty(t, fact.Reservation.ReservationID)
@@ -280,21 +305,18 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 				require.Equal(t, fact.Settlement, again)
 			}
 			if scenario.direct {
-				require.Empty(t, fact.Reservation.ReservationID)
-				require.Empty(t, fact.Settlement.ReservationID)
-				require.Equal(t, imageagent.ImageGenerationDirectSettlementV1, fact.Settlement.SettlementVersion)
-				_, err := resources.ReserveImageGeneration(ctx, seed.Identity)
-				require.Error(t, err)
-				var holds, holdEvents, holdOperations int64
-				require.NoError(t, commercial.Raw("SELECT count(*) FROM saas_organization_resource_reservations").Scan(&holds).Error)
-				require.NoError(t, commercial.Raw("SELECT count(*) FROM saas_organization_resource_events WHERE reserved_delta <> 0").Scan(&holdEvents).Error)
-				require.NoError(t, commercial.Raw("SELECT count(*) FROM saas_organization_resource_operations WHERE operation_id LIKE 'image-reserve:%'").Scan(&holdOperations).Error)
-				require.Zero(t, holds)
-				require.Zero(t, holdEvents)
-				require.Zero(t, holdOperations)
+				require.True(t, fact.Intent.ReserveBeforeSend)
 				if scenario.deny {
 					require.Equal(t, imageagent.SlotPointsInsufficientCode, fact.NoEffectReason)
+					require.Empty(t, fact.Reservation.ReservationID)
+				} else {
+					require.NotEmpty(t, fact.Reservation.ReservationID)
+					require.Equal(t, fact.Reservation.ReservationID, fact.Settlement.ReservationID)
+					require.Equal(t, points, fact.Settlement.ReservedMicropoints)
 				}
+				var held int64
+				require.NoError(t, commercial.Raw("SELECT reserved FROM saas_organization_resource_buckets WHERE organization_id=?", seed.Identity.TenantID).Scan(&held).Error)
+				require.Zero(t, held)
 			}
 			audit, err := resourceadapter.NewGormRepository(commercial, resourceadapter.TransactionConfig{})
 			require.NoError(t, err)
@@ -316,11 +338,11 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 			require.Equal(t, planningPoints+fact.Settlement.Points, consumed)
 			if scenario.settleOriginalPlanning {
 				var debits int64
-				require.NoError(t, commercial.Raw("SELECT count(*) FROM saas_organization_resource_events WHERE organization_id=? AND reserved_delta=0 AND reservation_id IS NULL AND consumed_delta>0", seed.Identity.TenantID).Scan(&debits).Error)
+				require.NoError(t, commercial.Raw("SELECT count(*) FROM saas_organization_resource_events WHERE organization_id=? AND reserved_delta<0 AND reservation_id IS NOT NULL AND consumed_delta>0", seed.Identity.TenantID).Scan(&debits).Error)
 				require.EqualValues(t, 2, debits, "the original vision invocation and original image slot each debit once")
-				var reservationOps int64
-				require.NoError(t, commercial.Raw("SELECT count(*) FROM saas_organization_resource_operations WHERE operation_type LIKE '%reserve%' OR operation_type LIKE '%release%'").Scan(&reservationOps).Error)
-				require.Zero(t, reservationOps)
+				var holds int64
+				require.NoError(t, commercial.Raw("SELECT count(*) FROM saas_organization_resource_reservations WHERE organization_id=?", seed.Identity.TenantID).Scan(&holds).Error)
+				require.EqualValues(t, 2, holds)
 				t.Logf("offline use for original task %s: vision=%d, Flare=%d micropoints; Flare sends=%d, lookups=%d",
 					set.Autonomous.TaskID, planningPoints, fact.Settlement.Points, provider.dispatches, provider.lookups)
 			}

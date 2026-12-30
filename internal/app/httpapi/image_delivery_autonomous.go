@@ -542,6 +542,19 @@ func quoteImagePlanning(input aicapability.TextInputIdentity, policyPoints int64
 	return quote, asset.ErrDeliveryPointsInsufficient
 }
 
+// The automatic worker uses the supplier's fixed image-planning protocol.
+// Its quote still consumes the same business and route budgets. The ledger
+// checks funds again under lock when it reserves the exact invocation.
+func checkAutomaticPlanningQuote(q aicapability.TextQuote, task aicapability.TextTaskBudget, limits aicapability.TextPurposeSpendLimits, available int64) error {
+	if !task.Covers(q) || !limits.Covers(q.MaximumCostMicros, q.EffectiveBudget.MaximumMicropoints) {
+		return aicapability.ErrTextBudgetInsufficient
+	}
+	if available < q.EffectiveBudget.MaximumMicropoints {
+		return asset.ErrDeliveryPointsInsufficient
+	}
+	return nil
+}
+
 func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent, retry bool) error {
 	if intent.Autonomous.PriorPlanningTaskID != "" || retry && (intent.Autonomous.ExistingFill != nil || intent.Autonomous.UsesDirectSettlement()) {
 		return aiworkbench.ErrUnavailable
@@ -657,6 +670,11 @@ func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkben
 	if err != nil {
 		return err
 	}
+	if input.DirectImagePlanning {
+		if err := checkAutomaticPlanningQuote(quote, budget, route.TextPurposeSpendLimits, points); err != nil {
+			return err
+		}
+	}
 	if quote.Estimate != (aicapability.TextEstimate{}) {
 		input.EstimateApproval = quote.ApprovalDigest
 	}
@@ -676,6 +694,13 @@ func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkben
 			return err
 		}
 		return r.checkPlanning(gateCtx, task, intent, retry)
+	}
+	if input.DirectImagePlanning {
+		ctx = context.WithValue(ctx, imagePlanningHoldKey{}, imagePlanningHold{
+			owner: product.points, inputHash: quote.InputHash, check: check,
+			invocation: platformImageInvocation{scope: task.Scope, member: intent.MemberID,
+				task: task.ID, invocation: aiworkbench.ImagePlanningInvocationID(task.ID)},
+		})
 	}
 	executor := governed.Executor{Ledger: ledger, Resolve: r.app.imageTasks.plan.routes.Resolve, Admission: product.textAdmission,
 		BaseTransport: product.config.TextTransport, Logger: product.config.TextLogger,

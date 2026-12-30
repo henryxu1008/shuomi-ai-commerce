@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -53,14 +54,14 @@ func (n goalNegativeFixture) overrun() {
 	require.Equal(t, "settled", view.Messages[0].Usage.State)
 	after := n.balance()
 	require.Equal(t, before.Available-bound, after.Available)
-	require.Equal(t, before.HoldEvents, after.HoldEvents)
+	require.Equal(t, before.HoldEvents+2, after.HoldEvents)
 	n.send(base, key, body)
 	require.Equal(t, 1, n.g.count())
 	require.Equal(t, after, n.balance())
 }
 
 // An administrator cuts the member's limit while the one outbound request
-// is outstanding. Only the original actual-settlement owner splits the bill.
+// is outstanding. An existing hold cannot be spent a second time or revoked.
 func (n goalNegativeFixture) shortfall() {
 	t := n.t
 	t.Helper()
@@ -82,8 +83,8 @@ func (n goalNegativeFixture) shortfall() {
 			w.WriteHeader(400)
 			return
 		}
-		if _, err := owner.SetMonthlyLimit(n.ctx, limits.SetMemberLimitExecution{UnitVersion: initial.UnitVersion, OrganizationID: "B", MemberID: "member-B-admin", OperationID: uuid.NewString(), ActorID: "admin", ExpectedVersion: initial.Version, Target: initial.Consumed + 5}); err != nil {
-			t.Errorf("change scoped member limit: %v", err)
+		if _, err := owner.SetMonthlyLimit(n.ctx, limits.SetMemberLimitExecution{UnitVersion: initial.UnitVersion, OrganizationID: "B", MemberID: "member-B-admin", OperationID: uuid.NewString(), ActorID: "admin", ExpectedVersion: initial.Version, Target: initial.Consumed + 5}); !errors.Is(err, limits.ErrMemberLimitExceeded) {
+			t.Errorf("expected the active hold to protect the member limit, got %v", err)
 			w.WriteHeader(400)
 			return
 		}
@@ -100,16 +101,17 @@ func (n goalNegativeFixture) shortfall() {
 	_, facts, u := n.truth(ack.UserMessageID)
 	require.Len(t, facts, 1)
 	require.True(t, facts[0].UsageKnown)
-	require.Equal(t, int64(5), u.SettledMicropoints)
-	require.Greater(t, u.ActualMicropoints, u.SettledMicropoints)
-	require.Equal(t, u.ActualMicropoints-u.SettledMicropoints, u.PlatformMicropoints)
-	t.Logf("member limit changed in flight: actual=%d customer=%d platform=%d micropoints", u.ActualMicropoints, u.SettledMicropoints, u.PlatformMicropoints)
+	require.Greater(t, u.SettledMicropoints, int64(5))
+	require.Equal(t, u.ActualMicropoints, u.SettledMicropoints)
+	require.Zero(t, u.PlatformMicropoints)
 	require.Zero(t, u.PendingRounds)
 	after := n.balance()
-	require.Equal(t, before.Available-5, after.Available)
-	require.Equal(t, before.MemberConsumed+5, after.MemberConsumed)
-	require.Equal(t, before.HoldEvents, after.HoldEvents)
-	require.Equal(t, before.Reservations, after.Reservations)
+	require.Equal(t, before.Available-u.SettledMicropoints, after.Available)
+	require.Equal(t, before.MemberConsumed+u.SettledMicropoints, after.MemberConsumed)
+	require.Equal(t, before.HoldEvents+2, after.HoldEvents)
+	require.Equal(t, before.Reservations+1, after.Reservations)
+	require.Equal(t, before.MemberReserved, after.MemberReserved)
+	require.Equal(t, before.Reserved, after.Reserved)
 	require.Equal(t, before.DirectReceipts+1, after.DirectReceipts)
 	n.send(base, key, body)
 	require.Equal(t, 1, n.g.count())
@@ -159,7 +161,11 @@ func (n goalNegativeFixture) unknown() {
 	case <-time.After(20 * time.Second):
 		t.Fatal("missing first provider request")
 	}
-	require.Equal(t, start, n.balance(), "available and member funds must remain untouched while the request is on the wire")
+	held := n.balance()
+	require.Greater(t, held.Reserved, start.Reserved)
+	require.Equal(t, start.Available-held.Available, held.Reserved-start.Reserved)
+	require.Equal(t, held.Reserved-start.Reserved, held.MemberReserved-start.MemberReserved)
+	require.Equal(t, start.Reservations+1, held.Reservations)
 	_, view := n.read(base)
 	require.Len(t, view.Messages, 1)
 	msg := view.Messages[0].ID
@@ -187,7 +193,7 @@ func (n goalNegativeFixture) unknown() {
 	require.Zero(t, u.SettledMicropoints)
 	after := n.balance()
 	require.Equal(t, start.Consumed, after.Consumed)
-	require.Equal(t, start, after)
+	require.Equal(t, held, after, "unknown result must retain the original hold")
 	_, v := n.read(base)
 	require.NotNil(t, v.Messages[0].Usage)
 	require.True(t, strings.EqualFold("unknown", v.Messages[0].Usage.State))
@@ -202,5 +208,11 @@ func (n goalNegativeFixture) unknown() {
 	require.NotEqual(t, msg, otherAck.UserMessageID)
 	require.NotEqual(t, "COMPLETE", otherAck.State)
 	require.Equal(t, 1, n.g.count())
-	require.Equal(t, after, n.balance())
+	// This distinct attempt takes and releases only its own hold before
+	// the shared account gate denies dispatch. The pending one is intact.
+	want := after
+	want.Reservations++
+	want.HoldEvents += 2
+	want.NonDirect += 2
+	require.Equal(t, want, n.balance())
 }

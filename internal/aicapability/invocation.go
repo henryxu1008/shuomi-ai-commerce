@@ -29,9 +29,8 @@ const (
 	InvocationUsageObservedFailed InvocationOutcome = "usage_observed_failed"
 )
 
-// InvocationDirectSettlementV1 covers platform-point calls with account and
-// member controls and no additional explicit consumption ceiling. It is used
-// only with the prepared, isolated settlement owner in this slice.
+// InvocationDirectSettlementV1 pins the observed-usage receipt protocol.
+// ReserveBeforeSend identifies new dispatches that require a prior hold.
 const InvocationDirectSettlementV1 = "actual-model-usage-v1"
 
 // PlatformVerificationEvidence is the ledger envelope for a management probe.
@@ -81,12 +80,15 @@ type CommerceGoalUsage struct {
 }
 
 type InvocationRecord struct {
-	PlatformVerification    *PlatformVerificationEvidence `json:"-"`
-	SettlementVersion       string                        `json:",omitempty"`
-	TextEstimate            TextEstimate                  `json:",omitzero"`
-	BillingMode             ModelBillingMode              `json:",omitempty"`
-	ProviderRejectionProof  *ProviderRejectionProof       `json:"providerRejectionProof,omitempty"`
-	BillableUsage           *BillableModelUsage           `json:"billableUsage,omitempty"`
+	PlatformVerification *PlatformVerificationEvidence `json:"-"`
+	SettlementVersion    string                        `json:",omitempty"`
+	// ReserveBeforeSend is part of the frozen dispatch identity. Original
+	// direct receipts and already-dispatched calls keep their prior encoding.
+	ReserveBeforeSend       bool                    `json:",omitempty"`
+	TextEstimate            TextEstimate            `json:",omitzero"`
+	BillingMode             ModelBillingMode        `json:",omitempty"`
+	ProviderRejectionProof  *ProviderRejectionProof `json:"providerRejectionProof,omitempty"`
+	BillableUsage           *BillableModelUsage     `json:"billableUsage,omitempty"`
 	OfficialTariff          OfficialModelTariff
 	MaximumPromptTokens     int64
 	MaximumCompletionTokens int64

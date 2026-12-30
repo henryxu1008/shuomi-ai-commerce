@@ -343,8 +343,20 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 			privatePriceScope = def.Scope
 		}
 		if def.Image != nil {
-			if c.ImageAgent == nil || !slices.Contains(c.ImageAgent.AllowedOrganizationIDs, def.Scope.OrganizationID) || def.Scope.Capability != d.ImageCapability || def.Image.UnitVersion != aicapability.AIPointMicrounitV1 || def.Image.MaximumMicropoints > c.ImageAgent.Generation.MaximumMicropoints {
+			if c.ImageAgent == nil || !slices.Contains(c.ImageAgent.AllowedOrganizationIDs, def.Scope.OrganizationID) || def.Scope.Capability != d.ImageCapability || def.Image.UnitVersion != aicapability.AIPointMicrounitV1 {
 				return nil, invalid
+			}
+			generation := c.ImageAgent.Generation
+			if !generation.Enabled || generation.UnitVersion != def.Image.UnitVersion || generation.MaximumMicropoints <= 0 ||
+				def.Image.MaximumMicropoints < 0 || def.Image.MaximumMicropoints > generation.MaximumMicropoints {
+				return nil, invalid
+			}
+			if def.Image.MaximumMicropoints == 0 {
+				// A per-binding restriction is optional. Only this deployment's
+				// active generation allowance can authorize a priced image.
+				image := *def.Image
+				image.MaximumMicropoints = generation.MaximumMicropoints
+				def.Image = &image
 			}
 		} else {
 			anchor, ok := anchors[def.Scope]
@@ -356,14 +368,11 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 				return nil, invalid
 			}
 			ceiling := c.modelRouteCostCeiling(def.Scope.Capability)
-			switch aicapability.Operation(def.Scope.Capability) {
-			case aicapability.OperationProductResearchDecision, aicapability.OperationProductSelectionDecision:
-				if def.MaximumCostMicros < 0 {
-					return nil, invalid
-				}
-				if def.MaximumCostMicros > 0 {
-					ceiling = min(ceiling, def.MaximumCostMicros)
-				}
+			if def.MaximumCostMicros < 0 {
+				return nil, invalid
+			}
+			if def.MaximumCostMicros > 0 {
+				ceiling = min(ceiling, def.MaximumCostMicros)
 			}
 			def.MaximumCostMicros = ceiling
 		}

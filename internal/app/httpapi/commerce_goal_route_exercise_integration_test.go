@@ -240,23 +240,29 @@ func exerciseGoalRoutes(t *testing.T, ctx context.Context, f *acquisitionHTTPFix
 		require.Equal(t, start.Reserved, after.Reserved)
 		require.Equal(t, start.MemberConsumed+settled, after.MemberConsumed)
 		require.Equal(t, start.MemberReserved, after.MemberReserved)
-		require.Equal(t, start.Reservations, after.Reservations)
-		require.Equal(t, start.HoldEvents, after.HoldEvents)
-		require.Equal(t, start.NonDirect, after.NonDirect)
-		callsWithMoney := int64(0)
-		if settled > 0 {
-			callsWithMoney = 2
-		}
-		require.Equal(t, start.DirectReceipts+callsWithMoney, after.DirectReceipts)
 		beforeFirst, beforeSecond := <-during, <-during
-		require.Equal(t, start, beforeFirst, "first outbound did not reserve funds")
-		require.Equal(t, start.Reserved, beforeSecond.Reserved)
-		require.Equal(t, start.MemberReserved, beforeSecond.MemberReserved)
-		require.Equal(t, start.Reservations, beforeSecond.Reservations)
-		require.Equal(t, start.HoldEvents, beforeSecond.HoldEvents)
-		require.Equal(t, start.NonDirect, beforeSecond.NonDirect)
-		require.Equal(t, start.Available-settled/2, beforeSecond.Available)
-		require.Equal(t, start.Consumed+settled/2, beforeSecond.Consumed)
+		if v.mode == ai.ModelUsageOnly {
+			require.Equal(t, start, beforeFirst)
+			require.Equal(t, start, beforeSecond)
+			require.Equal(t, start, after)
+		} else {
+			for i, duringCall := range []goalBalance{beforeFirst, beforeSecond} {
+				require.True(t, facts[i].ReserveBeforeSend)
+				bound, err := facts[i].ReservedDispatchMicropoints()
+				require.NoError(t, err)
+				require.Positive(t, bound)
+				committed := int64(i) * settled / 2
+				require.Equal(t, start.Available-committed-bound, duringCall.Available)
+				require.Equal(t, start.Reserved+bound, duringCall.Reserved)
+				require.Equal(t, start.MemberReserved+bound, duringCall.MemberReserved)
+				require.Equal(t, start.Consumed+committed, duringCall.Consumed)
+				require.Equal(t, start.Reservations+int64(i)+1, duringCall.Reservations)
+			}
+			require.Equal(t, start.Reservations+2, after.Reservations)
+			require.Equal(t, start.HoldEvents+4, after.HoldEvents)
+			require.Equal(t, start.NonDirect+2, after.NonDirect)
+			require.Equal(t, start.DirectReceipts+2, after.DirectReceipts)
+		}
 		raw, done := read(base)
 		require.NotContains(t, string(raw), "heldMicropoints")
 		require.Len(t, done.Messages, 2)

@@ -64,6 +64,11 @@ func TestChatVisionQualificationBindsScopeAndPayer(t *testing.T) {
 		require.Len(t, combined.TextProfiles, 2)
 		verifyVisionPurposeProjection(t, combined, op)
 		product.MaximumMicropoints = 0
+		automatic := a.productVision("org", product, fx, now)
+		require.True(t, automatic.Ready, automatic.Reason)
+		require.Positive(t, automatic.TextPurposeSpendLimits[string(op)].MaximumMicropoints)
+		require.LessOrEqual(t, automatic.TextPurposeSpendLimits[string(op)].MaximumMicropoints, int64(ai.ProductVisionMaxMicropoints))
+		product.MaximumMicropoints = -1
 		require.False(t, a.productVision("org", product, fx, now).Ready)
 		product.MaximumMicropoints = 1
 		require.False(t, a.productVision("org", product, fx, now).Ready)

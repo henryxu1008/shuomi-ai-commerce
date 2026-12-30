@@ -126,7 +126,13 @@ func TestOptionalProjectPlanQualificationDoesNotChangeOrdinaryChat(t *testing.T)
 	require.False(t, governed.ValidRouteProfile(plan.Profile, chat))
 	assertChatUnchanged()
 
-	planDef.MaximumMicropoints--
+	planDef.MaximumMicropoints = 0
+	install(def(chat, &base), def(skill, &base), unpriced, planDef)
+	automatic, err := reader.ReadPolicy(ctx, planKey)
+	require.NoError(t, err)
+	require.Equal(t, plan.Profile.AdapterPolicyVersion, automatic.Profile.AdapterPolicyVersion)
+	assertChatUnchanged()
+	planDef.MaximumMicropoints = bailianProjectPlanMaximumMicropoints - 1
 	install(def(chat, &base), def(skill, &base), planDef)
 	assertNoPlan()
 	planDef.MaximumMicropoints++

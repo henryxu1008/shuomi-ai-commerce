@@ -69,21 +69,21 @@ func testSharedPlatformStoreRouteChoicePostgres(t *testing.T, systemOne bool) {
 	require.NoError(t, err)
 	_, err = limits.SetMonthlyLimit(ctx, orgresource.SetMemberLimitExecution{
 		UnitVersion: aicapability.AIPointMicrounitV1, OrganizationID: "org", MemberID: "member",
-		ActorID: "admin", OperationID: "shared-test-limit", Target: 100_000, ExpectedVersion: 1,
+		ActorID: "admin", OperationID: "shared-test-limit", Target: 600_000, ExpectedVersion: 1,
 	})
 	require.NoError(t, err)
 	_, err = limits.SetMonthlyLimit(ctx, orgresource.SetMemberLimitExecution{
 		UnitVersion: aicapability.AIPointMicrounitV1, OrganizationID: "other-org", MemberID: "member",
-		ActorID: "admin", OperationID: "shared-test-limit", Target: 100_000,
+		ActorID: "admin", OperationID: "shared-test-limit", Target: 600_000,
 	})
 	require.NoError(t, err)
 	require.NoError(t, resource.Omit("Reservations", "Debts").Create(&organizationResourceBucketRow{
-		QuantityUnit: resourceQuantityUnit("ai_point"), OrganizationID: "other-org", ResourceType: "ai_point", Available: 100_000,
+		QuantityUnit: resourceQuantityUnit("ai_point"), OrganizationID: "other-org", ResourceType: "ai_point", Available: 600_000,
 	}).Error)
 	setAvailable := func(points int64) {
 		require.NoError(t, resource.Model(&organizationResourceBucketRow{}).Where("organization_id = ?", "org").Update("available", points).Error)
 	}
-	setAvailable(100_000)
+	setAvailable(600_000)
 	tariff := aicapability.OfficialModelTariff{
 		UnitVersion: aicapability.AIPointMicrounitV1, PriceVersion: "test-choice-price", FXVersion: "test-fx",
 		Model: "synthetic-choice", Channel: "synthetic-platform", Currency: "CNY", CNYMicrosPerCurrencyUnit: 1_000_000,
@@ -337,6 +337,15 @@ func testSharedPlatformStoreRouteChoicePostgres(t *testing.T, systemOne bool) {
 	require.NoError(t, err)
 	observed, err := left.ReadModelInvocation(ctx, "org", first.InvocationID)
 	require.NoError(t, err)
+	require.True(t, observed.ReserveBeforeSend)
+	held, err := repo.InspectModelInvocationReservation(ctx, "org", first.InvocationID)
+	require.NoError(t, err)
+	require.Equal(t, "committed", held.State)
+	if systemOne {
+		require.EqualValues(t, 491_520, held.Quantity)
+	} else {
+		require.EqualValues(t, 65_536, held.Quantity, "costliest input partition is a cache write")
+	}
 	require.Empty(t, observed.AgentRunID)
 	require.Empty(t, observed.BusinessTaskID)
 	if systemOne {
@@ -369,6 +378,7 @@ func testSharedPlatformStoreRouteChoicePostgres(t *testing.T, systemOne bool) {
 	fact, err := right.ReadModelInvocation(ctx, "org", rejected.InvocationID)
 	require.NoError(t, err)
 	require.True(t, fact.NotSent())
+	require.NoError(t, repo.ConfirmModelInvocationNoDispatchRelease(ctx, "org", rejected.InvocationID))
 	require.EqualValues(t, 1, sends.Load())
 
 	unacknowledged := input("org", "store-choice-refusal", "fixture-alias-a")
@@ -395,7 +405,7 @@ func testSharedPlatformStoreRouteChoicePostgres(t *testing.T, systemOne bool) {
 	require.NoError(t, err)
 	require.Equal(t, expected, charged)
 
-	zero := input("org", "store-choice-zero-charge", "fixture-alias-a")
+	zero := input("org", "store-choice-held-before-other-spend", "fixture-alias-a")
 	leftRuntime.BaseTransport = sharedChoiceTestTransport(func(*http.Request) (*http.Response, error) {
 		sends.Add(1)
 		setAvailable(0)
@@ -407,7 +417,8 @@ func testSharedPlatformStoreRouteChoicePostgres(t *testing.T, systemOne bool) {
 	require.NoError(t, err)
 	charged, err = repo.ReadStoreRouteDecisionSettlement(ctx, "org", "actor", "member", zero.InvocationID, digest(zero), zeroHash)
 	require.NoError(t, err)
-	require.Zero(t, charged)
+	require.Equal(t, expected, charged, "the frozen hold survives an unrelated spend")
+	setAvailable(0)
 	balanceEmpty := input("org", "store-choice-empty-balance", "fixture-alias-a")
 	_, err = leftRuntime.GenerateStoreRouteChoice(ctx, balanceEmpty, digest(balanceEmpty), admission(balanceEmpty, policy))
 	require.ErrorIs(t, err, governed.ErrNotDispatched)
@@ -416,7 +427,7 @@ func testSharedPlatformStoreRouteChoicePostgres(t *testing.T, systemOne bool) {
 	require.False(t, exists)
 
 	unknown := input("org", "store-choice-unknown", "fixture-alias-a")
-	setAvailable(100_000)
+	setAvailable(600_000)
 	leftRuntime.BaseTransport = sharedChoiceTestTransport(func(*http.Request) (*http.Response, error) {
 		sends.Add(1)
 		return response(validAnswer, "null"), nil
@@ -430,6 +441,9 @@ func testSharedPlatformStoreRouteChoicePostgres(t *testing.T, systemOne bool) {
 	require.NoError(t, err)
 	require.Equal(t, aicapability.InvocationDispatched, missing.Outcome)
 	require.False(t, missing.UsageKnown)
+	held, err = repo.InspectModelInvocationReservation(ctx, "org", unknown.InvocationID)
+	require.NoError(t, err)
+	require.Equal(t, "reserved", held.State)
 	if systemOne {
 		require.NoError(t, native.Exec("UPDATE public.ai_invocations SET started_at=clock_timestamp()-interval '2 hours' WHERE invocation_id=?", unknown.InvocationID).Error)
 		restarted := rightRuntime
@@ -452,9 +466,9 @@ func testSharedPlatformStoreRouteChoicePostgres(t *testing.T, systemOne bool) {
 	require.NoError(t, resource.Model(&modelTextRiskHoldRow{}).Count(&holds).Error)
 	require.NoError(t, resource.Model(&organizationResourceOperationRow{}).Where("operation_type = ?", directModelSettlementOperation).Count(&actual).Error)
 	require.NoError(t, resource.Model(&organizationResourceOperationRow{}).Where("operation_type IN ?", []string{"model_point_reserve", "model_point_release", "model_point_finalize"}).Count(&legacy).Error)
-	require.Zero(t, reservations)
+	require.Equal(t, expectedReceipts+2, reservations, "one released and one unresolved call")
 	require.Zero(t, holds)
-	require.Zero(t, legacy)
+	require.Equal(t, reservations+1, legacy, "one reservation per call and one release")
 	require.Equal(t, expectedReceipts, actual)
 }
 

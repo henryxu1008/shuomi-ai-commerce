@@ -41,6 +41,10 @@ type GenerationIntent struct {
 	ConnectionID                string                        `json:",omitempty"`
 	ConfiguredMaximumReferences int                           `json:",omitempty"`
 	SettlementVersion           string                        `json:",omitempty"`
+	// Existing automatic task grants identify the supplier protocol, work
+	// queue and authority. Freeze the hold requirement at the slot, so a
+	// previously dispatched slot never acquires a second settlement path.
+	ReserveBeforeSend bool `json:",omitempty"`
 }
 
 type GenerationReservationReceipt struct {
@@ -147,7 +151,7 @@ func NewGenerationFact(intent GenerationIntent) (GenerationFact, error) {
 	if intent.PlatformTrial && (!intent.UsesPlatformGRSaiProductImage() || intent.Identity.Attempt != 1) {
 		return GenerationFact{}, ErrValidation
 	}
-	if intent.SettlementVersion != "" && (!intent.UsesDirectSettlement() || !intent.UsesPlatformGRSaiProductImage() || intent.PlatformTrial) {
+	if (intent.SettlementVersion != "" || intent.ReserveBeforeSend) && (!intent.UsesDirectSettlement() || !intent.UsesPlatformGRSaiProductImage() || intent.PlatformTrial) {
 		return GenerationFact{}, ErrValidation
 	}
 	if intent.imageQuote().UsesAbilityImage() {
@@ -220,7 +224,7 @@ func (f GenerationFact) BindReservation(receipt GenerationReservationReceipt) (G
 	if err := f.Validate(); err != nil {
 		return f, err
 	}
-	if f.Intent.UsesProviderUsage() || f.Intent.UsesDirectSettlement() || !f.matchesReceipt(receipt) {
+	if f.Intent.UsesProviderUsage() || f.Intent.IsUnreservedDirectSettlement() || !f.matchesReceipt(receipt) {
 		return f, ErrRevisionConflict
 	}
 	if f.Reservation.ReservationID != "" {
@@ -242,7 +246,7 @@ func (f GenerationFact) BeginDispatch() (GenerationFact, bool, error) {
 	if f.State != GenerationPrepared {
 		return f, false, nil
 	}
-	if f.Reservation.ReservationID == "" && !f.Intent.UsesProviderUsage() && !f.Intent.UsesDirectSettlement() {
+	if f.Reservation.ReservationID == "" && !f.Intent.UsesProviderUsage() {
 		return f, false, ErrRevisionConflict
 	}
 	f.State = GenerationDispatchStarted
@@ -448,7 +452,7 @@ func (f GenerationFact) TerminalProofDigest() string {
 	}{f.Fingerprint, f.State, f.Success})
 }
 func (f GenerationFact) matchesSettlement(r GenerationSettlementReceipt) bool {
-	if f.Intent.UsesDirectSettlement() {
+	if f.Intent.IsUnreservedDirectSettlement() {
 		return f.matchesDirectSettlement(r)
 	}
 	if r.SettlementVersion != "" || r.ActualMicropoints != 0 {
@@ -473,6 +477,12 @@ func (f GenerationFact) matchesSettlement(r GenerationSettlementReceipt) bool {
 
 func (i GenerationIntent) UsesDirectSettlement() bool {
 	return i.SettlementVersion == ImageGenerationDirectSettlementV1
+}
+
+// IsUnreservedDirectSettlement applies only to records created before
+// automatic product images adopted the ordinary reservation transaction.
+func (i GenerationIntent) IsUnreservedDirectSettlement() bool {
+	return i.UsesDirectSettlement() && !i.ReserveBeforeSend
 }
 
 func (f GenerationFact) matchesDirectSettlement(r GenerationSettlementReceipt) bool {

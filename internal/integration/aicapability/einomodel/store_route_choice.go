@@ -128,6 +128,7 @@ func (e *Executor) GenerateStoreRouteChoice(ctx context.Context, identity aicapa
 	defer writer.close()
 	var entered atomic.Bool
 	var attempted, claimed, claimUncertain bool
+	var reserveErr error
 	transport := storeRouteChoiceTransport(func(request *http.Request) (*http.Response, error) {
 		if !entered.CompareAndSwap(false, true) || !dispatchContextActive(request.Context()) {
 			return nil, ErrNotDispatched
@@ -138,8 +139,11 @@ func (e *Executor) GenerateStoreRouteChoice(ctx context.Context, identity aicapa
 			return nil, ErrNotDispatched
 		}
 		livePolicy, liveErr := current(request.Context())
-		if liveErr != nil || livePolicy != policy || !dispatchContextActive(request.Context()) ||
-			admission.BeforeSend(request.Context()) != nil || !dispatchContextActive(request.Context()) {
+		if liveErr != nil || livePolicy != policy || !dispatchContextActive(request.Context()) {
+			return nil, ErrNotDispatched
+		}
+		reserveErr = e.reserveClaimedUsage(request.Context(), fact)
+		if reserveErr != nil || admission.BeforeSend(request.Context()) != nil || !dispatchContextActive(request.Context()) {
 			return nil, ErrNotDispatched
 		}
 		if writer.reserve(request.Context(), e.Ledger, fact) != nil || !dispatchContextActive(ctx) {
@@ -156,11 +160,14 @@ func (e *Executor) GenerateStoreRouteChoice(ctx context.Context, identity aicapa
 		if claimed {
 			fact.Outcome, fact.UsageKnown, fact.FinishedAt = aicapability.InvocationFailed, true, time.Now().UTC()
 			fact.ErrorCode = "rejected_before_dispatch"
+			if reserveErr != nil {
+				fact.ErrorCode = "reservation_failed_before_dispatch"
+			}
 			if err := e.terminal(writer.ctx, fact); err != nil {
 				return empty, errors.Join(ErrOutcomeUnknown, err)
 			}
 		}
-		return empty, ErrNotDispatched
+		return empty, errors.Join(ErrNotDispatched, reserveErr)
 	}
 	if !outcome.UsageKnown {
 		return empty, ErrOutcomeUnknown
@@ -201,7 +208,7 @@ func storeRouteChoiceFact(identity aicapability.DecisionChoiceIdentity, digest s
 		ConfigurationVersion: p.RoutingPolicyVersion, CredentialReference: p.CredentialVersion, RoutingKey: p.ConnectionID,
 		PromptKey: p.OutputSchemaVersion, PromptVersion: p.PromptVersion, InputHash: digest,
 		MaximumPromptTokens: p.MaximumPromptTokens,
-		Outcome:             aicapability.InvocationDispatched, StartedAt: time.Now().UTC(), SettlementVersion: aicapability.InvocationDirectSettlementV1,
+		Outcome:             aicapability.InvocationDispatched, StartedAt: time.Now().UTC(), SettlementVersion: aicapability.InvocationDirectSettlementV1, ReserveBeforeSend: true,
 	}
 }
 

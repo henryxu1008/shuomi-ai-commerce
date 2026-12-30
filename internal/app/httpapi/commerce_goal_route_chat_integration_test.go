@@ -21,7 +21,7 @@ func TestCommerceGoalAuthorizedRouteChat(t *testing.T) {
 
 func TestCommerceGoalInsufficientPoints(t *testing.T) {
 	// The fixture's published price and 80 input + 14 output tokens cost
-	// exactly 72,424 micropoints. Only the original #1997 owner consumes it.
+	// exactly 72,424 micropoints, insufficient for a full pre-send hold.
 	testCommerceGoalChat(t, 72_424, goalNegativeFixture.insufficientPoints)
 }
 

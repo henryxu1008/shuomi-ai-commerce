@@ -273,23 +273,19 @@ func checkNativeDescriptionChat(t *testing.T, ctx context.Context, db *gorm.DB, 
 	require.Empty(t, fact.TextEstimate)
 	require.Empty(t, request.EstimatedTextApproval)
 
-	var pointOps []string
-	require.NoError(t, db.Table("saas_organization_resource_operations").Where("organization_id=? AND operation_type LIKE 'model_point_%'", owner.OrganizationID).
-		Pluck("operation_type", &pointOps).Error)
+	settled := snapshotOwnedChannelPointLedger(t, db)
+	require.True(t, fact.ReserveBeforeSend)
 	var holds int64
 	require.NoError(t, db.Table("saas_model_text_risk_holds").Where("organization_id=?", owner.OrganizationID).Count(&holds).Error)
 	require.Zero(t, holds)
-	settled := snapshotOwnedChannelPointLedger(t, db)
-	require.Equal(t, "[]", settled["saas_organization_resource_reservations"])
 	if scenario == "unknown" {
 		require.Equal(t, "EXECUTION_OUTCOME_UNKNOWN", current.Task.Reason)
 		require.Equal(t, aicapability.InvocationDispatched, fact.Outcome)
 		require.False(t, current.Task.CanResume)
 		require.False(t, current.Task.CanReview)
-		require.Empty(t, pointOps)
-		require.Equal(t, baseline, settled)
+		requireNativePendingLedger(t, db, owner.OrganizationID, 0, fact.InvocationID, baseline)
 	} else {
-		require.Equal(t, []string{"model_point_actual_finalize"}, pointOps)
+		requireNativePointLedger(t, db, owner.OrganizationID, 1, "")
 		require.EqualValues(t, 30, fact.TotalTokens)
 		require.True(t, current.Task.UsageReceipts[0].SettlementConfirmed)
 		require.NotNil(t, fact.BillableUsage)

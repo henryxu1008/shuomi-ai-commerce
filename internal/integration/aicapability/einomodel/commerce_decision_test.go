@@ -46,6 +46,7 @@ func (l *commerceDirectLedger) ClaimCommerceGoalInvocation(ctx context.Context, 
 func (l *commerceDirectLedger) CheckCommerceGoalSpend(_ context.Context, f ai.InvocationRecord) error {
 	require.True(l.test, l.claimed)
 	require.Equal(l.test, ai.InvocationDirectSettlementV1, f.SettlementVersion)
+	require.True(l.test, l.reserved)
 	l.checks++
 	if l.scenario == "member-limit" {
 		return ai.NewError(ai.ErrorMemberPointLimit, "read_member", nil)
@@ -55,17 +56,25 @@ func (l *commerceDirectLedger) CheckCommerceGoalSpend(_ context.Context, f ai.In
 	}
 	return nil
 }
-func (l *commerceDirectLedger) ReserveAIInvocationUsage(context.Context, string, string, string, int64, time.Time) error {
-	panic("commerce cannot reserve customer money")
-}
-func (l *commerceDirectLedger) ReleaseAIInvocationUsage(context.Context, string, string) error {
-	panic("commerce cannot release customer money")
+func (l *commerceDirectLedger) ReserveAIInvocationUsage(ctx context.Context, org, member, id string, tokens int64, at time.Time) error {
+	require.True(l.test, l.claimed)
+	require.False(l.test, l.reserved)
+	require.NotEmpty(l.test, l.records)
+	f := l.records[len(l.records)-1]
+	require.True(l.test, f.ReserveBeforeSend)
+	require.Equal(l.test, f.MaximumPromptTokens+f.MaximumCompletionTokens, tokens)
+	require.Equal(l.test, f.StartedAt, at)
+	require.Equal(l.test, []string{f.TenantID, f.MemberID, f.InvocationID}, []string{org, member, id})
+	if l.scenario == "no-reservation" {
+		return ai.NewError(ai.ErrorOrganizationPointBalance, "reserve", nil)
+	}
+	return l.recordingLedger.ReserveAIInvocationUsage(ctx, org, member, id, tokens, at)
 }
 
 // Exercise the same Responses SDK + guard + single claim for two unrelated
 // model IDs. The injected final transport can dial only this loopback server.
 func TestCommerceDecisionResponsesRound(t *testing.T) {
-	for _, tc := range []struct{ name, model string }{{"first", "future-model"}, {"second", "other-model"}, {"owned", "future-model"}, {"before-key", "future-model"}, {"missing-grant-claim", "future-model"}, {"owned-missing-grant-claim", "future-model"}, {"tampered-grant", "future-model"}, {"copy-grant", "future-model"}, {"changed-proof", "future-model"}, {"overrun", "future-model"}, {"owned-overrun", "future-model"}, {"no-direct-owner", "future-model"}, {"no-funds", "future-model"}, {"member-limit", "future-model"}, {"task-cap", "future-model"}, {"invalid", "future-model"}, {"extra-native-call", "future-model"}, {"unknown", "future-model"}, {"revoked", "future-model"}, {"unqualified", "third-model"}} {
+	for _, tc := range []struct{ name, model string }{{"first", "future-model"}, {"second", "other-model"}, {"owned", "future-model"}, {"before-key", "future-model"}, {"missing-grant-claim", "future-model"}, {"owned-missing-grant-claim", "future-model"}, {"tampered-grant", "future-model"}, {"copy-grant", "future-model"}, {"changed-proof", "future-model"}, {"overrun", "future-model"}, {"owned-overrun", "future-model"}, {"no-direct-owner", "future-model"}, {"no-reservation", "future-model"}, {"no-funds", "future-model"}, {"member-limit", "future-model"}, {"task-cap", "future-model"}, {"invalid", "future-model"}, {"extra-native-call", "future-model"}, {"unknown", "future-model"}, {"revoked", "future-model"}, {"unqualified", "third-model"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			resolver, live, reader := paidOpenAIFixture(t)
 			p := &live.policy.Profile
@@ -230,6 +239,15 @@ func TestCommerceDecisionResponsesRound(t *testing.T) {
 					require.Equal(t, ai.ErrorBudgetExceeded, ai.CategoryOf(e))
 				}
 				return
+			case "no-reservation":
+				require.ErrorIs(t, e, ErrNotDispatched)
+				require.Equal(t, ai.ErrorOrganizationPointBalance, ai.CategoryOf(e))
+				require.Zero(t, sends.Load())
+				require.Zero(t, ledger.checks)
+				require.Len(t, ledger.records, 2)
+				require.True(t, ledger.records[1].NotSent())
+				require.Equal(t, "reservation_failed_before_dispatch", ledger.records[1].ErrorCode)
+				return
 			case "no-funds", "member-limit":
 				require.ErrorIs(t, e, ErrNotDispatched)
 				require.True(t, ledger.claimed)
@@ -252,7 +270,7 @@ func TestCommerceDecisionResponsesRound(t *testing.T) {
 				_, again := one()
 				require.ErrorIs(t, again, ErrOutcomeUnknown)
 				require.EqualValues(t, 1, sends.Load())
-				require.False(t, ledger.reserved)
+				require.True(t, ledger.reserved)
 				require.Equal(t, 1, ledger.checks)
 			default:
 				if strings.HasSuffix(tc.name, "overrun") {

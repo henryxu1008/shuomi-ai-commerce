@@ -263,16 +263,10 @@ func testDualTenantTitleDefault(t *testing.T, ctx context.Context, f *acquisitio
 		require.NoError(t, f.owner.Table("ai_invocations").Where("tenant_id=? AND invocation_id=?", owner.OrganizationID, receipt.InvocationID).
 			Select("shared_dispatch_account").Scan(&payer).Error)
 		require.Equal(t, payerA.Account, payer)
-		var operations []string
-		require.NoError(t, f.owner.Table("saas_organization_resource_operations").
-			Where("organization_id=? AND operation_type LIKE 'model_point_%'", owner.OrganizationID).
-			Pluck("operation_type", &operations).Error)
-		require.Equal(t, []string{"model_point_actual_finalize"}, operations)
-		var debit, reservations int64
+		requireNativePointLedger(t, f.owner, owner.OrganizationID, 1, "")
+		var debit int64
 		require.NoError(t, f.owner.Raw("SELECT consumed FROM saas_organization_resource_buckets WHERE organization_id=? AND resource_type='ai_point'", owner.OrganizationID).Scan(&debit).Error)
-		require.NoError(t, f.owner.Table("saas_organization_resource_reservations").Where("organization_id=?", owner.OrganizationID).Count(&reservations).Error)
 		require.Equal(t, expectedDebit, debit)
-		require.Zero(t, reservations)
 		t.Logf("%s own Task/Run settled %d synthetic micropoints from %d tokens", owner.OrganizationID, debit, tokens)
 		return taskPath
 	}
@@ -337,12 +331,13 @@ func testDualTenantTitleDefault(t *testing.T, ctx context.Context, f *acquisitio
 	}
 	// The UNKNOWN case needs the original Catalog version for a new title.
 	probeDualTenantTitleUnknown(t, ctx, f.owner, app, server, bindingB, chatB, dualTitleRequest(t, bindingB, dualTenantTitleUnknownMessage), calls, 3)
+	afterUnknown := snapshotOrganizationResourceLedger(t, f.owner, "B")
 	beforeReview := secrets.reads.Load()
 	checkReview(ownerA, taskA, bindingA, "Synthetic Product A")
 	checkReview(ownerB, taskB, bindingB, "Synthetic Product B")
 	require.Equal(t, beforeReview, secrets.reads.Load())
 	require.Equal(t, afterA, snapshotOrganizationResourceLedger(t, f.owner, "A"))
-	require.Equal(t, afterB, snapshotOrganizationResourceLedger(t, f.owner, "B"))
+	require.Equal(t, afterUnknown, snapshotOrganizationResourceLedger(t, f.owner, "B"))
 	require.EqualValues(t, 3, calls.Load())
 	require.Zero(t, plannerCalls.Load())
 }
@@ -380,6 +375,7 @@ func probeDualTenantTitleUnknown(t *testing.T, ctx context.Context, db *gorm.DB,
 	require.NoError(t, err)
 	require.Equal(t, aicapability.InvocationDispatched, fact.Outcome)
 	require.False(t, fact.UsageKnown)
+	after := requireNativePendingLedger(t, db, owner.OrganizationID, 1, fact.InvocationID, before)
 	require.Contains(t, string(call("POST", path, key, "")), task.ID)
 	require.Contains(t, string(call("GET", workbenchTaskBase+"/"+task.ID, "", "")), task.ID)
 	recorder, err := aistore.NewStartupInvocationRecorder(ctx, db)
@@ -388,6 +384,6 @@ func probeDualTenantTitleUnknown(t *testing.T, ctx context.Context, db *gorm.DB,
 	require.NoError(t, err)
 	require.Equal(t, []aicapability.InvocationRecord{fact}, originals)
 	require.Equal(t, expectedSends, calls.Load())
-	require.Equal(t, before, snapshotOrganizationResourceLedger(t, db, owner.OrganizationID))
+	require.Equal(t, after, snapshotOrganizationResourceLedger(t, db, owner.OrganizationID))
 	t.Log("first tenant: missing usage stayed UNKNOWN; same key and reopened receipt did not resend or debit")
 }

@@ -57,12 +57,13 @@ func TestBailianSystemOneChoiceUsesRegisteredTransport(t *testing.T) {
 		name              string
 		dnsAddress        string
 		status            int
-		stop              bool
+		stop, short       bool
 		writerUnavailable bool
 		resolves, dials   int32
 		requests          int32
 		err               error
 	}{
+		{name: "hold fails before DNS", short: true, err: ErrNotDispatched},
 		{name: "original gate refuses before DNS", dnsAddress: publicAddress, status: http.StatusOK, stop: true, err: ErrNotDispatched},
 		{name: "no terminal connection after claim", dnsAddress: publicAddress, status: http.StatusOK, writerUnavailable: true, err: ErrNotDispatched},
 		{name: "sends once and records trusted usage", dnsAddress: publicAddress, status: http.StatusOK, resolves: 1, dials: 1, requests: 1},
@@ -109,6 +110,9 @@ func TestBailianSystemOneChoiceUsesRegisteredTransport(t *testing.T) {
 			})
 
 			ledger := &systemOneTransportLedger{stop: test.stop, writerUnavailable: test.writerUnavailable}
+			if test.short {
+				ledger.reserveErr = aicapability.NewError(aicapability.ErrorMemberPointLimit, "reserve", nil)
+			}
 			executor := Executor{Ledger: ledger, Admission: NewBoundedAdmission(), BaseTransport: transport}
 			answer, err := executor.GenerateStoreRouteChoice(t.Context(), identity, hash, StoreRouteChoiceAdmission{
 				Resolve: func(context.Context) (QualifiedRoute, aicapability.SharedPlatformSendPolicy, error) {
@@ -131,7 +135,15 @@ func TestBailianSystemOneChoiceUsesRegisteredTransport(t *testing.T) {
 			require.Equal(t, identity.InvocationID, ledger.fact.InvocationID)
 			require.Equal(t, hash, ledger.fact.InputHash)
 			require.False(t, ledger.claimed, "the ordinary invocation claim must stay unused")
-			require.False(t, ledger.reserved)
+			require.Equal(t, !test.stop && !test.short, ledger.reserved)
+			require.True(t, ledger.fact.ReserveBeforeSend)
+			if test.short {
+				require.ErrorIs(t, err, ledger.reserveErr)
+				require.Len(t, ledger.records, 1)
+				require.Equal(t, "reservation_failed_before_dispatch", ledger.records[0].ErrorCode)
+				require.True(t, ledger.records[0].NotSent())
+				return
+			}
 			if test.writerUnavailable {
 				require.Len(t, ledger.records, 1)
 				require.True(t, ledger.records[0].NotSent())

@@ -1439,6 +1439,12 @@ func nativeBailianTitleFixtureTransport(t *testing.T, db *gorm.DB, calls *atomic
 			answer = `{"Candidate":{"Changes":[{"Field":"title","Value":"Synthetic Product A","EvidenceIDs":["981645030355"]}]}}`
 		}
 		const function = `{"type":"function_call","id":"fc_native_title","status":"completed","call_id":"call_native_title_source","name":"inspect_product_source","arguments":"{}"}`
+		if diagnose {
+			var held int64
+			require.NoError(t, db.Table("saas_organization_resource_reservations").
+				Where("organization_id = 'B' AND state = 'reserved' AND quantity > 0 AND settlement_operation_id IS NULL").Count(&held).Error)
+			require.EqualValues(t, 1, held, "reserve this round before transport")
+		}
 		if diagnose && n == 1 {
 			require.Contains(t, string(wire["tools"]), "inspect_product_source")
 			require.NotContains(t, wire, "text")

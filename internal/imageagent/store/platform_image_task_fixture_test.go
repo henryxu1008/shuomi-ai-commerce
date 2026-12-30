@@ -109,6 +109,8 @@ func settleBailianForOriginalImageTask(t *testing.T, commercial *gorm.DB, id ima
 	response := fmt.Sprintf(`{"id":"offline-bailian-vision-original","object":"chat.completion","model":"qwen3.8-flash","choices":[{"index":0,"message":{"role":"assistant","content":%s},"finish_reason":"stop"}],"usage":{"prompt_tokens":3513,"total_tokens":4773,"completion_tokens":1260,"prompt_tokens_details":{"cached_tokens":0,"image_tokens":2178,"text_tokens":1335},"completion_tokens_details":{"text_tokens":1260}}}`, content)
 	quote, err := aicapability.QuoteText(in)
 	require.NoError(t, err)
+	require.Positive(t, quote.MaximumCostMicros)
+	require.Positive(t, quote.EffectiveBudget.MaximumMicropoints)
 	var sends int
 	exec := governed.Executor{Ledger: recorder, Admission: governed.NewBoundedAdmission(),
 		Authorize:                    func(context.Context, aicapability.TextInputIdentity) error { return nil },

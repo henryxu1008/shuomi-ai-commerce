@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"math/big"
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
@@ -85,7 +86,7 @@ func (c *SharedCatalog) DecisionFromText(org string, op ai.Operation, q d.ModelQ
 		if prior.MaximumCostMicros > 0 {
 			limits.MaximumCostMicros = min(prior.MaximumCostMicros, limits.MaximumCostMicros)
 		}
-		points, reason := decisionReservation(p, limits)
+		points, reason := fixedTextReservation(p, limits)
 		if reason != "" {
 			q.Reason = reason
 			return q
@@ -120,10 +121,10 @@ func (c *SharedCatalog) DecisionFromText(org string, op ai.Operation, q d.ModelQ
 		Text: &p, TextProfiles: map[string]ai.ModelProfile{string(op): p}, TextPurposeSpendLimits: map[string]ai.TextPurposeSpendLimits{string(op): limits}}
 }
 
-// Both decision stages must fit their full envelope, even for models
+// Fixed price checks must fit the full envelope, even for models
 // that support a smaller dynamic quote in other operations. A configured
 // point ceiling can only restrict the reservation, never set its amount.
-func decisionReservation(p ai.ModelProfile, limits ai.TextPurposeSpendLimits) (int64, string) {
+func fixedTextReservation(p ai.ModelProfile, limits ai.TextPurposeSpendLimits) (int64, string) {
 	cost, err := p.MaximumCost()
 	if err != nil || cost <= 0 || cost > limits.MaximumCostMicros {
 		return 0, "COST_BOUND_MISSING"
@@ -138,15 +139,42 @@ func decisionReservation(p ai.ModelProfile, limits ai.TextPurposeSpendLimits) (i
 	return points, ""
 }
 
+// Dynamic consumers may legitimately have capacity above one task's
+// budget. Convert the original money limit down and keep the narrower
+// full-price bound. The actual quote is still rounded up at reservation.
+func dynamicPointCeiling(p ai.ModelProfile, cost, full int64) int64 {
+	t := p.OfficialTariff
+	fx := t.CNYMicrosPerCurrencyUnit
+	if p.Currency == "CNY" {
+		fx = 1_000_000
+	} else if p.Currency != t.Currency {
+		return 0
+	}
+	if cost <= 0 || full <= 0 || fx <= 0 {
+		return 0
+	}
+	// One retail micropoint is 10^-8 CNY. Both inputs use millionths.
+	ceiling := new(big.Int).Mul(big.NewInt(cost), big.NewInt(fx))
+	ceiling.Quo(ceiling, big.NewInt(10_000))
+	if !ceiling.IsInt64() {
+		return full
+	}
+	return min(full, ceiling.Int64())
+}
+
 // Direct definitions may quote a retail reference independently of channel
 // cost. Without a separate retail ceiling, both must fit the amount limit.
 // This copy is only for the comparison. It never changes the frozen profile.
-func directDecisionReferenceFits(p ai.ModelProfile, ceiling int64) bool {
+func directReferenceFits(p ai.ModelProfile, ceiling int64) bool {
 	t := p.OfficialTariff
 	if p.Currency == t.Currency {
 		p.InputMicrosPerMillion, p.OutputMicrosPerMillion = t.Rates.InputText, t.Rates.OutputText
 	} else if p.Currency == "CNY" && t.Currency == "USD" {
-		in, out, err := t.ReferenceCNYTextRates()
+		rates := t.NativeCNYTextRates
+		if t.IsReferenceEstimate() {
+			rates = t.ReferenceCNYTextRates
+		}
+		in, out, err := rates()
 		if err != nil {
 			return false
 		}

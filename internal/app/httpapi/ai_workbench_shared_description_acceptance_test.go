@@ -441,20 +441,16 @@ func exerciseSharedDescriptionFixture(t *testing.T, ctx context.Context, f *acqu
 			facts, err := recorder.ReadProductContentRunInvocations(ctx, owner.OrganizationID, owner.ActorID, fact.MemberID, stored.ID, run.State.RunID)
 			require.NoError(t, err)
 			require.Equal(t, []aicapability.InvocationRecord{fact}, facts)
-			require.Equal(t, before, after)
+			require.Equal(t, after, requireNativePendingLedger(t, f.owner, owner.OrganizationID, 1, fact.InvocationID, before))
 			t.Logf("%s missing usage retained original UNKNOWN and did not resend or debit", owner.OrganizationID)
 			continue
 		}
 		require.True(t, receipt.UsageKnown && receipt.SettlementConfirmed)
 		require.EqualValues(t, product.inputTokens+product.outputTokens, receipt.Tokens)
-		var debit, reservations int64
+		var debit int64
 		require.NoError(t, f.owner.Raw("SELECT consumed FROM saas_organization_resource_buckets WHERE organization_id=? AND resource_type='ai_point'", owner.OrganizationID).Scan(&debit).Error)
 		require.Equal(t, product.debit, debit)
-		require.NoError(t, f.owner.Table("saas_organization_resource_reservations").Where("organization_id=?", owner.OrganizationID).Count(&reservations).Error)
-		require.Zero(t, reservations)
-		var operations []string
-		require.NoError(t, f.owner.Table("saas_organization_resource_operations").Where("organization_id=? AND operation_type LIKE 'model_point_%'", owner.OrganizationID).Pluck("operation_type", &operations).Error)
-		require.Equal(t, []string{"model_point_actual_finalize"}, operations)
+		requireNativePointLedger(t, f.owner, owner.OrganizationID, 1, "")
 		if index == 0 {
 			// Revoke only A's description grant after the real payer claim and
 			// before the final send. B confirms its own grant later.
@@ -484,6 +480,7 @@ func exerciseSharedDescriptionFixture(t *testing.T, ctx context.Context, f *acqu
 			require.NoError(t, err)
 			require.Equal(t, blocked.Task.ID, blockedFact.BusinessTaskID)
 			require.True(t, blockedFact.NotSent())
+			after = requireNativeClaimRejected(t, f.owner, owner.OrganizationID, after)
 			require.Greater(t, readsAtWithdrawal.Load(), reads)
 			require.Equal(t, readsAtWithdrawal.Load(), credentials.reads.Load())
 			require.EqualValues(t, index+1, calls.Load())

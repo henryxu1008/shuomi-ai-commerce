@@ -26,7 +26,7 @@ func TestOwnIntakeMiniSharedBudget(t *testing.T) {
 		{"input rate rounds upward", 8_000_001, 750_000, 6_000_000, 36_000_005, 30_000_000, "COST_BOUND_MISSING", 0, 0},
 		{"output rate rounds upward", 8_000_001, 750_000, 6_000_001, 36_000_004, 30_000_000, "COST_BOUND_MISSING", 0, 0},
 		{"absolute cost despite higher general budget", 8_000_000, 812_500, 6_500_001, 36_000_000, 30_000_000, "COST_BOUND_MISSING", 0, 0},
-		{"missing point limit", 8_000_000, 750_000, 6_000_000, 36_000_000, 0, "POINT_BUDGET_MISSING", 0, 0},
+		{"missing point limit", 8_000_000, 750_000, 6_000_000, 36_000_000, 0, "", 288_000, 28_800_000},
 		{"point limit above absolute ceiling", 8_000_000, 750_000, 6_000_000, 36_000_000, 30_000_001, "POINT_BUDGET_EXCEEDED", 0, 0},
 		{"points exceed narrower limit", 8_000_000, 750_000, 6_000_000, 36_000_000, 28_799_999, "POINT_BUDGET_EXCEEDED", 0, 0},
 	} {

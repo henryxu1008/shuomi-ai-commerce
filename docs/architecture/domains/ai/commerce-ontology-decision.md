@@ -1,5 +1,7 @@
 # 商品业务本体与决策模型：现行架构
 
+> 新业务派发适用[平台业务预留合同](../../unified-base-prepaid-resources.md)及[费用上限规则](../../domains/ai/platform-model-channels.md)（#2552）。涉及原直扣及独立用途点限必填的条款仅用于追溯，其他权限和历史结算约束继续有效。
+
 本文记录硕米已采用的职责分工和 Choice 首片的边界。不授予新的执行权限，也不替代 [#1987](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1987) 的交付、上线和真实试用验收。
 
 ## 1. 从用户目标到业务动作

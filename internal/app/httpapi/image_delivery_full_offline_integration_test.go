@@ -1030,8 +1030,8 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 	if !ready {
 		fact, factErr := ledger.ReadModelInvocation(ctx, organization, aiworkbench.ImagePlanningInvocationID(task.ID))
 		_, receiptErr := store.ReadImagePlanningReceipt(ctx, task)
-		t.Fatalf("run=%s vision=%d sends=%d lookups=%d invocation=%s/%s (%v) receipt=%v task=%s",
-			last, fixture.vision.Load(), fixture.sends.Load(), fixture.lookups.Load(), fact.Outcome, fact.ErrorCategory, factErr, receiptErr,
+		t.Fatalf("run=%s vision=%d sends=%d lookups=%d invocation=%s/%s/%s (%v) receipt=%v task=%s",
+			last, fixture.vision.Load(), fixture.sends.Load(), fixture.lookups.Load(), fact.Outcome, fact.ErrorCategory, fact.ErrorCode, factErr, receiptErr,
 			request(http.MethodGet, "/tasks/"+task.ID, deliveryRequestBody{}).Body.String())
 	}
 	// The accepted GRSai request must recover after its selected publication
@@ -1088,7 +1088,10 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 	require.EqualValues(t, 621240, visionCharge)
 	require.True(t, generationFact.Intent.UsesDirectSettlement())
 	require.Equal(t, "committed", generationFact.Settlement.State)
-	require.EqualValues(t, 13_000_000, generationFact.Settlement.ActualMicropoints)
+	require.True(t, visionFact.ReserveBeforeSend)
+	require.True(t, generationFact.Intent.ReserveBeforeSend)
+	require.NotEmpty(t, generationFact.Settlement.ReservationID)
+	require.EqualValues(t, 13_000_000, generationFact.Settlement.ReservedMicropoints)
 	require.EqualValues(t, 13_000_000, generationFact.Settlement.Points)
 	require.Equal(t, int32(1), fixture.vision.Load())
 	require.Equal(t, int32(1), fixture.workerVision.Load(), "vision must execute as an activity of the image worker")
@@ -1145,6 +1148,9 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 		continued := readView(request(http.MethodPost, "/tasks/"+unknown.TaskID+"/advance", deliveryRequestBody{}))
 		require.NotEmpty(t, continued.Progress)
 		require.EqualValues(t, 2, fixture.vision.Load(), "the unknown call may send once")
+		var holds int64
+		require.NoError(t, db.Raw("SELECT count(*) FROM saas_organization_resource_reservations WHERE organization_id=? AND owner_attempt_id=? AND state='reserved'", organization, aiworkbench.ImagePlanningInvocationID(unknown.TaskID)).Scan(&holds).Error)
+		require.EqualValues(t, 1, holds)
 		require.EqualValues(t, 1, fixture.sends.Load())
 		assertOfflineImageDebits(t, db, organization, 2, total)
 	})
@@ -1376,15 +1382,11 @@ func reviewOfflineImageDelivery(t *testing.T, taskID string, view imageDeliveryT
 
 func assertOfflineImageDebits(t *testing.T, db *gorm.DB, organization string, debitCount, total int64) {
 	t.Helper()
-	for _, query := range []string{
-		"SELECT count(*) FROM saas_organization_resource_reservations",
-		"SELECT count(*) FROM saas_organization_resource_events WHERE reserved_delta<>0 OR reservation_id IS NOT NULL",
-		"SELECT count(*) FROM saas_organization_resource_operations WHERE operation_type LIKE '%reserve%' OR operation_type LIKE '%release%'",
-	} {
-		var count int64
-		require.NoError(t, db.Raw(query).Scan(&count).Error)
-		require.Zero(t, count)
-	}
+	var unreserved, committed int64
+	require.NoError(t, db.Raw("SELECT count(*) FROM saas_organization_resource_events WHERE organization_id=? AND consumed_delta>0 AND (reservation_id IS NULL OR reserved_delta>=0)", organization).Scan(&unreserved).Error)
+	require.Zero(t, unreserved)
+	require.NoError(t, db.Raw("SELECT count(*) FROM saas_organization_resource_reservations WHERE organization_id=? AND state='committed'", organization).Scan(&committed).Error)
+	require.Equal(t, debitCount, committed)
 	var debits, consumed int64
 	require.NoError(t, db.Raw("SELECT count(*),COALESCE(sum(consumed_delta),0) FROM saas_organization_resource_events WHERE organization_id=? AND consumed_delta>0", organization).Row().Scan(&debits, &consumed))
 	require.Equal(t, debitCount, debits)

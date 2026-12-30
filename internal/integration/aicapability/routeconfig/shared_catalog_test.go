@@ -180,12 +180,28 @@ func TestSharedTextAdmissionRequiresAnImplementedOfficialUsageMapper(t *testing.
 			shared := &SharedCatalog{Catalog: catalog, Credentials: metadata, Prices: &d.PlatformPricesService{Repository: metadata, Now: func() time.Time { return now }}, Now: func() time.Time { return now }}
 			q, err := shared.QualifyModel(context.Background(), "org", d.ModelCategoryText, ref)
 			require.NoError(t, err)
-			require.Equal(t, tc.ready, q.Ready, q.Reason)
 			if !tc.ready {
+				require.False(t, q.Ready)
 				require.Equal(t, "METERING_MAPPING_NOT_ADMITTED", q.Reason)
-			} else {
-				require.Equal(t, q.Price, q.TextProfiles[string(aicapability.OperationProductAgentDecision)].OfficialTariff)
+				return
 			}
+			// The channel cost fits, but the 200-micro retail reference
+			// must fit the original amount when no point cap was supplied.
+			require.False(t, q.Ready)
+			require.Equal(t, "COST_BOUND_MISSING", q.Reason)
+			op := string(aicapability.OperationProductAgentDecision)
+			row := catalog.definitions[d.Scope{OrganizationID: "org", Capability: op}]
+			binding := row[ref.ID]
+			binding.MaximumCostMicros = 200
+			row[ref.ID] = binding
+			q, err = shared.QualifyModel(context.Background(), "org", d.ModelCategoryText, ref)
+			require.NoError(t, err)
+			require.True(t, q.Ready, q.Reason)
+			require.Equal(t, q.Price, q.TextProfiles[op].OfficialTariff)
+			require.Zero(t, q.TextPurposeSpendLimits[op], "a fixed quote must not be granted a dynamic budget")
+			points, err := q.Price.ReserveTextMicropoints(p.MaximumPromptTokens, p.MaximumCompletionTokens)
+			require.NoError(t, err)
+			require.EqualValues(t, 20_000, points)
 		})
 	}
 }
@@ -196,7 +212,7 @@ func TestChatAndContentUseOneEnterpriseTextBindingAndPrice(t *testing.T) {
 	p := aicapability.ModelProfile{ClientName: ref.ID, ProviderID: "synthetic", AdapterKind: "openai-compatible", ModelID: "synthetic-mini", EndpointIdentityDigest: "synthetic-endpoint", CredentialVersion: "credential", RoutingPolicyVersion: "admission", AdapterPolicyVersion: "adapter", PromptVersion: "prompt", OutputSchemaVersion: "schema", UsageMappingVersion: "cost-usage", CostPricingVersion: "channel-cost", Currency: "CNY", InputMicrosPerMillion: 1, OutputMicrosPerMillion: 1, MaximumPromptTokens: 100, MaximumCompletionTokens: 100, MaximumInputBytes: 1024, MaximumOutputBytes: 1024, DeadlineBound: time.Second}
 	var defs []Definition
 	for _, op := range []aicapability.Operation{aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationProductContentDecision} {
-		defs = append(defs, Definition{Manufacturer: "openai", Region: "global", ServiceType: "standard-sync", Channel: "synthetic-channel", PriceID: "synthetic-price", ReferenceVersion: ref.Version, BoundEvidenceVersion: "synthetic-bound", Scope: d.Scope{OrganizationID: "org", Capability: string(op)}, Text: &governed.RoutePolicy{Profile: p, AdmittedCredentialVersion: "credential", AdmittedEndpointIdentityDigest: p.EndpointIdentityDigest}, MaximumCostMicros: 100})
+		defs = append(defs, Definition{Manufacturer: "openai", Region: "global", ServiceType: "standard-sync", Channel: "synthetic-channel", PriceID: "synthetic-price", ReferenceVersion: ref.Version, BoundEvidenceVersion: "synthetic-bound", Scope: d.Scope{OrganizationID: "org", Capability: string(op)}, Text: &governed.RoutePolicy{Profile: p, AdmittedCredentialVersion: "credential", AdmittedEndpointIdentityDigest: p.EndpointIdentityDigest}, MaximumCostMicros: 200})
 	}
 	catalog, err := NewCatalog(defs)
 	require.NoError(t, err)
@@ -214,6 +230,27 @@ func TestChatAndContentUseOneEnterpriseTextBindingAndPrice(t *testing.T) {
 	require.Equal(t, plan.OfficialTariff, content.OfficialTariff)
 	require.Equal(t, plan.ConnectionID, content.ConnectionID)
 	require.Equal(t, plan.CredentialVersion, content.CredentialVersion)
+	t.Run("fixed native content keeps its signed route", func(t *testing.T) {
+		op := string(aicapability.OperationProductContentDecision)
+		require.Zero(t, q.TextPurposeSpendLimits[op])
+		row := catalog.definitions[d.Scope{OrganizationID: "org", Capability: op}]
+		fixed := row[ref.ID]
+		defer func() { row[ref.ID] = fixed }()
+		configured := fixed
+		configured.MaximumMicropoints = 20_000
+		row[ref.ID] = configured
+		approved, err := shared.QualifyModel(t.Context(), "org", d.ModelCategoryText, ref)
+		require.NoError(t, err)
+		require.True(t, approved.Ready, approved.Reason)
+		require.Zero(t, approved.TextPurposeSpendLimits[op])
+		require.Equal(t, content, approved.TextProfiles[op])
+		configured.MaximumMicropoints--
+		row[ref.ID] = configured
+		rejected, err := shared.QualifyModel(t.Context(), "org", d.ModelCategoryText, ref)
+		require.NoError(t, err)
+		require.False(t, rejected.Ready)
+		require.Equal(t, "POINT_BUDGET_EXCEEDED", rejected.Reason)
+	})
 	t.Run("independent title", func(t *testing.T) {
 		title := defs[0]
 		tp := *title.Text
@@ -228,7 +265,7 @@ func TestChatAndContentUseOneEnterpriseTextBindingAndPrice(t *testing.T) {
 		require.NoError(t, err)
 		bindTestChannel(c.Catalog, &metadata.credential)
 		c.ExplicitTitleOrganizations = []string{"org"}
-		c.TitleCurrency, c.TitleMaximumTokens, c.TitleMaximumCostMicros = "CNY", 200, 100
+		c.TitleCurrency, c.TitleMaximumTokens, c.TitleMaximumCostMicros = "CNY", 200, 200
 		c.PurposeEnabled = func(org string, op aicapability.Operation) bool { return org == "org" }
 		same, err := c.QualifyModel(t.Context(), "org", d.ModelCategoryText, ref)
 		require.NoError(t, err)

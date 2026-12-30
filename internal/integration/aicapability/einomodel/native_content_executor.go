@@ -143,9 +143,10 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 	writer := terminalWriter{ctx: ctx}
 	defer writer.close()
 	claimed := false
+	var reserveErr error
 	finalGate := func(ctx context.Context, hash string) error {
 		fact = aicapability.InvocationRecord{
-			SettlementVersion: aicapability.InvocationDirectSettlementV1, BillingMode: p.BillingMode,
+			SettlementVersion: aicapability.InvocationDirectSettlementV1, ReserveBeforeSend: true, BillingMode: p.BillingMode,
 			InvocationID: input.InvocationID, AgentRunID: input.AgentRunID, BusinessTaskID: input.BusinessTaskID,
 			TenantID: input.OrganizationID, UserID: input.ActorID, MemberID: input.MemberID,
 			Capability: capabilityFor(input.Operation), Operation: input.Operation, ProviderID: p.ProviderID, ModelID: p.ModelID,
@@ -179,6 +180,10 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 		if err != nil || live != policy {
 			return errors.Join(ErrNotDispatched, err)
 		}
+		reserveErr = e.reserveClaimedUsage(ctx, fact)
+		if reserveErr != nil {
+			return errors.Join(ErrNotDispatched, reserveErr)
+		}
 		if err := admission.BeforeSend(ctx); err != nil {
 			return err
 		}
@@ -208,6 +213,9 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 	if !usage.Known {
 		if errors.Is(err, ErrNotDispatched) && !errors.Is(err, ErrOutcomeUnknown) {
 			fact.Outcome, fact.ErrorCode = aicapability.InvocationFailed, "rejected_before_dispatch"
+			if reserveErr != nil {
+				fact.ErrorCode = "reservation_failed_before_dispatch"
+			}
 			fact.FinishedAt, fact.UsageKnown = time.Now().UTC(), true
 			if recordErr := e.terminal(writer.ctx, fact); recordErr != nil {
 				return nil, errors.Join(ErrOutcomeUnknown, recordErr)

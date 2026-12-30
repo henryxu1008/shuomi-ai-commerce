@@ -48,7 +48,7 @@ func (r *GormImageGenerationRepository) ReserveImageGeneration(ctx context.Conte
 	if err != nil {
 		return imageagent.GenerationReservationReceipt{}, err
 	}
-	if fact.Intent.UsesDirectSettlement() {
+	if fact.Intent.IsUnreservedDirectSettlement() {
 		return imageagent.GenerationReservationReceipt{}, orgresource.ErrInvalidOwnerProof
 	}
 	if err = r.authorizer.AuthorizeImageGeneration(ctx, fact.Intent); err != nil {
@@ -151,7 +151,7 @@ func (r *GormImageGenerationRepository) FinalizeImageGeneration(ctx context.Cont
 			return imageagent.GenerationSettlementReceipt{}, orgresource.ErrOwnerNotTerminal
 		}
 	}
-	if fact.Intent.UsesDirectSettlement() {
+	if fact.Intent.IsUnreservedDirectSettlement() {
 		return r.finalizeDirectImageGeneration(ctx, fact, actual)
 	}
 	proof := fact.TerminalProofDigest()

@@ -7,6 +7,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"gorm.io/gorm"
 )
 
 type ModelInvocationReservation struct {
@@ -30,31 +31,40 @@ func (r *GormModelInvocationRepository) InspectModelInvocationReservation(ctx co
 	if err != nil {
 		return ModelInvocationReservation{}, err
 	}
-	fingerprint := modelPointFingerprint(fact)
-	_, quantity, err := modelPointReserveTerms(fact)
+	row, err := inspectModelPointReservation(r.db.WithContext(ctx), fact)
 	if err != nil {
-		return ModelInvocationReservation{}, orgresource.ErrInvalidOwnerProof
-	}
-	var operation organizationResourceOperationRow
-	if err = r.db.WithContext(ctx).Where("organization_id = ? AND operation_id = ?", org, modelPointKey("reserve", invocationID)).Take(&operation).Error; err != nil {
 		return ModelInvocationReservation{}, err
-	}
-	var receipt modelPointReceipt
-	if operation.State != "succeeded" || operation.OperationType != "model_point_reserve" || operation.RequestFingerprint != fingerprint || json.Unmarshal([]byte(operation.ImmutableResult), &receipt) != nil {
-		return ModelInvocationReservation{}, orgresource.ErrInvalidOwnerProof
-	}
-	var row organizationResourceReservationRow
-	if err = r.db.WithContext(ctx).Where("organization_id = ? AND reservation_id = ?", org, receipt.ReservationID).Take(&row).Error; err != nil {
-		return ModelInvocationReservation{}, err
-	}
-	if !matchesModelPointReceipt(fact, fingerprint, quantity, receipt, row) {
-		return ModelInvocationReservation{}, orgresource.ErrInvalidOwnerProof
 	}
 	return ModelInvocationReservation{
 		OrganizationID: org, InvocationID: invocationID, MemberID: fact.MemberID, ReservationID: row.ReservationID,
-		DispatchFingerprint: fingerprint, QuantityUnit: row.QuantityUnit, Quantity: row.Quantity,
+		DispatchFingerprint: row.RequestFingerprint, QuantityUnit: row.QuantityUnit, Quantity: row.Quantity,
 		MemberMonth: *row.MemberMonthStart, State: row.State, SettledAt: row.SettledAt, SettlementOperationID: row.SettlementOperationID,
 	}, nil
+}
+
+func inspectModelPointReservation(tx *gorm.DB, fact aicapability.InvocationRecord) (organizationResourceReservationRow, error) {
+	org, invocationID := fact.TenantID, fact.InvocationID
+	fingerprint := modelPointFingerprint(fact)
+	_, quantity, err := modelPointReserveTerms(fact)
+	if err != nil {
+		return organizationResourceReservationRow{}, orgresource.ErrInvalidOwnerProof
+	}
+	var operation organizationResourceOperationRow
+	if err = tx.Where("organization_id = ? AND operation_id = ?", org, modelPointKey("reserve", invocationID)).Take(&operation).Error; err != nil {
+		return organizationResourceReservationRow{}, err
+	}
+	var receipt modelPointReceipt
+	if operation.State != "succeeded" || operation.OperationType != "model_point_reserve" || operation.RequestFingerprint != fingerprint || json.Unmarshal([]byte(operation.ImmutableResult), &receipt) != nil {
+		return organizationResourceReservationRow{}, orgresource.ErrInvalidOwnerProof
+	}
+	var row organizationResourceReservationRow
+	if err = tx.Where("organization_id = ? AND reservation_id = ?", org, receipt.ReservationID).Take(&row).Error; err != nil {
+		return organizationResourceReservationRow{}, err
+	}
+	if !matchesModelPointReceipt(fact, fingerprint, quantity, receipt, row) {
+		return organizationResourceReservationRow{}, orgresource.ErrInvalidOwnerProof
+	}
+	return row, nil
 }
 
 func (r *GormModelInvocationRepository) VerifyProviderRejectionReservation(ctx context.Context, fact aicapability.InvocationRecord) error {

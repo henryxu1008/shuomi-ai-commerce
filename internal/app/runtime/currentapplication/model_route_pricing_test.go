@@ -36,6 +36,14 @@ func TestModelRouteEnrichesSameAnchorOnceWithoutWideningConsumer(t *testing.T) {
 	require.Len(t, defs, 1)
 	require.Equal(t, def.ReferenceVersion, defs[0].ReferenceVersion)
 	require.Equal(t, p.ShapeProfile(), defs[0].Text.ShapeProfile())
+	c.ModelRoutePricing.Bindings[0].MaximumCostMicros = c.ProductAgent.CostMicros - 1
+	defs, err = c.modelRouteDefinitions()
+	require.NoError(t, err)
+	require.Equal(t, c.ProductAgent.CostMicros-1, defs[0].MaximumCostMicros)
+	c.ModelRoutePricing.Bindings[0].MaximumCostMicros = -1
+	_, err = c.modelRouteDefinitions()
+	require.Error(t, err)
+	c.ModelRoutePricing.Bindings[0] = def
 	c.ModelRoutePricing.Bindings = append(c.ModelRoutePricing.Bindings, def)
 	_, err = c.modelRouteDefinitions()
 	require.Error(t, err, "two explicit definitions still conflict")
@@ -45,6 +53,39 @@ func TestModelRouteEnrichesSameAnchorOnceWithoutWideningConsumer(t *testing.T) {
 	c.ModelRoutePricing.Bindings[0].Text = &wider
 	_, err = c.modelRouteDefinitions()
 	require.Error(t, err, "enrichment must not raise the original token bound")
+}
+
+func TestImageRouteUsesOnlyEnabledGenerationCeiling(t *testing.T) {
+	cfg := agentRuntimeConfig()
+	writer := cfg.ProductAgent.Database
+	writer.User, writer.MaxConnections = "model_route_config_writer", 2
+	cfg.ImageAgent = &ImageAgentConfig{AllowedOrganizationIDs: []string{"org"}}
+	g := &cfg.ImageAgent.Generation
+	g.Enabled, g.UnitVersion, g.MaximumMicropoints = true, aicapability.AIPointMicrounitV1, 70_000_000
+	image := &qualified.ImageAdmission{UnitVersion: g.UnitVersion, ClientName: "image", Provider: "openai", Model: aicapability.FlareImageModel, Endpoint: "https://api.openai.com/v1"}
+	cfg.ModelRoutePricing = &ModelRoutePricingConfig{Writer: &writer, Bindings: []qualified.Definition{{
+		Scope: d.Scope{OrganizationID: "org", Capability: d.ImageCapability}, Image: image,
+	}}}
+	for _, limit := range []int64{0, g.MaximumMicropoints - 1} {
+		image.MaximumMicropoints = limit
+		defs, err := cfg.modelRouteDefinitions()
+		require.NoError(t, err)
+		require.Equal(t, limit, image.MaximumMicropoints, "do not update the stored configuration")
+		want := g.MaximumMicropoints
+		if limit > 0 {
+			want = limit
+		}
+		require.Equal(t, want, defs[len(defs)-1].Image.MaximumMicropoints)
+	}
+	for _, limit := range []int64{-1, g.MaximumMicropoints + 1} {
+		image.MaximumMicropoints = limit
+		_, err := cfg.modelRouteDefinitions()
+		require.Error(t, err)
+	}
+	image.MaximumMicropoints = 0
+	g.MaximumMicropoints = 0
+	_, err := cfg.modelRouteDefinitions()
+	require.Error(t, err)
 }
 
 func TestManagedCandidateProvisionUsesExplicitSharedConnection(t *testing.T) {

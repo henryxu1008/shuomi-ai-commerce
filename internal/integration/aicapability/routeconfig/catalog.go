@@ -127,7 +127,7 @@ func NewCatalog(defs []Definition) (*Catalog, error) {
 		}
 		planningScope := def.Scope.Capability == string(aicapability.OperationProductImagePlanning)
 		platformVision := planningScope && def.Text != nil && credential.IsRegisteredConnection(def.ConnectionID) &&
-			def.Text.Profile.ConnectionID == def.ConnectionID && def.MaximumMicropoints > 0 &&
+			def.Text.Profile.ConnectionID == def.ConnectionID &&
 			def.ConnectionProvider == "openai" && def.Channel == credential.OfficialOpenAIChannel &&
 			def.PrivateTrialPrice == nil
 		planningShapeOnly := planningScope && def.ConnectionID == "" && def.PriceID == "" && def.PrivateTrialPrice == nil

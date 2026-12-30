@@ -16,9 +16,10 @@ const commerceTaskPriceVersion = "commerce-goal-budget-v1"
 const maxCommerceRounds = 8
 
 type commerceTaskPricing struct {
-	Version string                            `json:"version"`
-	Tariff  aicapability.OfficialModelTariff  `json:"tariff"`
-	Budget  aicapability.InvocationTaskBudget `json:"budget"`
+	Version           string                            `json:"version"`
+	Tariff            aicapability.OfficialModelTariff  `json:"tariff"`
+	Budget            aicapability.InvocationTaskBudget `json:"budget"`
+	ReserveBeforeSend bool                              `json:"reserveBeforeSend,omitempty"`
 }
 
 func commerceRun(tx *gorm.DB, org, actor, member, run string) *gorm.DB {
@@ -73,8 +74,8 @@ func (r *GormInvocationRecorder) ClaimCommerceGoalInvocation(ctx context.Context
 				replay = true
 				continue
 			}
-			// No financial hold. An earlier unknown call (or a lost debit
-			// receipt) serializes this Run until its own fact is resolved.
+			// An unknown call or pending settlement blocks further rounds
+			// even if the organization has funds for another hold.
 			if old.Outcome == aicapability.InvocationDispatched {
 				blocked = true
 				continue

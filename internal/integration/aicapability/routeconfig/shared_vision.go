@@ -56,7 +56,7 @@ func (c *SharedCatalog) visionAnchors(org string) []Definition {
 			continue
 		}
 		def := c.Catalog.definitions[scope][ids[0]]
-		if def.Text != nil && def.MaximumMicropoints > 0 && def.MaximumCostMicros > 0 && ai.VisionPurpose(def.Text.Profile.PromptVersion, def.Text.Profile.OutputSchemaVersion) == op {
+		if def.Text != nil && def.MaximumMicropoints >= 0 && def.MaximumCostMicros > 0 && ai.VisionPurpose(def.Text.Profile.PromptVersion, def.Text.Profile.OutputSchemaVersion) == op {
 			anchors = append(anchors, def)
 		}
 	}
@@ -124,14 +124,19 @@ func (a admittedAbility) visionChoice(org string, anchors []Definition, fx []d.P
 func (a admittedAbility) productVision(org string, anchor Definition, fx []d.PublishedFXRate, now time.Time) d.ModelQualification {
 	op := ai.Operation(anchor.Scope.Capability)
 	if (op != ai.OperationProductImageAnalysis && op != ai.OperationOwnProductIntake) || anchor.Text == nil ||
-		anchor.MaximumMicropoints <= 0 || ai.VisionPurpose(anchor.Text.Profile.PromptVersion, anchor.Text.Profile.OutputSchemaVersion) != op {
+		anchor.MaximumMicropoints < 0 || ai.VisionPurpose(anchor.Text.Profile.PromptVersion, anchor.Text.Profile.OutputSchemaVersion) != op {
 		return d.ModelQualification{}
 	}
 	if op == ai.OperationOwnProductIntake {
 		anchor.MaximumCostMicros = min(anchor.MaximumCostMicros, 300_000)
-		if anchor.MaximumMicropoints > 30_000_000 {
+		if anchor.MaximumMicropoints > ai.ProductVisionMaxMicropoints {
 			return d.ModelQualification{}
 		}
+	}
+	if anchor.MaximumMicropoints == 0 {
+		// Use the existing product-vision ceiling for either payer. The
+		// selected tariff must still cover the whole per-request envelope.
+		anchor.MaximumMicropoints = ai.ProductVisionMaxMicropoints
 	}
 	return a.visionFor(org, anchor, op, fx, now)
 }

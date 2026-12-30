@@ -2727,6 +2727,99 @@ func snapshotOrganizationResourceLedger(t *testing.T, db *gorm.DB, organization 
 	return snapshot
 }
 
+func requireNativePointLedger(t *testing.T, db *gorm.DB, org string, committed int, pending string) {
+	t.Helper()
+	var operations []string
+	require.NoError(t, db.Table("saas_organization_resource_operations").
+		Where("organization_id=? AND operation_type LIKE 'model_point_%'", org).Pluck("operation_type", &operations).Error)
+	var expected []string
+	for range committed {
+		expected = append(expected, "model_point_reserve", "model_point_actual_finalize")
+	}
+	if pending != "" {
+		expected = append(expected, "model_point_reserve")
+	}
+	require.ElementsMatch(t, expected, operations)
+
+	var rows []struct {
+		OwnerAttemptID, State string
+		Quantity              int64
+		SettlementOperationID *string
+	}
+	require.NoError(t, db.Table("saas_organization_resource_reservations").Where("organization_id=?", org).Find(&rows).Error)
+	var reserved int64
+	for _, row := range rows {
+		require.Positive(t, row.Quantity)
+		require.NotEmpty(t, row.OwnerAttemptID)
+		if row.OwnerAttemptID == pending {
+			require.Equal(t, "reserved", row.State)
+			require.Nil(t, row.SettlementOperationID)
+			reserved = row.Quantity
+			pending = ""
+			continue
+		}
+		require.Equal(t, "committed", row.State)
+		require.NotNil(t, row.SettlementOperationID)
+		committed--
+	}
+	require.Zero(t, committed)
+	require.Empty(t, pending)
+	var held int64
+	require.NoError(t, db.Raw("SELECT reserved FROM saas_organization_resource_buckets WHERE organization_id=? AND resource_type='ai_point'", org).Row().Scan(&held))
+	require.Equal(t, reserved, held)
+}
+
+// A rejection after claiming the payer, but before funding, records only
+// the failed reservation and its zero-cost release. All balances stay intact.
+func requireNativeClaimRejected(t *testing.T, db *gorm.DB, org string, before map[string]string) map[string]string {
+	t.Helper()
+	after := snapshotOrganizationResourceLedger(t, db, org)
+	const table = "saas_organization_resource_operations"
+	for name, rows := range before {
+		if name != table {
+			require.Equal(t, rows, after[name], name)
+		}
+	}
+	var previous, current []json.RawMessage
+	require.NoError(t, json.Unmarshal([]byte(before[table]), &previous))
+	require.NoError(t, json.Unmarshal([]byte(after[table]), &current))
+	require.Len(t, current, len(previous)+2)
+	for _, row := range previous {
+		require.Contains(t, current, row)
+	}
+	var failed, released int64
+	require.NoError(t, db.Table(table).Where("organization_id=? AND operation_type='model_point_reserve' AND state='failed' AND failure_code='model_not_dispatched'", org).Count(&failed).Error)
+	require.NoError(t, db.Table(table).Where(`organization_id=? AND operation_type='model_point_finalize' AND state='succeeded'
+		AND immutable_result_snapshot::jsonb @> '{"State":"released","Points":0}'::jsonb`, org).Count(&released).Error)
+	require.EqualValues(t, 1, failed)
+	require.EqualValues(t, 1, released)
+	return after
+}
+
+// Missing usage retains only the new hold. No debit or second hold is allowed on replay.
+func requireNativePendingLedger(t *testing.T, db *gorm.DB, org string, committed int, invocation string, before map[string]string) map[string]string {
+	t.Helper()
+	require.NotEmpty(t, invocation)
+	requireNativePointLedger(t, db, org, committed, invocation)
+	after := snapshotOrganizationResourceLedger(t, db, org)
+	var previous []struct {
+		ResourceType        string `json:"resource_type"`
+		Available, Consumed int64
+	}
+	require.NoError(t, json.Unmarshal([]byte(before["saas_organization_resource_buckets"]), &previous))
+	for _, b := range previous {
+		if b.ResourceType == "ai_point" {
+			var available, reserved, consumed int64
+			require.NoError(t, db.Raw("SELECT available, reserved, consumed FROM saas_organization_resource_buckets WHERE organization_id=? AND resource_type='ai_point'", org).Row().Scan(&available, &reserved, &consumed))
+			require.Equal(t, b.Consumed, consumed)
+			require.Equal(t, b.Available, available+reserved)
+			return after
+		}
+	}
+	t.Fatal("missing original AI point balance")
+	return nil
+}
+
 func checkSharedProductPlanning(t *testing.T, actor context.Context, server *httptest.Server, app *aiWorkbenchApplication, selection aiworkbench.TaskSelection, grants *titleGrants, calls *atomic.Int32, choose func(testing.TB, string)) {
 	t.Helper()
 	selection.Parameters = reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true}
@@ -2974,11 +3067,7 @@ EXECUTE FUNCTION refuse_native_checkpoint()`).Error)
 				require.True(t, original.UsageKnown)
 				require.NoError(t, content.points.ConfirmModelInvocationSettlement(actor, owner.OrganizationID, original.InvocationID, run.State.RunID))
 			}
-			var operations []string
-			require.NoError(t, ownerDB.Table("saas_organization_resource_operations").
-				Where("organization_id = ? AND operation_type LIKE ?", owner.OrganizationID, "model_point_%").
-				Pluck("operation_type", &operations).Error)
-			require.Equal(t, []string{"model_point_actual_finalize", "model_point_actual_finalize"}, operations)
+			requireNativePointLedger(t, ownerDB, owner.OrganizationID, 2, "")
 			var holds int64
 			require.NoError(t, ownerDB.Table("saas_model_text_risk_holds").Where("organization_id = ?", owner.OrganizationID).Count(&holds).Error)
 			require.Zero(t, holds)
@@ -3052,6 +3141,7 @@ EXECUTE FUNCTION refuse_native_checkpoint()`).Error)
 				require.Equal(t, aicapability.InvocationDispatched, record.Outcome)
 				require.False(t, record.UsageKnown)
 				require.Zero(t, consumed)
+				requireNativePendingLedger(t, ownerDB, owner.OrganizationID, 0, invocationID, before)
 			} else {
 				require.Equal(t, agent.StopModelUnknown, run.State.StopReason)
 				require.Equal(t, invocationID, run.State.PendingInvocationID)
@@ -3059,6 +3149,9 @@ EXECUTE FUNCTION refuse_native_checkpoint()`).Error)
 				require.True(t, record.UsageKnown)
 				require.EqualValues(t, 50_000, consumed)
 				require.NoError(t, content.points.ConfirmModelInvocationSettlement(actor, owner.OrganizationID, invocationID, run.State.RunID))
+			}
+			if scenario != "contradictory_usage" {
+				requireNativePointLedger(t, ownerDB, owner.OrganizationID, 1, "")
 			}
 			after := snapshotOwnedChannelPointLedger(t, ownerDB)
 			require.Contains(t, string(call("POST", path, key, nil, 200)), task.ID)
@@ -3092,9 +3185,7 @@ EXECUTE FUNCTION refuse_native_checkpoint()`).Error)
 		var consumed int64
 		require.NoError(t, ownerDB.Raw("SELECT consumed FROM saas_organization_resource_buckets WHERE organization_id = ? AND resource_type = 'ai_point'", owner.OrganizationID).Scan(&consumed).Error)
 		require.EqualValues(t, 105_000, consumed)
-		var reservations int64
-		require.NoError(t, ownerDB.Table("saas_organization_resource_reservations").Where("organization_id = ?", owner.OrganizationID).Count(&reservations).Error)
-		require.Zero(t, reservations)
+		requireNativePointLedger(t, ownerDB, owner.OrganizationID, 2, "")
 		after := snapshotOwnedChannelPointLedger(t, ownerDB)
 		require.Contains(t, string(call("POST", path, key, nil, 200)), task.ID)
 		require.Equal(t, after, snapshotOwnedChannelPointLedger(t, ownerDB))
@@ -3112,6 +3203,7 @@ EXECUTE FUNCTION refuse_native_checkpoint()`).Error)
 		require.EqualValues(t, 3, calls.Load())
 		require.NoError(t, ownerDB.Raw("SELECT consumed FROM saas_organization_resource_buckets WHERE organization_id = ? AND resource_type = 'ai_point'", owner.OrganizationID).Scan(&consumed).Error)
 		require.EqualValues(t, 155_000, consumed)
+		requireNativePointLedger(t, ownerDB, owner.OrganizationID, 3, "")
 		afterResume := snapshotOwnedChannelPointLedger(t, ownerDB)
 		require.Contains(t, string(call("POST", taskPath+"/resume", resumeKey, feedback, 200)), task.ID)
 		require.EqualValues(t, 3, calls.Load())
@@ -3142,6 +3234,7 @@ EXECUTE FUNCTION refuse_native_checkpoint()`).Error)
 	_, acceptedWithoutFunds, err := app.store.LookupTask(actor, owner, chatID, proposal.ID, key)
 	require.NoError(t, err)
 	require.False(t, acceptedWithoutFunds)
+	requireNativePointLedger(t, ownerDB, owner.OrganizationID, 0, "")
 	require.NoError(t, ownerDB.Exec("UPDATE saas_organization_resource_buckets SET available = ? WHERE organization_id = ? AND resource_type = 'ai_point'", available, owner.OrganizationID).Error)
 	// Two callers confirm the same original command together. The first
 	// receipt may be returned while its Run is still executing.
@@ -3224,9 +3317,7 @@ EXECUTE FUNCTION refuse_native_checkpoint()`).Error)
 	require.Equal(t, expectedDebit, consumed)
 	require.NoError(t, content.points.ConfirmModelInvocationSettlement(actor, owner.OrganizationID, invocation.InvocationID, run.State.RunID))
 
-	var reservations int64
-	require.NoError(t, ownerDB.Table("saas_organization_resource_reservations").Where("organization_id = ?", owner.OrganizationID).Count(&reservations).Error)
-	require.Zero(t, reservations)
+	requireNativePointLedger(t, ownerDB, owner.OrganizationID, 1, "")
 	after := snapshotOwnedChannelPointLedger(t, ownerDB)
 	require.NotEqual(t, before, after)
 	require.Contains(t, string(call("POST", confirmPath, key, nil, 200)), task.ID)
@@ -3273,8 +3364,7 @@ EXECUTE FUNCTION refuse_native_checkpoint()`).Error)
 		}
 		require.Equal(t, 1, diagnostics)
 		require.Equal(t, 2, settled)
-		require.NoError(t, ownerDB.Table("saas_organization_resource_reservations").Where("organization_id = ?", owner.OrganizationID).Count(&reservations).Error)
-		require.Zero(t, reservations)
+		requireNativePointLedger(t, ownerDB, owner.OrganizationID, 3, "")
 	}
 
 	chatID, unknown := newProposal("Draft a title, then preserve this task if the provider reports no usage.")
@@ -3296,6 +3386,7 @@ EXECUTE FUNCTION refuse_native_checkpoint()`).Error)
 	require.NoError(t, err)
 	require.Equal(t, aicapability.InvocationDispatched, fact.Outcome)
 	require.False(t, fact.UsageKnown)
+	afterUnknown := requireNativePendingLedger(t, ownerDB, owner.OrganizationID, expectedSettlements, pending, beforeUnknown)
 	require.Contains(t, string(call("POST", unknownConfirm, unknownKey, nil, 200)), task.ID)
 	require.Contains(t, string(call("GET", workbenchTaskBase+"/"+task.ID, "", nil, 200)), task.ID)
 	readBack, err := content.config.Ledger.ReadModelInvocation(actor, owner.OrganizationID, pending)
@@ -3306,7 +3397,7 @@ EXECUTE FUNCTION refuse_native_checkpoint()`).Error)
 	originals, err := restarted.ReadProductContentRunInvocations(actor, owner.OrganizationID, owner.ActorID, fact.MemberID, task.ID, run.State.RunID)
 	require.NoError(t, err)
 	require.Equal(t, []aicapability.InvocationRecord{fact}, originals)
-	require.Equal(t, beforeUnknown, snapshotOwnedChannelPointLedger(t, ownerDB))
+	require.Equal(t, afterUnknown, snapshotOwnedChannelPointLedger(t, ownerDB))
 	require.Equal(t, expectedSends, calls.Load())
 
 	blockedChat, blockedProposal := newProposal("Create another English title from the saved product facts.")
@@ -3322,7 +3413,7 @@ EXECUTE FUNCTION refuse_native_checkpoint()`).Error)
 	require.Equal(t, agent.StopDependency, blockedRun.State.StopReason)
 	require.Empty(t, blockedRun.State.PendingInvocationID)
 	require.Equal(t, expectedSends, calls.Load(), "the unresolved shared payer blocks a separate new Chat")
-	require.Equal(t, beforeUnknown, snapshotOwnedChannelPointLedger(t, ownerDB))
+	require.Equal(t, afterUnknown, snapshotOwnedChannelPointLedger(t, ownerDB))
 
 	var purposes []string
 	require.NoError(t, ownerDB.Table("ai_invocations").Where("tenant_id = ?", owner.OrganizationID).Pluck("operation", &purposes).Error)
@@ -3340,14 +3431,7 @@ EXECUTE FUNCTION refuse_native_checkpoint()`).Error)
 		Where("tenant_id = ? AND shared_dispatch_account = ? AND shared_usage_observed_at IS NOT NULL", owner.OrganizationID, nativeTitleFixturePayer).
 		Count(&sharedUsageObserved).Error)
 	require.EqualValues(t, expectedSettlements, sharedUsageObserved)
-	var pointOperations []string
-	require.NoError(t, ownerDB.Table("saas_organization_resource_operations").
-		Where("organization_id = ? AND operation_type LIKE ?", owner.OrganizationID, "model_point_%").Pluck("operation_type", &pointOperations).Error)
-	const actualFinalize = "model_point_actual_finalize"
-	require.Len(t, pointOperations, expectedSettlements)
-	for _, op := range pointOperations {
-		require.Equal(t, actualFinalize, op)
-	}
+	requireNativePointLedger(t, ownerDB, owner.OrganizationID, expectedSettlements, pending)
 	var riskHolds int64
 	require.NoError(t, ownerDB.Table("saas_model_text_risk_holds").Where("organization_id = ?", owner.OrganizationID).Count(&riskHolds).Error)
 	require.Zero(t, riskHolds)
@@ -3366,7 +3450,7 @@ EXECUTE FUNCTION refuse_native_checkpoint()`).Error)
 	_, err = app.store.GetCommand(actor, owner, missingPolicyKey)
 	require.ErrorIs(t, err, aiworkbench.ErrNotFound)
 	require.Equal(t, expectedSends, calls.Load(), "an unavailable payer policy must not reach the legacy planner")
-	require.Equal(t, beforeUnknown, snapshotOwnedChannelPointLedger(t, ownerDB))
+	require.Equal(t, afterUnknown, snapshotOwnedChannelPointLedger(t, ownerDB))
 
 	// The server still selects the isolated path even if its runtime is unavailable.
 	content.nativeWorkbenchTitle = nil
@@ -3374,7 +3458,7 @@ EXECUTE FUNCTION refuse_native_checkpoint()`).Error)
 	rejected := call("POST", missingRuntime, uuid.NewString(), message("Prepare a title with the native executor offline."), 503)
 	require.Contains(t, string(rejected), "DEPENDENCY_UNAVAILABLE")
 	require.Equal(t, expectedSends, calls.Load(), "an unavailable native runtime must not reach the old planner")
-	require.Equal(t, beforeUnknown, snapshotOwnedChannelPointLedger(t, ownerDB))
+	require.Equal(t, afterUnknown, snapshotOwnedChannelPointLedger(t, ownerDB))
 
 	// The original manual Review alone can create a new Catalog version.
 	require.Nil(t, result.Receipt)
@@ -3389,7 +3473,7 @@ EXECUTE FUNCTION refuse_native_checkpoint()`).Error)
 	readBackReview := titleCall(t, server, "GET", titleBasePath+"/"+applied.ID, "admin", "B", "", "", 200)
 	require.Equal(t, applied.Receipt, readBackReview.Receipt)
 	require.Equal(t, expectedSends, calls.Load(), "manual adoption must never send a model request")
-	require.Equal(t, beforeUnknown, snapshotOwnedChannelPointLedger(t, ownerDB))
+	require.Equal(t, afterUnknown, snapshotOwnedChannelPointLedger(t, ownerDB))
 }
 
 func replyNativeTitleFixture(t *testing.T, w http.ResponseWriter, raw []byte) {

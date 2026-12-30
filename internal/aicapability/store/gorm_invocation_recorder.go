@@ -71,7 +71,7 @@ func (r *GormInvocationRecorder) claimWithPrivateGrant(ctx context.Context, reco
 	row := invocationRowFromRecord(record)
 	publicRow := row
 	if grant != nil {
-		raw, err := json.Marshal(commerceTaskPricing{commerceTaskPriceVersion, record.OfficialTariff, *grant})
+		raw, err := json.Marshal(commerceTaskPricing{Version: commerceTaskPriceVersion, Tariff: record.OfficialTariff, Budget: *grant, ReserveBeforeSend: record.ReserveBeforeSend})
 		if err != nil {
 			return false, err
 		}
@@ -416,6 +416,9 @@ func (r *GormInvocationRecorder) RecordInvocation(ctx context.Context, record ai
 		}
 	}
 	if record.SettlementVersion == aicapability.InvocationDirectSettlementV1 {
+		if record.ReserveBeforeSend && record.NotSent() {
+			return r.ReleaseAIInvocationUsage(ctx, record.TenantID, record.InvocationID)
+		}
 		if dueAt == nil || r.usageSettler == nil {
 			return nil
 		}
@@ -499,6 +502,11 @@ func samePointDispatchMetadata(original, proposed invocationRow) bool {
 }
 
 func validateUsage(record aicapability.InvocationRecord) error {
+	if record.ReserveBeforeSend {
+		if _, err := record.ReservedDispatchMicropoints(); err != nil {
+			return err
+		}
+	}
 	if record.Operation == aicapability.OperationCommerceGoalDecision {
 		if !record.ValidCommerceGoalBinding() {
 			return aicapability.ErrInvalidInvocationUsage
@@ -600,7 +608,7 @@ func validateUsage(record aicapability.InvocationRecord) error {
 			switch record.Outcome {
 			case aicapability.InvocationDispatched:
 			case aicapability.InvocationFailed:
-				if !record.NotSent() || record.ErrorCode != "rejected_before_dispatch" && !record.CommerceCountWithoutGeneration() || !record.UsageKnown ||
+				if !record.NotSent() || !record.UsageKnown || !record.ReserveBeforeSend && record.ErrorCode == "reservation_failed_before_dispatch" ||
 					record.ProviderRequestID != "" || record.UpstreamJobID != "" || record.OutputHash != "" ||
 					record.BillableUsage != nil || record.PromptTokens != 0 || record.CompletionTokens != 0 ||
 					record.TotalTokens != 0 || record.EstimatedCostMicros != 0 || record.FinishedAt.Before(record.StartedAt) {
@@ -831,8 +839,9 @@ func (invocationRow) TableName() string { return "ai_invocations" }
 // direct tariff representation is unchanged, and has no valid tariff fields
 // at the envelope root that an older process could settle as a strict record.
 type directInvocationPricing struct {
-	Version string                           `json:"version"`
-	Tariff  aicapability.OfficialModelTariff `json:"tariff"`
+	Version           string                           `json:"version"`
+	ReserveBeforeSend bool                             `json:"reserveBeforeSend,omitempty"`
+	Tariff            aicapability.OfficialModelTariff `json:"tariff"`
 }
 
 type estimatedInvocationPricing struct {
@@ -870,7 +879,7 @@ func invocationRowFromRecord(record aicapability.InvocationRecord) invocationRow
 		}
 		official, _ = json.Marshal(platformVerificationPricing{Version: version, Tariff: record.OfficialTariff, Probe: *record.PlatformVerification})
 	} else if record.SettlementVersion == aicapability.InvocationDirectSettlementV1 {
-		official, _ = json.Marshal(directInvocationPricing{Version: record.SettlementVersion, Tariff: record.OfficialTariff})
+		official, _ = json.Marshal(directInvocationPricing{Version: record.SettlementVersion, Tariff: record.OfficialTariff, ReserveBeforeSend: record.ReserveBeforeSend})
 	} else if record.TextEstimate != (aicapability.TextEstimate{}) {
 		official, _ = json.Marshal(estimatedInvocationPricing{Version: estimatedInvocationPricingVersion, Tariff: record.OfficialTariff, Estimate: record.TextEstimate})
 	} else if record.OfficialTariff != (aicapability.OfficialModelTariff{}) {
@@ -940,6 +949,7 @@ func invocationRecordFromRow(row invocationRow) (aicapability.InvocationRecord, 
 	var official aicapability.OfficialModelTariff
 	var estimate aicapability.TextEstimate
 	var settlementVersion string
+	var reserveBeforeSend bool
 	var verification *aicapability.PlatformVerificationEvidence
 	rawPrice := []byte(row.OfficialTariffJSON)
 	switch {
@@ -954,7 +964,7 @@ func invocationRecordFromRow(row invocationRow) (aicapability.InvocationRecord, 
 		if !valid {
 			return aicapability.InvocationRecord{}, aicapability.ErrInvalidInvocationUsage
 		}
-		official, taskBudget = p.Tariff, &p.Budget
+		official, taskBudget, reserveBeforeSend = p.Tariff, &p.Budget, p.ReserveBeforeSend
 		if row.BillingMode != nil && *row.BillingMode == aicapability.ModelPlatformPoints {
 			settlementVersion = aicapability.InvocationDirectSettlementV1
 		}
@@ -967,7 +977,7 @@ func invocationRecordFromRow(row invocationRow) (aicapability.InvocationRecord, 
 		if err != nil || !bytes.Equal(canonical, rawPrice) {
 			return aicapability.InvocationRecord{}, fmt.Errorf("invalid persisted direct model price encoding")
 		}
-		official, settlementVersion = pricing.Tariff, pricing.Version
+		official, settlementVersion, reserveBeforeSend = pricing.Tariff, pricing.Version, pricing.ReserveBeforeSend
 	case bytes.HasPrefix(rawPrice, []byte(`{"version":`)):
 		var pricing estimatedInvocationPricing
 		if len(rawPrice) > 8<<10 || json.Unmarshal(rawPrice, &pricing) != nil || pricing.Version != estimatedInvocationPricingVersion ||
@@ -989,6 +999,7 @@ func invocationRecordFromRow(row invocationRow) (aicapability.InvocationRecord, 
 		PlatformVerification:   verification,
 		TextEstimate:           estimate,
 		SettlementVersion:      settlementVersion,
+		ReserveBeforeSend:      reserveBeforeSend,
 		ProviderRejectionProof: rejection,
 		BillableUsage:          billable,
 		OfficialTariff:         official, MaximumPromptTokens: row.MaximumPromptTokens, MaximumCompletionTokens: row.MaximumCompletionTokens,

@@ -103,7 +103,10 @@ func TestBailianPlanningExecutorUsesFrozenRouteAndActualCounters(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, gates)
 	require.Equal(t, 2, sends)
-	require.False(t, ledger.reserved)
+	require.True(t, ledger.reserved)
+	require.True(t, ledger.records[0].ReserveBeforeSend)
+	require.Positive(t, quote.MaximumCostMicros)
+	require.Positive(t, quote.EffectiveBudget.MaximumMicropoints)
 	require.Len(t, ledger.records, 2)
 	require.Equal(t, aicapability.InvocationDirectSettlementV1, ledger.records[1].SettlementVersion)
 	require.Equal(t, "synthetic-response", ledger.records[1].ProviderRequestID)
@@ -119,7 +122,7 @@ func TestBailianPlanningExecutorUsesFrozenRouteAndActualCounters(t *testing.T) {
 	require.Equal(t, aicapability.InvocationUsageObservedFailed, ledger.records[1].Outcome)
 	require.EqualValues(t, 4773, ledger.records[1].TotalTokens)
 	require.Equal(t, "synthetic-response", ledger.records[1].ProviderRequestID)
-	require.False(t, ledger.reserved)
+	require.True(t, ledger.reserved)
 
 	*ledger = recordingLedger{}
 	in.InvocationID = "direct-remaining-funds-changed"
@@ -194,7 +197,7 @@ func TestBailianPlanningExecutorUsesFrozenRouteAndActualCounters(t *testing.T) {
 			}
 			require.Equal(t, 1, shared.sharedCalls)
 			require.Zero(t, shared.legacyCalls)
-			require.False(t, shared.reserved)
+			require.Equal(t, tc.wantErr == nil, shared.reserved)
 		})
 	}
 }

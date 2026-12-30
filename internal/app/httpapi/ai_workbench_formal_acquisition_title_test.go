@@ -220,10 +220,16 @@ func testFormalAcquisitionTitleHTTP(t *testing.T, ctx context.Context, db *gorm.
 		require.False(t, confirmed.Task.CanReview)
 		require.Zero(t, calls.Load())
 		require.Zero(t, plannerCalls.Load())
-		require.Equal(t, initial, snapshotOwnedChannelPointLedger(t, db))
+		var afterReject map[string]string
+		if withdrawn {
+			afterReject = requireNativeClaimRejected(t, db, org.OrganizationID, initial)
+		} else {
+			// The mode or agent revision is checked again after reservation.
+			afterReject = requireTitleHoldReleased(t, db, org.OrganizationID, initial)
+		}
 		require.Contains(t, string(call("POST", confirmPath, confirmation, "", 200)), confirmed.Task.ID)
 		require.Zero(t, calls.Load())
-		require.Equal(t, initial, snapshotOwnedChannelPointLedger(t, db))
+		require.Equal(t, afterReject, snapshotOwnedChannelPointLedger(t, db))
 		var claims []struct {
 			Outcome     aicapability.InvocationOutcome
 			ErrorCode   string
@@ -242,17 +248,11 @@ func testFormalAcquisitionTitleHTTP(t *testing.T, ctx context.Context, db *gorm.
 	require.True(t, confirmed.Task.CanReview, confirmed.Task.Reason)
 	require.EqualValues(t, 1, calls.Load())
 	require.Zero(t, plannerCalls.Load())
-	var pointOps []string
-	require.NoError(t, db.Table("saas_organization_resource_operations").Where("organization_id=? AND operation_type LIKE 'model_point_%'", org.OrganizationID).
-		Pluck("operation_type", &pointOps).Error)
-	require.Equal(t, []string{"model_point_actual_finalize"}, pointOps)
+	requireNativePointLedger(t, db, org.OrganizationID, 1, "")
 	var consumed int64
 	require.NoError(t, db.Raw("SELECT consumed FROM saas_organization_resource_buckets WHERE organization_id = ? AND resource_type = 'ai_point'", org.OrganizationID).
 		Scan(&consumed).Error)
 	require.EqualValues(t, 50_000, consumed)
-	var reservations int64
-	require.NoError(t, db.Table("saas_organization_resource_reservations").Where("organization_id = ?", org.OrganizationID).Count(&reservations).Error)
-	require.Zero(t, reservations)
 	after := snapshotOwnedChannelPointLedger(t, db)
 	approve(qualification.BailianAcquisitionTitleApproval{})
 	require.Contains(t, string(call("POST", confirmPath, confirmation, "", 200)), confirmed.Task.ID)
@@ -440,4 +440,58 @@ func checkPendingLegacyAcquisitionTitleAtNativeCutover(t *testing.T, ctx context
 	require.Equal(t, initialCalls, calls.Load())
 	require.Equal(t, initialPlannerCalls, plannerCalls.Load())
 	require.Equal(t, initialLedger, snapshotOwnedChannelPointLedger(t, db))
+}
+
+func requireTitleHoldReleased(t *testing.T, db *gorm.DB, org string, before map[string]string) map[string]string {
+	t.Helper()
+	after := snapshotOrganizationResourceLedger(t, db, org)
+	const prefix = "saas_organization_resource_"
+	require.Equal(t, before["saas_member_ai_point_limits"], after["saas_member_ai_point_limits"])
+	// No other activity is present in this isolated tenant. Only the
+	// bucket timestamp may change. A refund can create zero debt and month rows.
+	balances := func(s string) []map[string]any {
+		var rows []map[string]any
+		require.NoError(t, json.Unmarshal([]byte(s), &rows))
+		for _, row := range rows {
+			delete(row, "updated_at")
+		}
+		return rows
+	}
+	require.Equal(t, balances(before[prefix+"buckets"]), balances(after[prefix+"buckets"]))
+	require.Empty(t, balances(before[prefix+"debts"]))
+	debt := balances(after[prefix+"debts"])
+	require.Len(t, debt, 1)
+	require.EqualValues(t, 0, debt[0]["amount"])
+	for _, row := range balances(after["saas_member_ai_point_months"]) {
+		require.EqualValues(t, 0, row["consumed"])
+		require.EqualValues(t, 0, row["reserved"])
+	}
+	for name, count := range map[string]int{"reservations": 1, "operations": 2, "events": 2, "audit_logs": 2} {
+		prior := balances(before[prefix+name])
+		current := balances(after[prefix+name])
+		require.Len(t, current, len(prior)+count, name)
+		require.Subset(t, current, prior, name)
+	}
+	var events []struct {
+		Reason                                                 string
+		Quantity, AvailableDelta, ReservedDelta, ConsumedDelta int64
+	}
+	require.NoError(t, db.Raw(`SELECT e.reason, r.quantity, e.available_delta, e.reserved_delta, e.consumed_delta
+		FROM saas_organization_resource_reservations r
+		JOIN saas_organization_resource_events e USING (organization_id,reservation_id)
+		WHERE r.organization_id=? AND r.state='released' AND r.quantity>0
+		AND e.operation_id IN (r.operation_id, r.settlement_operation_id)`, org).Scan(&events).Error)
+	require.Len(t, events, 2)
+	for _, event := range events {
+		reserved := event.Quantity
+		if event.Reason == "model_point_released" {
+			reserved = -reserved
+		} else {
+			require.Equal(t, "model_point_reserve", event.Reason)
+		}
+		require.Equal(t, reserved, event.ReservedDelta)
+		require.Equal(t, -reserved, event.AvailableDelta)
+		require.Zero(t, event.ConsumedDelta)
+	}
+	return after
 }

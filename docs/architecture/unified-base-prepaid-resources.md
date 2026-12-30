@@ -1,5 +1,13 @@
 # 统一基础方案与预付资源 V1
 
+## 平台业务调用先预留再结算（#2552）
+
+[本轮授权](https://github.com/henryxu1008/shuomi-ai-commerce/issues/2552) 覆盖所有已准入供应商的企业业务模型调用。对新派发，替代经营动作（含同路径普通回复）、专项店铺选择、原生商品内容及自动商品图规划与出图的免预留直扣规则。保留原审批、业务权限、供应商协议、付款方限流、风险和超额保护。企业自有账号向供应商直付，沿原用量记录。平台自费核验不占企业点数。独立工具沿原工具计量执行。
+
+- 由[原计价和用途准入](domains/ai/platform-model-channels.md)产生本次可执行报价。以原始调用或生成意图为幂等身份，先取得派发资格，再由 Resource 在同一笔预留事务核对组织、成员月限、余额、冻结身份和报价，建立有效预留后才允许请求供应商。多轮任务仍共用原总预算，不给每轮重新发放任务额度。发前复核原授权，自己的预留不重复占用同一笔额度。
+- 原有预留流程继续使用原回执。原直扣协议的新请求在原冻结事实内标明需要预留，沿同一资源账本结算。消费不得超过已预留、原批准和任务剩余限额。按已核实用量及冻结价扣点，释放差额。已知超额仍按原保护处理。证实未发或仅计数未生成时按原键释放，未知继续留置，恢复只能核对原事实。不得因缺少预留或回执而转入直扣或再发一次。
+- 原先已冻结的历史调用和已有恢复记录按原身份收尾，不改写旧账。新增标记参与幂等和回读校验。新请求不得伪装成旧记录。此次不增设账本，不开启已关闭的能力或通道。
+
 > **现行合同**：统一基础方案 + 店铺按期 + AI/数据预付资源。[#478](https://github.com/henryxu1008/shuomi-ai-commerce/issues/478) 已按批准工程范围关闭，原资金、资源、原键回执与恢复合同继续有效。Money、Commercial Billing、Organization Resource 仍由 `internal/ledger/money`、`internal/commercial/billing`、`internal/ledger/orgresource` 和原 Resource 适配器分别持有；商业资源与 Store 的公共 PostgreSQL 读取显式绑定 public，不使用 shadow fallback。成员分配沿[资源分配合同](member-resource-allocation.md)，不是另一份余额。
 >
 > 购买价格以 Commercial 当前版本化 offer 为准；DATA_ROW 价格与零价订单按[后续增量](domains/commercial/data-row-platform-pricing-zero-orders.md)，旧固定 5 分仅为原设计证据。AI 点数购买价不等于模型费率；平台调用按[企业共享模型配置](enterprise-shared-model-configuration.md)与原账本，自有渠道按[用量合同](domains/ai/enterprise-owned-model-usage.md)记录，不伪造零价或退款。已冻结的 invocation、预留及 UNKNOWN 仍按原合同收尾。工程关闭不证明当前现场价格、真实支付、部署或用户验收，也不授权改价。

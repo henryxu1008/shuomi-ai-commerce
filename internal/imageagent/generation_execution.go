@@ -206,6 +206,7 @@ func (e *GenerationExecution) GenerateQuotedSlot(ctx context.Context, input Slot
 					return reject(ErrCommandBlocked)
 				}
 				intent.SettlementVersion = grant.SettlementVersion
+				intent.ReserveBeforeSend = true
 			}
 		}
 		intent.InputDigest, err = ImageSlotGenerationInputDigest(input)
@@ -249,7 +250,7 @@ func (e *GenerationExecution) GenerateQuotedSlot(ctx context.Context, input Slot
 			return closeBeforeDispatch(err)
 		}
 	}
-	if !intent.UsesProviderUsage() && !intent.UsesDirectSettlement() {
+	if !intent.UsesProviderUsage() {
 		receipt, err := e.dependencies.Resources.ReserveImageGeneration(ctx, id)
 		if err != nil {
 			return closeBeforeDispatch(err)

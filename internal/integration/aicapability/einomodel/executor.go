@@ -668,6 +668,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	record := textRecord(input, quote, now)
 	if direct {
 		record.SettlementVersion = aicapability.InvocationDirectSettlementV1
+		record.ReserveBeforeSend = true
 	}
 	if route.CredentialOwner != "" || usageOnly {
 		record.ConfigurationVersion = route.Profile.RoutingPolicyVersion
@@ -787,7 +788,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		guardCfg.approvedResponseWireDigest = countWire.CreateSHA
 	}
 	var sharedAttempted, sharedClaimed, sharedUncertain bool
-	var sharedError, commerceSpendError error
+	var sharedError, commerceSpendError, planningReserveError error
 	currentPayer := func(active context.Context) (aicapability.SharedPlatformSendPolicy, error) {
 		current, err := e.admittedRoute(active, input, quote)
 		if err != nil || !sameRoute(route, current) {
@@ -891,6 +892,14 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		} else if direct {
 			if err := e.AuthorizeDirectImagePlanning(ctx, record); err != nil {
 				return err
+			}
+		}
+		// Planning may claim inside this gate. Take the hold after the last
+		// available-balance check, before allocating the terminal writer.
+		if input.DirectImagePlanning {
+			planningReserveError = e.reserveClaimedUsage(ctx, record)
+			if planningReserveError != nil {
+				return errors.Join(ErrNotDispatched, planningReserveError)
 			}
 		}
 		if estimated {
@@ -1020,13 +1029,13 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			return TextOutput{}, errors.Join(ErrNotDispatched, ErrNoDispatchReleased)
 		}
 	}
-	if !usageOnly && !direct {
+	if !usageOnly && !input.DirectImagePlanning {
 		if err := e.Ledger.ReserveAIInvocationUsage(ctx, record.TenantID, record.MemberID, record.InvocationID, quote.MaximumTokens, now); err != nil {
 			diagnostic.emit(ctx, "reservation", "reserve_failed")
 			record.Outcome = aicapability.InvocationFailed
 			record.FinishedAt = time.Now().UTC()
 			record.ErrorCode = "reservation_failed_before_dispatch"
-			if p.ProductTextFailureFeedback() || input.Operation == aicapability.OperationProductImagePlanning {
+			if commerceDirect || p.ProductTextFailureFeedback() || input.Operation == aicapability.OperationProductImagePlanning {
 				switch cause := aicapability.CategoryOf(err); cause {
 				case aicapability.ErrorMemberPointLimit, aicapability.ErrorOrganizationPointBalance:
 					record.ErrorCategory = cause
@@ -1035,6 +1044,9 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			record.UsageKnown, record.EstimatedCostKnown = !usageOnly, !usageOnly
 			if e.terminal(ctx, record) != nil {
 				return TextOutput{}, ErrOutcomeUnknown
+			}
+			if commerceDirect {
+				return TextOutput{}, errors.Join(ErrNotDispatched, err)
 			}
 			return TextOutput{}, errors.Join(ErrNotDispatched, ErrNoDispatchReleased)
 		}
@@ -1136,12 +1148,15 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		record.Outcome = aicapability.InvocationFailed
 		record.FinishedAt = time.Now().UTC()
 		record.ErrorCode = "rejected_before_dispatch"
+		if planningReserveError != nil {
+			record.ErrorCode = "reservation_failed_before_dispatch"
+		}
 		if counted && countAttempted {
 			record.ErrorCode = aicapability.CommerceCountWithoutGenerationCode
 		}
 		record.UsageKnown, record.EstimatedCostKnown = !usageOnly, !usageOnly
 		if direct {
-			switch category := aicapability.CategoryOf(errors.Join(commerceSpendError, admissionErr, generationErr)); category {
+			switch category := aicapability.CategoryOf(errors.Join(commerceSpendError, planningReserveError, admissionErr, generationErr)); category {
 			case aicapability.ErrorMemberPointLimit, aicapability.ErrorOrganizationPointBalance:
 				record.ErrorCategory = category
 			}
@@ -1265,4 +1280,13 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		return output, errors.Join(ErrInvalid, ErrObservedInvalidSettled)
 	}
 	return output, nil
+}
+
+// Only for the shared calls whose claim is made at the wire gate. The
+// resource owner prices the persisted claim, never a caller-supplied amount.
+func (e *Executor) reserveClaimedUsage(ctx context.Context, f aicapability.InvocationRecord) error {
+	if !f.ReserveBeforeSend || f.BillingMode != aicapability.ModelPlatformPoints || !dispatchContextActive(ctx) {
+		return ErrNotDispatched
+	}
+	return e.Ledger.ReserveAIInvocationUsage(ctx, f.TenantID, f.MemberID, f.InvocationID, f.MaximumPromptTokens+f.MaximumCompletionTokens, f.StartedAt)
 }
