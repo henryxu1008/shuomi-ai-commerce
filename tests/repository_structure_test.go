@@ -14,6 +14,7 @@ import (
 // maintainedOperationalCommands is shared by classification, documentation and owner guards.
 func maintainedOperationalCommands() map[string]struct{} {
 	return map[string]struct{}{
+		"retained-model-guard":                {},
 		"retained-entry":                      {},
 		"listingkit-setup":                    {},
 		"supply-asset-init":                   {},
