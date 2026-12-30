@@ -93,6 +93,9 @@ func TestStrictPlanningUsesOnlyCurrentProofWithinOriginalCostAndPointBounds(t *t
 			candidate := def
 			candidate.Text = &governed.RoutePolicy{TextCapacity: capacity, StrictProductPlanningBounds: bounds}
 			require.Equal(t, bounds, qualifyStrictProductPlanning(candidate, profile))
+			automatic := candidate
+			automatic.MaximumMicropoints = 0
+			require.Equal(t, bounds, qualifyStrictProductPlanning(automatic, profile))
 			test.mutate(&candidate)
 			require.Empty(t, qualifyStrictProductPlanning(candidate, profile))
 		})

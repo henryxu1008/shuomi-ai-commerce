@@ -909,14 +909,22 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		if output <= 0 {
 			return TextQuote{}, ErrTextInputLimit
 		}
+		cost, err := input.Profile.CostFor(promptBound, output)
+		if err != nil || cost <= 0 {
+			return TextQuote{}, ErrTextBudgetInsufficient
+		}
+		points, err := input.Profile.OfficialTariff.ReserveTextMicropoints(promptBound, output)
+		if err != nil || points <= 0 {
+			return TextQuote{}, ErrTextBudgetInsufficient
+		}
 		effective := EffectiveTextBudget{ContextInputTokens: promptBound, BillableInputTokens: promptBound,
-			OutputTokens: output, WireBytes: int64(wireBound)}
+			OutputTokens: output, WireBytes: int64(wireBound), MaximumMicropoints: points}
 		hash, err := dynamicTextInputHash(InvocationDirectSettlementV1, wire, TextBudgetRequest{}, effective, TextEstimate{})
 		if err != nil {
 			return TextQuote{}, err
 		}
 		return TextQuote{BillingMode: input.Profile.BillingMode, InputHash: hash, ProfileDigest: profileDigest,
-			Currency: input.Profile.Currency, MaximumTokens: promptBound + output, EffectiveBudget: effective}, nil
+			Currency: input.Profile.Currency, MaximumTokens: promptBound + output, MaximumCostMicros: cost, EffectiveBudget: effective}, nil
 	}
 	if multiImageBudget {
 		quote, err := quoteMultiImages(input, profileDigest, wire, promptBound, int64(wireBound))

@@ -170,6 +170,10 @@ func TestBailianDescriptionPilotRequiresBothPurposeBudgetsAndExactVerification(t
 	require.Error(t, err)
 	shortReceipt.PriceVersion = target.tariff.PriceVersion
 	contentAnchor := base.definitions[contentScope]["anchor"]
+	contentAnchor.MaximumMicropoints = 0
+	base.definitions[contentScope]["anchor"] = contentAnchor
+	_, err = service.QualifyDescriptionPilot(ctx, scope)
+	require.NoError(t, err)
 	contentAnchor.MaximumMicropoints = 7_399_999
 	base.definitions[contentScope]["anchor"] = contentAnchor
 	_, err = service.QualifyDescriptionPilot(ctx, scope)

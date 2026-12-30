@@ -301,3 +301,20 @@ func TestDirectImagePlanningSpendPreservesLivePointDenial(t *testing.T) {
 	require.NoError(t, directImagePlanningSpendError(nil))
 	require.ErrorIs(t, directImagePlanningSpendError(context.Canceled), context.Canceled)
 }
+
+func TestAutomaticPlanningQuoteKeepsBothBusinessAndRouteLimits(t *testing.T) {
+	q := aicapability.TextQuote{Currency: "CNY", MaximumCostMicros: 50, MaximumTokens: 100,
+		EffectiveBudget: aicapability.EffectiveTextBudget{MaximumMicropoints: 5000}}
+	task := aicapability.TextTaskBudget{Currency: "CNY", CostMicros: 50, Tokens: 100, ModelCalls: 1}
+	limits := aicapability.TextPurposeSpendLimits{MaximumCostMicros: 50, MaximumMicropoints: 5000}
+	require.NoError(t, checkAutomaticPlanningQuote(q, task, limits, 5000))
+	require.ErrorIs(t, checkAutomaticPlanningQuote(q, task, limits, 4999), asset.ErrDeliveryPointsInsufficient)
+	lower := limits
+	lower.MaximumMicropoints--
+	require.ErrorIs(t, checkAutomaticPlanningQuote(q, task, lower, 5000), aicapability.ErrTextBudgetInsufficient)
+	lower = limits
+	lower.MaximumCostMicros--
+	require.ErrorIs(t, checkAutomaticPlanningQuote(q, task, lower, 5000), aicapability.ErrTextBudgetInsufficient)
+	task.CostMicros--
+	require.ErrorIs(t, checkAutomaticPlanningQuote(q, task, limits, 5000), aicapability.ErrTextBudgetInsufficient)
+}

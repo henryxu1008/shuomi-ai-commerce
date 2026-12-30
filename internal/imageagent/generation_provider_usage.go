@@ -161,7 +161,7 @@ func (f GenerationFact) validateAsyncProductImage() error {
 		if f.Reservation != (GenerationReservationReceipt{}) || f.Settlement != (GenerationSettlementReceipt{}) {
 			return ErrValidation
 		}
-	} else if f.Intent.UsesDirectSettlement() {
+	} else if f.Intent.IsUnreservedDirectSettlement() {
 		if f.Reservation != (GenerationReservationReceipt{}) ||
 			(f.Settlement != (GenerationSettlementReceipt{}) && !f.matchesSettlement(f.Settlement)) {
 			return ErrValidation

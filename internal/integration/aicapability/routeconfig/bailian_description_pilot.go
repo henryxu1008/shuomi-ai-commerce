@@ -125,8 +125,11 @@ func pilotPolicy(catalog *Catalog, target bailianVerificationTarget, org string,
 		return governed.RoutePolicy{}, d.ErrNeedsConfiguration
 	}
 	anchor := catalog.definitions[scope][candidates[0]]
-	if anchor.Text == nil || anchor.MaximumMicropoints <= 0 {
+	if anchor.Text == nil || anchor.MaximumMicropoints < 0 {
 		return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+	}
+	if anchor.MaximumMicropoints > 0 {
+		maximumMicropoints = min(maximumMicropoints, anchor.MaximumMicropoints)
 	}
 	p := anchor.Text.ShapeProfile()
 	p.PromptVersion = prompt
@@ -136,7 +139,7 @@ func pilotPolicy(catalog *Catalog, target bailianVerificationTarget, org string,
 	p.MaximumPromptTokens = min(p.MaximumPromptTokens, inputCap)
 	p.MaximumCompletionTokens = min(p.MaximumCompletionTokens, governed.BailianDescriptionOutputCap)
 	return bailianPilotPolicy(p, target, operation, "qwen-description-pilot", governed.BailianDescriptionPilotPolicy, version,
-		anchor.MaximumCostMicros, min(anchor.MaximumMicropoints, maximumMicropoints))
+		anchor.MaximumCostMicros, maximumMicropoints)
 }
 
 func bailianPilotPolicy(p aicapability.ModelProfile, target bailianVerificationTarget, operation aicapability.Operation, name, adapterPolicy, version string, maxCost, maxPoints int64) (governed.RoutePolicy, error) {

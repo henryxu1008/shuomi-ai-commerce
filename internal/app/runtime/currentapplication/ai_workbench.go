@@ -248,7 +248,7 @@ func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 		bound := false
 		for _, binding := range cfg.ModelRoutePricing.Bindings {
 			if binding.Scope.OrganizationID == org && binding.Scope.Capability == string(aicapability.OperationAIWorkbenchChatImages) &&
-				binding.Text != nil && binding.ReferenceVersion != "" && binding.ConnectionID != "" && binding.PriceID != "" && binding.MaximumMicropoints > 0 {
+				binding.Text != nil && binding.ReferenceVersion != "" && binding.ConnectionID != "" && binding.PriceID != "" && binding.MaximumMicropoints >= 0 {
 				bound = true
 				break
 			}
@@ -287,7 +287,7 @@ func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 		for _, binding := range cfg.ModelRoutePricing.Bindings {
 			if binding.Scope.OrganizationID == org && binding.Scope.Capability == string(aicapability.OperationAIWorkbenchProjectPlan) &&
 				binding.Text != nil && binding.ReferenceVersion != "" && binding.ConnectionID != "" && binding.PriceID != "" &&
-				(!estimated || binding.MaximumMicropoints > 0) {
+				binding.MaximumMicropoints >= 0 {
 				bound = true
 				break
 			}

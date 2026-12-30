@@ -584,7 +584,7 @@ func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, co
 		for _, id := range managed.Catalog.Candidates(scope) {
 			def := managed.Catalog.definitions[scope][id]
 			if def.Text == nil || optionalScope != (d.Scope{}) &&
-				(def.MaximumMicropoints <= 0 || !d.ValidFact(def.ReferenceVersion, 128) ||
+				(def.MaximumMicropoints < 0 || !d.ValidFact(def.ReferenceVersion, 128) ||
 					!d.ValidFact(def.ConnectionID, 128) || !d.ValidFact(def.PriceID, 128)) {
 				continue
 			}
@@ -628,7 +628,9 @@ func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, co
 			profile.AdapterPolicyVersion = aicapability.BailianOptionalProjectPlanPolicy
 			profile.MaximumPromptTokens = min(profile.MaximumPromptTokens, governed.BailianProjectPlanInputCap)
 			profile.MaximumCompletionTokens = min(profile.MaximumCompletionTokens, governed.BailianProjectPlanOutputCap)
-			anchor.MaximumMicropoints = min(anchor.MaximumMicropoints, bailianProjectPlanMaximumMicropoints)
+			if anchor.MaximumMicropoints == 0 || anchor.MaximumMicropoints > bailianProjectPlanMaximumMicropoints {
+				anchor.MaximumMicropoints = bailianProjectPlanMaximumMicropoints
+			}
 		}
 		profile.ImagePromptTokenEstimate = 0
 		if adapter == governed.AdapterGRSaiResponses && !governed.ValidRouteShape(profile, op) {

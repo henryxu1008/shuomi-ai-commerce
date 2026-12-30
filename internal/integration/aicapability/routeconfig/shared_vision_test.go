@@ -35,6 +35,7 @@ func TestVisionQualificationIsSeparateFromTextConsumersAndUsesOfficialPrice(t *t
 	text.AdapterPolicyVersion = "text-v1"
 	text.PromptVersion = "prompt"
 	text.OutputSchemaVersion = "schema"
+	text.MaximumPromptTokens = 6_000 // the priced text envelope fits both published tariffs
 	defs := []Definition{}
 	for op, profile := range map[aicapability.Operation]aicapability.ModelProfile{aicapability.OperationProductAgentDecision: text, aicapability.OperationProductImageAnalysis: p} {
 		defs = append(defs, Definition{Manufacturer: "openai", Region: "global", ServiceType: "standard-sync", Channel: "openai-direct", PriceID: "fixture-price", ReferenceVersion: ref.Version, BoundEvidenceVersion: "fixture-bound", Scope: d.Scope{OrganizationID: "org", Capability: string(op)}, Text: &governed.RoutePolicy{Profile: profile, AdmittedCredentialVersion: "credential", AdmittedEndpointIdentityDigest: p.EndpointIdentityDigest}, MaximumCostMicros: 10000})
@@ -83,6 +84,9 @@ func TestVisionQualificationIsSeparateFromTextConsumersAndUsesOfficialPrice(t *t
 			require.Len(t, q.TextProfiles, 1)
 			operation := aicapability.OperationProductImageAnalysis
 			profile := q.TextProfiles[string(operation)]
+			limits := q.TextPurposeSpendLimits[string(operation)]
+			require.EqualValues(t, 10_000, limits.MaximumCostMicros)
+			require.EqualValues(t, 1_000_000, limits.MaximumMicropoints, "the dynamic point allowance cannot exceed the original amount")
 			require.True(t, aicapability.SingleImageProfile(profile))
 			require.Equal(t, tc.cnyInput, profile.InputMicrosPerMillion)
 			require.Equal(t, tc.cnyOutput, profile.OutputMicrosPerMillion)

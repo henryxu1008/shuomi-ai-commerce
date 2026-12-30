@@ -498,6 +498,7 @@ func exerciseListingCopyFieldExecution(t *testing.T, ctx context.Context, f *acq
 		require.True(t, found)
 		require.Equal(t, result.Task.AgentRunID, pending.State.RunID)
 		require.Equal(t, agent.StopModelUnknown, pending.State.StopReason)
+		unknownLedger := requireNativePendingLedger(t, f.owner, owner.OrganizationID, 1, original.InvocationID, firstLedger)
 		afterRead := credentials.reads.Load()
 		for _, actionKey := range []string{uuid.NewString(), uuid.NewString()} {
 			p, key, mayCreate, err := app.store.ClaimOfflineListingCopy(actor, owner, chatID, msgKey, member, actionKey, true, authorize, app.agent.store.Lookup)
@@ -514,7 +515,7 @@ func exerciseListingCopyFieldExecution(t *testing.T, ctx context.Context, f *acq
 		require.Equal(t, afterRead, credentials.reads.Load())
 		require.EqualValues(t, 2, calls.Load())
 		require.Zero(t, plannerCalls.Load())
-		require.Equal(t, firstLedger, snapshotOrganizationResourceLedger(t, f.owner, owner.OrganizationID))
+		require.Equal(t, unknownLedger, snapshotOrganizationResourceLedger(t, f.owner, owner.OrganizationID))
 		t.Log("second field missing provider usage: exact description Task/Run/Invocation stays UNKNOWN, confirmation and repeated continue send neither field again, only the original selling-points ledger debit remains")
 		return
 	}
@@ -530,17 +531,13 @@ func exerciseListingCopyFieldExecution(t *testing.T, ctx context.Context, f *acq
 	payer := payerFor(firstResult.Task.UsageReceipts[0].InvocationID)
 	require.NotEmpty(t, payer)
 	require.Equal(t, payer, payerFor(result.Task.UsageReceipts[0].InvocationID))
-	var op []string
-	require.NoError(t, f.owner.Table("saas_organization_resource_operations").Where("organization_id=? AND operation_type LIKE 'model_point_%'", owner.OrganizationID).Pluck("operation_type", &op).Error)
-	require.Equal(t, []string{"model_point_actual_finalize", "model_point_actual_finalize"}, op)
+	requireNativePointLedger(t, f.owner, owner.OrganizationID, 2, "")
 	require.EqualValues(t, 30, firstResult.Task.UsageReceipts[0].Tokens)
 	require.EqualValues(t, 30, result.Task.UsageReceipts[0].Tokens)
-	var debit, reservations, holds int64
+	var debit, holds int64
 	require.NoError(t, f.owner.Raw("SELECT COALESCE(SUM(consumed),0) FROM saas_organization_resource_buckets WHERE organization_id=? AND resource_type='ai_point'", owner.OrganizationID).Scan(&debit).Error)
 	require.EqualValues(t, 100000, debit)
-	require.NoError(t, f.owner.Table("saas_organization_resource_reservations").Where("organization_id=?", owner.OrganizationID).Count(&reservations).Error)
 	require.NoError(t, f.owner.Table("saas_model_text_risk_holds").Where("organization_id=?", owner.OrganizationID).Count(&holds).Error)
-	require.Zero(t, reservations)
 	require.Zero(t, holds)
 	settled := snapshotOrganizationResourceLedger(t, f.owner, owner.OrganizationID)
 	afterReads := credentials.reads.Load()

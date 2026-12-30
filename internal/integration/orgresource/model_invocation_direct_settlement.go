@@ -22,6 +22,9 @@ type directModelReceipt struct {
 }
 
 func (r *GormModelInvocationRepository) finalizeDirectModelUsage(ctx context.Context, fact aicapability.InvocationRecord) error {
+	if fact.ReserveBeforeSend {
+		return r.finalize(ctx, fact)
+	}
 	actual, proof, err := directModelTerminal(fact)
 	if err != nil {
 		return err
@@ -183,13 +186,27 @@ func (r *GormModelInvocationRepository) readDirectModelSettlement(ctx context.Co
 	if err := r.db.WithContext(ctx).Where("organization_id = ? AND operation_id = ?", fact.TenantID, modelPointKey("finalize", fact.InvocationID)).Take(&op).Error; err != nil {
 		return directModelReceipt{}, err
 	}
-	if err = verifyDirectModelReceipt(op, actual, proof); err != nil {
+	return verifiedDirectReceipt(r.db.WithContext(ctx), fact, op, actual, proof, customerLimit)
+}
+
+func verifiedDirectReceipt(tx *gorm.DB, fact aicapability.InvocationRecord, op organizationResourceOperationRow, actual int64, proof string, customerLimit *int64) (directModelReceipt, error) {
+	if err := verifyDirectModelReceipt(op, actual, proof); err != nil {
 		return directModelReceipt{}, err
 	}
 	var receipt directModelReceipt
-	err = json.Unmarshal([]byte(op.ImmutableResult), &receipt)
+	err := json.Unmarshal([]byte(op.ImmutableResult), &receipt)
 	if err == nil && customerLimit != nil && receipt.Charged > *customerLimit {
 		return directModelReceipt{}, orgresource.ErrInvalidOwnerProof
+	}
+	if err == nil && fact.ReserveBeforeSend {
+		view, e := inspectModelPointReservation(tx, fact)
+		if e != nil {
+			return directModelReceipt{}, e
+		}
+		if view.State != string(orgresource.ReservationCommitted) || view.ChargeEvidenceID != proof || view.SettledAt == nil || view.SettledAt.IsZero() ||
+			view.SettlementOperationID == nil || *view.SettlementOperationID != op.OperationID || receipt.Charged != min(actual, view.Quantity) {
+			return directModelReceipt{}, orgresource.ErrInvalidOwnerProof
+		}
 	}
 	return receipt, err
 }

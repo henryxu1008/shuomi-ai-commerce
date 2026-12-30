@@ -1,5 +1,7 @@
 # 企业统一模型配置与参考价格估算
 
+> 新业务派发适用[平台业务预留合同](./unified-base-prepaid-resources.md)及[费用上限规则](./domains/ai/platform-model-channels.md)（#2552）。涉及原直扣及独立用途点限必填的条款仅用于追溯，其他权限和历史结算约束继续有效。
+
 > [#2095 业务用途选模](domains/ai/platform-model-channels.md#业务用途选模)于 2026-12-15 通过独立评审，`IMPLEMENTATION_READY` 限原合同所列既有消费者的逐用途指定、恢复和组合文案独立选模。原资格与计费限制继续有效。
 
 > **现行适用范围**：本文持有企业共享模型选择、原选择快照、参考价估算、汇率、微点及原账本合同。后续[平台渠道与租户选用](domains/ai/platform-model-channels.md)明确同一配置 owner 的版本化局部类别快照、平台开放及双作用域凭据，替代原三类必须同时保存/全部合格的产品限制；[企业自有渠道用量](domains/ai/enterprise-owned-model-usage.md)明确自有渠道只记录用量、平台渠道按原合同扣点。其它模型/业务只引用这些规则，不另建当前值或账本。[多型号发布](domains/ai/configurable-text-models-design.md)、[Eino 准入](domains/ai/eino-model-admission.md)及[模型无关商品规划](domains/ai/model-neutral-product-planning.md)负责各自增量。当前仍须对企业所选文本模型检查已接线且启用的全部普通文本用途；原版将按单项用途覆盖列为 #1781 待评估事项，该部分现按上方 #2095 的准入范围执行。

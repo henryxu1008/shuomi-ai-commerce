@@ -15,7 +15,7 @@ import (
 const imageDirectFinalize = "image_generation_actual_finalize"
 
 // CheckGenerationDirectSpend checks current funding at the send boundary.
-// The commercial ledger is changed only by the later verified usage receipt.
+// An exact hold counts as funded even when it used the last available point.
 func (r *GormImageGenerationRepository) CheckGenerationDirectSpend(ctx context.Context, intent imageagent.GenerationIntent) error {
 	if !intent.UsesDirectSettlement() {
 		return orgresource.ErrInvalidOwnerProof
@@ -33,7 +33,7 @@ func (r *GormImageGenerationRepository) CheckGenerationDirectSpend(ctx context.C
 	if err != nil {
 		return err
 	}
-	if bucket.Available <= 0 {
+	if !intent.ReserveBeforeSend && bucket.Available <= 0 {
 		return imageGenerationPointsDenial(orgresource.ErrInsufficientBalance)
 	}
 	if err := validResourceQuantityUnit(string(orgresource.ResourceAIPoint), bucket.QuantityUnit); err != nil {
@@ -52,6 +52,25 @@ func (r *GormImageGenerationRepository) CheckGenerationDirectSpend(ctx context.C
 	}
 	if limit.Version != intent.LimitVersion {
 		return orgresource.ErrMemberLimitVersionConflict
+	}
+	if intent.ReserveBeforeSend {
+		fact, err := r.readFact(ctx, intent.Identity)
+		if err != nil {
+			return err
+		}
+		if fact.Intent != intent || fact.State != imageagent.GenerationPrepared || fact.Reservation.ReservationID == "" ||
+			bucket.Available < 0 || bucket.Reserved < intent.Points || limit.Consumed < 0 || limit.Reserved < intent.Points ||
+			limit.MonthlyLimit < limit.Consumed || limit.MonthlyLimit-limit.Consumed < limit.Reserved {
+			return orgresource.ErrInvalidOwnerProof
+		}
+		var hold organizationResourceReservationRow
+		if err := r.db.WithContext(ctx).Where("organization_id = ? AND reservation_id = ?", org, fact.Reservation.ReservationID).Take(&hold).Error; err != nil {
+			return err
+		}
+		if !matchesImageReservation(fact, hold) || hold.State != string(orgresource.ReservationReserved) {
+			return orgresource.ErrInvalidOwnerProof
+		}
+		return nil
 	}
 	if limit.Consumed < 0 || limit.Reserved < 0 || limit.MonthlyLimit <= limit.Consumed || limit.MonthlyLimit-limit.Consumed <= limit.Reserved {
 		return imageGenerationPointsDenial(orgresource.ErrMemberLimitExceeded)

@@ -233,11 +233,11 @@ func storeChoiceApprovalRequests(t *testing.T, channels *qualified.PlatformChann
 }
 
 type storeChoiceFixtureLostReceipt struct {
-	aicapability.InvocationUsageSettler
+	*resourceadapter.GormModelInvocationRepository
 }
 
 func (f storeChoiceFixtureLostReceipt) SettleAIInvocationUsage(ctx context.Context, org, member, id string, usage int64, at time.Time) error {
-	if err := f.InvocationUsageSettler.SettleAIInvocationUsage(ctx, org, member, id, usage, at); err != nil {
+	if err := f.GormModelInvocationRepository.SettleAIInvocationUsage(ctx, org, member, id, usage, at); err != nil {
 		return err
 	}
 	return errors.New("fixture lost settlement acknowledgement")
@@ -503,7 +503,7 @@ func testStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T, systemOne, intentO
 	require.NoError(t, resourceadapter.AutoMigrate(resource.owner))
 	limits, err := resourceadapter.NewGormMemberLimitRepository(resource.owner, resourceadapter.TransactionConfig{})
 	require.NoError(t, err)
-	const funding = int64(100_000)
+	const funding = int64(10_000_000)
 	_, err = limits.SetMonthlyLimit(ctx, orgresource.SetMemberLimitExecution{
 		UnitVersion: aicapability.AIPointMicrounitV1, OrganizationID: "B", MemberID: "member-B-admin",
 		ActorID: "admin", OperationID: "intent-fixture-limit", Target: funding,
@@ -982,7 +982,7 @@ func testStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T, systemOne, intentO
 		require.Equal(t, http.StatusOK, code, string(raw))
 		require.Contains(t, string(raw), `"state":"COMPLETE"`)
 	}
-	require.Zero(t, receipt(zero))
+	require.Equal(t, expectedActual, receipt(zero), "concurrent use of free funds cannot spend the hold")
 	_, zeroFact := original(zero)
 	require.True(t, zeroFact.UsageKnown)
 	require.Greater(t, zeroFact.TotalTokens, 0)
@@ -1073,15 +1073,21 @@ func testStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T, systemOne, intentO
 
 	var consumed int64
 	require.NoError(t, resource.owner.Raw("SELECT consumed FROM saas_organization_resource_buckets WHERE organization_id=? AND resource_type='ai_point'", "B").Scan(&consumed).Error)
-	require.EqualValues(t, 2*expectedActual, consumed)
+	require.EqualValues(t, 3*expectedActual, consumed)
+	require.True(t, unknownFact.ReserveBeforeSend)
+	unknownBound, err := unknownFact.ReservedDispatchMicropoints()
+	require.NoError(t, err)
+	var reserved int64
+	require.NoError(t, resource.owner.Raw("SELECT reserved FROM saas_organization_resource_buckets WHERE organization_id=? AND resource_type='ai_point'", "B").Scan(&reserved).Error)
+	require.Equal(t, unknownBound, reserved)
 
 	for _, entry := range []struct {
 		query string
 		count int64
 	}{
-		{"SELECT COUNT(*) FROM saas_organization_resource_reservations", 0},
+		{"SELECT COUNT(*) FROM saas_organization_resource_reservations", 4},
 		{"SELECT COUNT(*) FROM saas_model_text_risk_holds", 0},
-		{"SELECT COUNT(*) FROM saas_organization_resource_operations WHERE operation_type IN ('model_point_reserve','model_point_release','model_point_finalize')", 0},
+		{"SELECT COUNT(*) FROM saas_organization_resource_operations WHERE operation_type='model_point_reserve' AND state='succeeded'", 4},
 		{"SELECT COUNT(*) FROM saas_organization_resource_operations WHERE operation_type='model_point_actual_finalize'", 3},
 	} {
 		var count int64

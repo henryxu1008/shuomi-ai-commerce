@@ -270,20 +270,16 @@ func exerciseSharedSellingPointsFixture(t *testing.T, ctx context.Context, f *ac
 			require.NoError(t, err)
 			require.True(t, found)
 			require.Equal(t, agent.StopModelUnknown, run.State.StopReason)
-			require.Equal(t, before, after)
+			require.Equal(t, after, requireNativePendingLedger(t, f.owner, owner.OrganizationID, 1, fact.InvocationID, before))
 		} else {
 			require.True(t, receipt.UsageKnown && receipt.SettlementConfirmed)
 			require.EqualValues(t, product.inputTokens+product.outputTokens, receipt.Tokens)
-			var debit, reservations, holds int64
+			var debit, holds int64
 			require.NoError(t, f.owner.Raw("SELECT consumed FROM saas_organization_resource_buckets WHERE organization_id=? AND resource_type='ai_point'", owner.OrganizationID).Scan(&debit).Error)
 			require.Equal(t, product.debit, debit)
-			require.NoError(t, f.owner.Table("saas_organization_resource_reservations").Where("organization_id=?", owner.OrganizationID).Count(&reservations).Error)
 			require.NoError(t, f.owner.Table("saas_model_text_risk_holds").Where("organization_id=?", owner.OrganizationID).Count(&holds).Error)
-			require.Zero(t, reservations)
 			require.Zero(t, holds)
-			var operations []string
-			require.NoError(t, f.owner.Table("saas_organization_resource_operations").Where("organization_id=? AND operation_type LIKE 'model_point_%'", owner.OrganizationID).Pluck("operation_type", &operations).Error)
-			require.Equal(t, []string{"model_point_actual_finalize"}, operations)
+			requireNativePointLedger(t, f.owner, owner.OrganizationID, 1, "")
 		}
 		if index == 0 {
 			queued := prepare(chat)
@@ -313,6 +309,7 @@ func exerciseSharedSellingPointsFixture(t *testing.T, ctx context.Context, f *ac
 			require.NoError(t, err)
 			require.Equal(t, blocked.Task.ID, blockedFact.BusinessTaskID)
 			require.True(t, blockedFact.NotSent())
+			after = requireNativeClaimRejected(t, f.owner, owner.OrganizationID, after)
 			readsAfter = readsAtWithdrawal.Load()
 			require.Equal(t, readsAfter, credentials.reads.Load())
 			page := string(dualTitleHTTP(t, server, owner, "GET", chat, "", "", 200))

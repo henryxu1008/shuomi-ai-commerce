@@ -342,7 +342,11 @@ func TestWorkbenchEstimatedProjectPlanAnchorCanExceedTaskBudget(t *testing.T) {
 		t.Fatalf("an estimate-only optional project plan uses its smaller task budget: %v", err)
 	}
 	cfg.ModelRoutePricing.Bindings[0].MaximumMicropoints = 0
+	if err := w.validate(cfg); err != nil {
+		t.Fatalf("priced estimate must be admissible without a separate point limit: %v", err)
+	}
+	cfg.ModelRoutePricing.Bindings[0].MaximumMicropoints = -1
 	if err := w.validate(cfg); err == nil {
-		t.Fatal("estimated project planning still requires its original positive purpose spend limit")
+		t.Fatal("negative limits cannot inherit the original amount")
 	}
 }

@@ -224,8 +224,8 @@ func TestDirectModelSettlementRecoversOriginalReceiptPostgres(t *testing.T) {
 
 }
 
-func TestDirectBailianImagePlanningReadsSameTaskChargeWithoutReservation(t *testing.T) {
-	ctx := t.Context()
+func bailianImagePlanningFixture(t *testing.T) (*gorm.DB, *aistore.GormInvocationRecorder, *GormModelInvocationRepository, aicapability.InvocationRecord) {
+	t.Helper()
 	start := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
 	native := openSQLiteStore(t)
 	db, _, _, auth, fact := modelPointFixtureWithDatabases(t, openSQLiteStore(t), native, start, aicapability.OperationProductImagePlanning)
@@ -245,10 +245,38 @@ func TestDirectBailianImagePlanningReadsSameTaskChargeWithoutReservation(t *test
 	fact.OfficialTariff.Rates = aicapability.OfficialModelRates{InputText: 800_000, CachedInputText: 100_000, OutputText: 2_700_000}
 	fact.PolicyVersion = fact.OfficialTariff.PriceVersion
 	fact.SettlementVersion = aicapability.InvocationDirectSettlementV1
+	return db, recorder, repo, fact
+}
+
+func TestPrepaidBailianImagePlanningReadsSameTaskCharge(t *testing.T) {
+	ctx := t.Context()
+	_, recorder, repo, fact := bailianImagePlanningFixture(t)
+	fact.ReserveBeforeSend = true
+	fact.MaximumPromptTokens, fact.MaximumCompletionTokens = 50, 10
 	claim, err := recorder.ClaimInvocation(ctx, fact)
 	require.NoError(t, err)
 	require.True(t, claim)
-	fact.Outcome, fact.UsageKnown, fact.FinishedAt = aicapability.InvocationSucceeded, true, start.Add(time.Second)
+	require.NoError(t, recorder.ReserveAIInvocationUsage(ctx, fact.TenantID, fact.MemberID, fact.InvocationID, 60, fact.StartedAt))
+	view, err := repo.InspectModelInvocationReservation(ctx, fact.TenantID, fact.InvocationID)
+	require.NoError(t, err)
+	require.EqualValues(t, 6700, view.Quantity)
+	fact.Outcome, fact.UsageKnown, fact.FinishedAt = aicapability.InvocationSucceeded, true, fact.StartedAt.Add(time.Second)
+	fact.PromptTokens, fact.CompletionTokens, fact.TotalTokens = 3, 2, 5
+	fact.BillableUsage = syntheticUncachedUsage(3, 2)
+	fact.ProviderRequestID, fact.OutputHash = "synthetic-response", "synthetic-output"
+	require.NoError(t, recorder.RecordInvocation(ctx, fact))
+	points, err := repo.ReadProductImagePlanningSettlement(ctx, fact.TenantID, fact.UserID, fact.MemberID, fact.BusinessTaskID, fact.InvocationID, fact.InputHash, fact.OutputHash)
+	require.NoError(t, err)
+	require.EqualValues(t, 780, points)
+}
+
+func TestDirectBailianImagePlanningReadsSameTaskChargeWithoutReservation(t *testing.T) {
+	ctx := t.Context()
+	db, recorder, repo, fact := bailianImagePlanningFixture(t)
+	claim, err := recorder.ClaimInvocation(ctx, fact)
+	require.NoError(t, err)
+	require.True(t, claim)
+	fact.Outcome, fact.UsageKnown, fact.FinishedAt = aicapability.InvocationSucceeded, true, fact.StartedAt.Add(time.Second)
 	fact.PromptTokens, fact.CompletionTokens, fact.TotalTokens = 3513, 1260, 4773
 	fact.BillableUsage = syntheticUncachedUsage(3513, 1260)
 	fact.ProviderRequestID, fact.OutputHash = "synthetic-response", "synthetic-output"

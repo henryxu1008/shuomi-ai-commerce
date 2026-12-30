@@ -220,10 +220,10 @@ func testFormalAcquisitionTitleHTTP(t *testing.T, ctx context.Context, db *gorm.
 		require.False(t, confirmed.Task.CanReview)
 		require.Zero(t, calls.Load())
 		require.Zero(t, plannerCalls.Load())
-		require.Equal(t, initial, snapshotOwnedChannelPointLedger(t, db))
+		afterReject := requireNativeClaimRejected(t, db, org.OrganizationID, initial)
 		require.Contains(t, string(call("POST", confirmPath, confirmation, "", 200)), confirmed.Task.ID)
 		require.Zero(t, calls.Load())
-		require.Equal(t, initial, snapshotOwnedChannelPointLedger(t, db))
+		require.Equal(t, afterReject, snapshotOwnedChannelPointLedger(t, db))
 		var claims []struct {
 			Outcome     aicapability.InvocationOutcome
 			ErrorCode   string
@@ -242,17 +242,11 @@ func testFormalAcquisitionTitleHTTP(t *testing.T, ctx context.Context, db *gorm.
 	require.True(t, confirmed.Task.CanReview, confirmed.Task.Reason)
 	require.EqualValues(t, 1, calls.Load())
 	require.Zero(t, plannerCalls.Load())
-	var pointOps []string
-	require.NoError(t, db.Table("saas_organization_resource_operations").Where("organization_id=? AND operation_type LIKE 'model_point_%'", org.OrganizationID).
-		Pluck("operation_type", &pointOps).Error)
-	require.Equal(t, []string{"model_point_actual_finalize"}, pointOps)
+	requireNativePointLedger(t, db, org.OrganizationID, 1, "")
 	var consumed int64
 	require.NoError(t, db.Raw("SELECT consumed FROM saas_organization_resource_buckets WHERE organization_id = ? AND resource_type = 'ai_point'", org.OrganizationID).
 		Scan(&consumed).Error)
 	require.EqualValues(t, 50_000, consumed)
-	var reservations int64
-	require.NoError(t, db.Table("saas_organization_resource_reservations").Where("organization_id = ?", org.OrganizationID).Count(&reservations).Error)
-	require.Zero(t, reservations)
 	after := snapshotOwnedChannelPointLedger(t, db)
 	approve(qualification.BailianAcquisitionTitleApproval{})
 	require.Contains(t, string(call("POST", confirmPath, confirmation, "", 200)), confirmed.Task.ID)

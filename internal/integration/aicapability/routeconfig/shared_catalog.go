@@ -599,10 +599,13 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 			}
 			operation := aicapability.Operation(def.Scope.Capability)
 			advisory := operation == aicapability.OperationProductResearchDecision || operation == aicapability.OperationProductSelectionDecision
-			missingPoints := def.MaximumMicropoints < 0 || !advisory && def.MaximumMicropoints == 0
+			if def.MaximumMicropoints < 0 {
+				q.Reason = "POINT_BUDGET_MISSING"
+				return q, nil
+			}
 			if officialResponses {
 				in, out, err := price.ReferenceCNYTextRates()
-				if err != nil || missingPoints {
+				if err != nil {
 					q.Reason = "COST_BOUND_MISSING"
 					return q, nil
 				}
@@ -616,7 +619,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 			if bailianResponses {
 				p.Currency, p.CostPricingVersion = "CNY", price.PriceVersion
 				p.InputMicrosPerMillion, p.OutputMicrosPerMillion = price.Rates.InputText, price.Rates.OutputText
-				if missingPoints || !governed.ValidRouteProfile(p, operation) {
+				if !governed.ValidRouteProfile(p, operation) {
 					q.Reason = "COST_BOUND_MISSING"
 					return q, nil
 				}
@@ -639,7 +642,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 				return q, nil
 			}
 			if aicapability.MultiImageTextOperation(operation) &&
-				(!grsaiVision && !bailianVision && !p.CNYRatesCoverUSDTariff() || def.MaximumMicropoints <= 0) {
+				!grsaiVision && !bailianVision && !p.CNYRatesCoverUSDTariff() {
 				q.Reason = "COST_BOUND_MISSING"
 				return q, nil
 			}
@@ -650,11 +653,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 					q.Reason = "COST_BOUND_MISSING"
 					return q, nil
 				}
-				if def.MaximumMicropoints <= 0 {
-					q.Reason = "POINT_BUDGET_MISSING"
-					return q, nil
-				}
-				if def.MaximumMicropoints > 30_000_000 {
+				if def.MaximumMicropoints > aicapability.ProductVisionMaxMicropoints {
 					q.Reason = "POINT_BUDGET_EXCEEDED"
 					return q, nil
 				}
@@ -674,35 +673,46 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 				q.Reason = "COST_BOUND_MISSING"
 				return q, nil
 			}
-			if advisory {
-				if price.IsReferenceEstimate() && def.MaximumMicropoints == 0 && !directDecisionReferenceFits(p, costLimit) {
+			// A fixed quote prices the whole approved token envelope. Dynamic
+			// consumers still size the actual request inside both ceilings.
+			// Never replace the configured scope (used for stronger planning
+			// proofs and execution identity) with a calculated point amount.
+			limit := def.MaximumMicropoints
+			direct := !enterpriseText && !resolved.fixedMiniPurposes
+			if advisory || direct && !dynamicPurpose && limit == 0 {
+				if limit == 0 && !directReferenceFits(p, costLimit) {
 					q.Reason = "COST_BOUND_MISSING"
 					return q, nil
 				}
-				points, reason := decisionReservation(p, aicapability.TextPurposeSpendLimits{
-					MaximumCostMicros: costLimit, MaximumMicropoints: def.MaximumMicropoints,
+				points, reason := fixedTextReservation(p, aicapability.TextPurposeSpendLimits{
+					MaximumCostMicros: costLimit, MaximumMicropoints: limit,
 				})
 				if reason != "" {
 					q.Reason = reason
 					return q, nil
 				}
-				def.MaximumMicropoints = points
-			} else if def.MaximumMicropoints > 0 {
+				limit = points
+			} else if limit > 0 || direct && dynamicPurpose {
 				points, err := price.ReserveTextMicropoints(p.MaximumPromptTokens, p.MaximumCompletionTokens)
-				if err != nil || !dynamicPurpose && points > def.MaximumMicropoints {
+				if err != nil || points <= 0 || !dynamicPurpose && points > limit {
 					q.Reason = "POINT_BUDGET_EXCEEDED"
 					return q, nil
 				}
+				if limit == 0 {
+					limit = dynamicPointCeiling(p, costLimit, points)
+					if limit <= 0 {
+						q.Reason = "COST_BOUND_MISSING"
+						return q, nil
+					}
+				}
 			}
-			if advisory || paidBailian || dynamicPurpose || resolved.fixedMiniPurposes && operation == aicapability.OperationAIWorkbenchChatPlan ||
-				bailianResponses && operation == aicapability.OperationProductContentDecision &&
-					def.Text.TextCapacity.UsesEstimate() {
+			if direct || paidBailian || dynamicPurpose || resolved.fixedMiniPurposes && operation == aicapability.OperationAIWorkbenchChatPlan {
 				// Carry only this operation’s spending bounds to the reader.
 				if q.TextPurposeSpendLimits == nil {
 					q.TextPurposeSpendLimits = make(map[string]aicapability.TextPurposeSpendLimits)
 				}
 				q.TextPurposeSpendLimits[def.Scope.Capability] = aicapability.TextPurposeSpendLimits{
-					MaximumCostMicros: costLimit, MaximumMicropoints: def.MaximumMicropoints,
+					MaximumCostMicros: costLimit, MaximumMicropoints: limit,
 				}
 			}
 			q.TextProfiles[def.Scope.Capability] = p
@@ -892,9 +902,10 @@ func qualifyStrictProductPlanning(def Definition, profile aicapability.ModelProf
 	if !governed.ValidRouteProfile(profile, aicapability.OperationAIWorkbenchChatPlan) {
 		return aicapability.PlanningTokenBounds{}
 	}
-	cost, costErr := profile.MaximumCost()
-	points, pointsErr := profile.OfficialTariff.ReserveTextMicropoints(bounds.InputTokens, bounds.OutputTokens)
-	if costErr != nil || cost > def.MaximumCostMicros || pointsErr != nil || points > def.MaximumMicropoints {
+	_, reason := fixedTextReservation(profile, aicapability.TextPurposeSpendLimits{
+		MaximumCostMicros: def.MaximumCostMicros, MaximumMicropoints: def.MaximumMicropoints,
+	})
+	if reason != "" {
 		return aicapability.PlanningTokenBounds{}
 	}
 	return bounds

@@ -110,3 +110,22 @@ func SettleSuccessfulInvocation(ctx context.Context, record InvocationRecord, se
 	}
 	return settler.SettleAIInvocationUsage(ctx, record.TenantID, record.MemberID, record.InvocationID, int64(record.TotalTokens), record.FinishedAt.UTC())
 }
+
+// ReservedDispatchMicropoints prices only newly held dispatches on the
+// observed-usage protocol. It never changes the original tariff for settlement.
+func (f InvocationRecord) ReservedDispatchMicropoints() (int64, error) {
+	if !f.ReserveBeforeSend || f.SettlementVersion != InvocationDirectSettlementV1 ||
+		f.BillingMode != ModelPlatformPoints || !f.AllowsDirectModelSettlement() ||
+		!f.ValidPointInvocationCapacity() || f.TextEstimate != (TextEstimate{}) ||
+		f.ProviderRejectionProof != nil || !f.OfficialTariff.Valid() || !f.OfficialTariff.MatchesWireModel(f.ModelID) {
+		return 0, ErrInvalidInvocationUsage
+	}
+	t := f.OfficialTariff
+	if !f.IsDirectStoreRouteDecision() {
+		return t.ReserveTextMicropoints(f.MaximumPromptTokens, f.MaximumCompletionTokens)
+	}
+	// Both admitted Choice protocols charge input only. OpenAI may
+	// charge a cache write at a higher rate than ordinary input.
+	t.Rates.InputText = max(t.Rates.InputText, t.Rates.CachedInputText, t.Rates.CacheWriteInputText)
+	return t.micropoints(BillableModelUsage{MappingVersion: t.UsageVersion, Complete: true, InputText: f.MaximumPromptTokens}, true)
+}

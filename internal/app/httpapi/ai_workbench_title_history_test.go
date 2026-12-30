@@ -277,5 +277,5 @@ func (h *titleHistoryFixture) exercise(t *testing.T, ctx context.Context, f *acq
 	require.EqualValues(t, 3, claims)
 	require.EqualValues(t, 2, settlements)
 	require.Zero(t, plans.Load())
-	require.Equal(t, before, snapshotOwnedChannelPointLedger(t, f.owner))
+	requireNativePendingLedger(t, f.owner, owner.OrganizationID, 2, run.State.PendingInvocationID, before)
 }

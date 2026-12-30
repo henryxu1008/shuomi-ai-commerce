@@ -30,7 +30,7 @@ func TestEinoSharedCatalogNativeReferencePriceUsesTheSameQualificationOwner(t *t
 				p.ThinkingMode = "low"
 			}
 			def := Definition{Manufacturer: tc.manufacturer, Channel: "configured-channel", Region: "global", ServiceType: "standard-sync",
-				PriceID: "fixture-price", ReferenceVersion: ref.Version, MaximumCostMicros: 100,
+				PriceID: "fixture-price", ReferenceVersion: ref.Version, MaximumCostMicros: 102,
 				Scope: d.Scope{OrganizationID: "org", Capability: string(aicapability.OperationProductAgentDecision)},
 				Text:  &governed.RoutePolicy{Profile: p, AdmittedEndpointIdentityDigest: p.EndpointIdentityDigest}}
 			catalog, err := NewCatalog([]Definition{def})
@@ -48,6 +48,7 @@ func TestEinoSharedCatalogNativeReferencePriceUsesTheSameQualificationOwner(t *t
 			require.NoError(t, err)
 			require.True(t, q.Ready, q.Reason)
 			require.True(t, q.Text.OfficialTariff.IsReferenceEstimate())
+			require.EqualValues(t, 10_128, q.TextPurposeSpendLimits[def.Scope.Capability].MaximumMicropoints)
 			require.Equal(t, tc.model, q.Text.ModelID)
 			require.Equal(t, metadata.credential.Reference, q.Text.CredentialVersion)
 			scope := def.Scope

@@ -12,8 +12,8 @@ import (
 )
 
 // CheckCommerceGoalSpend is read-only. Only the winner of the original
-// Run-scoped claim can reach the provider. This snapshot is not a balance
-// guarantee: #1997 assigns a race/shortfall to the platform at actual debit.
+// Run-scoped claim can reach the provider. The current call's own hold is
+// already reflected in both available balance and monthly headroom.
 func (r *GormModelInvocationRepository) CheckCommerceGoalSpend(ctx context.Context, f aicapability.InvocationRecord) error {
 	if r == nil || r.db == nil || ctx == nil || !f.ValidCommerceGoalBinding() || f.BillingMode != aicapability.ModelPlatformPoints || f.Outcome != aicapability.InvocationDispatched {
 		return orgresource.ErrInvalidOwnerProof
@@ -47,7 +47,18 @@ func (r *GormModelInvocationRepository) CheckCommerceGoalSpend(ctx context.Conte
 	if err = validResourceQuantityUnit(string(orgresource.ResourceAIPoint), bucket.QuantityUnit); err != nil {
 		return err
 	}
-	if bucket.Available <= 0 {
+	var hold int64
+	if original.ReserveBeforeSend {
+		view, e := inspectModelPointReservation(r.db.WithContext(ctx), original)
+		if e != nil {
+			return e
+		}
+		if view.State != string(orgresource.ReservationReserved) || view.SettledAt != nil || view.SettlementOperationID != nil || view.Quantity <= 0 {
+			return orgresource.ErrInvalidOwnerProof
+		}
+		hold = view.Quantity
+	}
+	if bucket.Available < 0 || bucket.Reserved < hold || hold == 0 && bucket.Available == 0 {
 		return aicapability.NewError(aicapability.ErrorOrganizationPointBalance, "commerce_goal_send", orgresource.ErrInsufficientBalance)
 	}
 	limits := &GormMemberLimitRepository{runner: r.runner, now: func() time.Time { return now }}
@@ -58,7 +69,8 @@ func (r *GormModelInvocationRepository) CheckCommerceGoalSpend(ctx context.Conte
 	if limit.UnitVersion != orgresource.AIPointQuantityUnitV1 || limit.Consumed < 0 || limit.Reserved < 0 {
 		return orgresource.ErrInvalidOwnerProof
 	}
-	if limit.MonthlyLimit <= limit.Consumed || limit.MonthlyLimit-limit.Consumed <= limit.Reserved {
+	if limit.Reserved < hold || limit.MonthlyLimit < limit.Consumed || limit.MonthlyLimit-limit.Consumed < limit.Reserved ||
+		hold == 0 && limit.MonthlyLimit-limit.Consumed == limit.Reserved {
 		return aicapability.NewError(aicapability.ErrorMemberPointLimit, "commerce_goal_send", orgresource.ErrMemberLimitExceeded)
 	}
 	return nil

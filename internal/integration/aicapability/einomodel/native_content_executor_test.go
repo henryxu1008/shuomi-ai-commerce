@@ -58,10 +58,10 @@ func (l *nativeContentTestLedger) ClaimSharedPlatformDispatch(ctx context.Contex
 	return l.recordingLedger.ClaimInvocation(ctx, fact)
 }
 
-func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
+func TestNativeContentExecutorReservesOnlyAfterWireClaim(t *testing.T) {
 	for _, tc := range []struct {
 		name                      string
-		funds                     bool
+		funds, short              bool
 		unknown                   bool
 		revokeAfterClaim          bool
 		writerUnavailable         bool
@@ -80,6 +80,7 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 		{name: "replay after revocation retains original outcome", funds: true, replayAfterRevocation: true},
 		{name: "replay with invalid profile retains original outcome", funds: true, replayAfterProfileInvalid: true},
 		{name: "no_spend_authority"},
+		{name: "hold fails after claim", funds: true, short: true},
 		{name: "lost_response", funds: true, unknown: true},
 		{name: "late_revocation_after_claim", funds: true, revokeAfterClaim: true},
 		{name: "lost_claim_reply", funds: true, loseClaimReply: true},
@@ -99,6 +100,9 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 			source, err := (nativeCallingFixtureTool{}).Info(t.Context())
 			require.NoError(t, err)
 			ledger := &nativeContentTestLedger{writerUnavailable: tc.writerUnavailable}
+			if tc.short {
+				ledger.reserveErr = aicapability.NewError(aicapability.ErrorMemberPointLimit, "reserve", nil)
+			}
 			if tc.loseClaimReply {
 				ledger.claimErr = errors.New("synthetic claim acknowledgement lost")
 			}
@@ -171,14 +175,18 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 				require.Empty(t, ledger.records)
 				return
 			}
-			require.False(t, ledger.reserved)
+			require.Equal(t, sends != 0 || tc.writerUnavailable, ledger.reserved)
 			if !tc.funds || tc.purposeLimit {
 				require.ErrorIs(t, err, ErrNotDispatched)
 				require.Zero(t, sends)
 				require.Empty(t, ledger.records)
 				return
 			}
-			if tc.revokeAfterClaim || tc.purposeLimitAfterClaim || tc.payerChangesAfterClaim || tc.writerUnavailable {
+			if tc.revokeAfterClaim || tc.purposeLimitAfterClaim || tc.payerChangesAfterClaim || tc.writerUnavailable || tc.short {
+				if tc.short {
+					require.Len(t, ledger.records, 2)
+					require.Equal(t, "reservation_failed_before_dispatch", ledger.records[1].ErrorCode)
+				}
 				require.ErrorIs(t, err, ErrNotDispatched)
 				require.NotErrorIs(t, err, ErrOutcomeUnknown)
 				require.Zero(t, sends)
@@ -332,7 +340,7 @@ func TestNativeBailianContentUsesSharedClaimAndObservedUsage(t *testing.T) {
 				_, err = executor.GenerateNativeProductContent(t.Context(), in, messages, nil, admission)
 				require.ErrorIs(t, err, ErrOutcomeUnknown)
 				require.Equal(t, 1, sends)
-				require.False(t, ledger.reserved)
+				require.True(t, ledger.reserved)
 				return
 			}
 			if tc.invalid || tc.overLimit {
@@ -343,7 +351,7 @@ func TestNativeBailianContentUsesSharedClaimAndObservedUsage(t *testing.T) {
 				require.Equal(t, tc.output, message.Content)
 			}
 			require.Equal(t, 1, sends)
-			require.False(t, ledger.reserved)
+			require.True(t, ledger.reserved)
 			require.Len(t, ledger.records, 2)
 			if tc.invalid || tc.overLimit {
 				require.Equal(t, aicapability.InvocationUsageObservedFailed, ledger.records[1].Outcome)
