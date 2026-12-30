@@ -28,6 +28,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/imageagentpolicy"
+	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	imageagentworker "github.com/henryxu1008/shuomi-ai-commerce/internal/app/worker/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
@@ -43,11 +44,14 @@ import (
 	imageagenttools "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/tools"
 	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
 	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record"
 	imagepolicy "github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/imagepolicy"
 	productasset "github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	productimage "github.com/henryxu1008/shuomi-ai-commerce/internal/product/image"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/httpfixture"
@@ -197,8 +201,8 @@ func TestChain1LocalProductAcceptance(t *testing.T) {
 	require.Equal(t, applied.ApplyReceipt.PublicationID, exactProduct.PublicationID)
 	require.Equal(t, "Reviewed chain product", exactProduct.Snapshot.Title)
 
-	// Store Center: use current Subscription, quota, audit and Store creation
-	// state machine. No final Store or entitlement row is inserted by the test.
+	// Store records have no subscription quota. Creation and replay must
+	// persist exactly one Store Center audit event for the original actor.
 	storeRepository, err := storecenter.NewGormStoreRepository(db)
 	require.NoError(t, err)
 	auditRepository, err := storecenter.NewGormAuditRepository(db)
@@ -217,6 +221,12 @@ func TestChain1LocalProductAcceptance(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, storeReplay.Replayed)
 	require.Equal(t, storeID, storeReplay.Store.ID())
+	createdEvent, err := auditRepository.Get(t.Context(), chain1Organization, storeCreate.IdempotencyKey, storecenter.AuditActionStoreCreated)
+	require.NoError(t, err)
+	require.NotNil(t, createdEvent)
+	require.Equal(t, chain1Actor, createdEvent.ActorSubject)
+	require.Equal(t, storeID, createdEvent.StoreID)
+	require.Equal(t, storecenter.AuditOutcomeSucceeded, createdEvent.Outcome)
 
 	// DRAFT-S1 is not ready for the exact applied version before approval.
 	draftApp, _, err := func() (*http.Server, record.Reader, error) {
@@ -387,6 +397,61 @@ func TestChain1LocalProductAcceptance(t *testing.T) {
 	require.Equal(t, 1, objects.countPrefix("image-agent/public/"))
 	require.Equal(t, imageCallsAfterGeneration, imagePorts.calls.Load(), "approval replay must not redispatch providers")
 
+	// Acquisition approves a product main image. That approval does not grant
+	// use in a SHEIN draft, even for the same product and exact version.
+	require.Equal(t, "product", inventory.Scope.TargetPlatform)
+	require.EqualValues(t, 1, chain1RowCount(t, db, "product_approval_receipts"))
+	require.EqualValues(t, 1, chain1RowCount(t, db, "product_approved_assets"))
+	status, productOnly, err := chain1RawRequest(draftServer.Client(), http.MethodPost, draftServer.URL+"/api/listing/shein-records", "chain1-draft-product-only", draftBody, chain1Organization)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusUnprocessableEntity, status, string(productOnly))
+	require.JSONEq(t, `{"error":"not_ready"}`, string(productOnly))
+	requireDraftS1RowCounts(t, db, 0)
+
+	// Independently select the original source image for SHEIN, using the
+	// applied title version. No ImageAgent approval can cross target scopes.
+	live := &productReviewLiveOrganizationAccess{resolver: resolver, now: time.Now}
+	listingAuth, err := preparation.NewContextAuthorizer(live, authorizer)
+	require.NoError(t, err)
+	sourceAuth, err := collection.NewContextAuthorizer(live, authorizer)
+	require.NoError(t, err)
+	reviews, err := newProductAppliedPublicationReader(db)
+	require.NoError(t, err)
+	_, approvals, err := composeSourceApprovals(db, chain1SourceSelection{listingAuth, sourceAuth, reviews, exactCatalogReader, exactProduct})
+	require.NoError(t, err)
+	original, err := exactCatalogReader.GetSnapshot(t.Context(), exactProduct.Identity, sourceReceipt.CatalogVersion)
+	require.NoError(t, err)
+	images := listingapp.SourceImages(original)
+	require.Len(t, images, 1)
+	sheinApproval, err := approvals.Approve(sourceContext, productasset.SourceApprovalCommand{
+		ActionID: uuid.NewString(),
+		Selection: productasset.SourceSelectionRequest{
+			ItemID: sourceReceipt.PublicationID, OriginalPublicationID: sourceReceipt.PublicationID,
+			OriginalSnapshotVersion: sourceReceipt.CatalogVersion, EffectiveCatalogVersion: appliedVersion,
+			ApplyReceiptID: created.ProposalID, TargetPlatform: "shein",
+		},
+		Images: []productasset.SourceImageChoice{{ID: images[0].ID, Role: productasset.RoleMain}},
+	})
+	require.NoError(t, err)
+	sheinScope := productasset.InventoryScope{TenantID: chain1Organization, ProductKey: chain1ProductKey, TargetPlatform: "shein", SourceSnapshotVersion: appliedVersion}
+	sheinInventory, err := assetRepository.GetApprovedInventory(t.Context(), sheinScope)
+	require.NoError(t, err)
+	require.Equal(t, sheinScope, sheinInventory.Scope)
+	require.Len(t, sheinInventory.Assets, 1)
+	require.Equal(t, []string{sheinInventory.Assets[0].ID}, sheinApproval.AssetIDs)
+	require.Equal(t, productasset.OriginHumanSource, sheinInventory.Assets[0].OriginKind())
+	require.Equal(t, images[0].URL, sheinInventory.Assets[0].URL)
+	require.Equal(t, &productasset.SourceApprovalProvenance{
+		OriginalPublicationID: sourceReceipt.PublicationID, OriginalSnapshotVersion: sourceReceipt.CatalogVersion,
+		ActorID: chain1Actor, MemberID: "chain1-authorization", ReferenceHash: images[0].ReferenceHash,
+	}, sheinInventory.Assets[0].SourceApproval)
+	require.Equal(t, productasset.RoleMain, sheinInventory.Assets[0].Role)
+	require.NotEqual(t, inventory.Assets[0].ID, sheinInventory.Assets[0].ID)
+	require.NotEqual(t, inventory.Assets[0].URL, sheinInventory.Assets[0].URL)
+	unchanged, err := assetRepository.GetApprovedInventory(t.Context(), inventory.Scope)
+	require.NoError(t, err)
+	require.Equal(t, inventory, unchanged)
+
 	// Commit DRAFT-S1 while losing the response, rebuild it, then replay the
 	// original key and prove a newer Catalog version does not inherit approval.
 	draftServer.Close()
@@ -400,11 +465,13 @@ func TestChain1LocalProductAcceptance(t *testing.T) {
 	}()
 	require.NoError(t, err)
 	draftServer = chain1HTTPServer(t, draftApp)
+	var dropped atomic.Int32
 	lostDraft := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		recorder := httptest.NewRecorder()
 		draftApp.Handler.ServeHTTP(recorder, r)
 		if recorder.Code == http.StatusCreated {
 			if connection, _, hijackErr := w.(http.Hijacker).Hijack(); hijackErr == nil {
+				dropped.Add(1)
 				_ = connection.Close()
 				return
 			}
@@ -412,9 +479,13 @@ func TestChain1LocalProductAcceptance(t *testing.T) {
 		w.WriteHeader(recorder.Code)
 		_, _ = w.Write(recorder.Body.Bytes())
 	}))
-	_, _, err = chain1RawRequest(lostDraft.Client(), http.MethodPost, lostDraft.URL+"/api/listing/shein-records", "chain1-draft-save", draftBody, chain1Organization)
-	require.Error(t, err, "the committed DRAFT response must be lost")
+	status, returned, err := chain1RawRequest(lostDraft.Client(), http.MethodPost, lostDraft.URL+"/api/listing/shein-records", "chain1-draft-save", draftBody, chain1Organization)
 	lostDraft.Close()
+	require.Error(t, err, "the committed DRAFT response must be lost, received HTTP %d %s", status, returned)
+	require.EqualValues(t, 1, dropped.Load(), "only the first successful response may be lost")
+	requireDraftS1RowCounts(t, db, 1)
+	var committedID, committedHash string
+	require.NoError(t, db.Raw("SELECT record_id, input_hash FROM listing_shein_record_operations WHERE organization_id = ? AND owner_user_id = ? AND operation_id = ?", chain1Organization, chain1Actor, "chain1-draft-save").Row().Scan(&committedID, &committedHash))
 	draftServer.Close()
 	draftApp, reader, err := func() (*http.Server, record.Reader, error) {
 		deps := routeAuthDependencies{workbenchVerifier: verifier, organizationResolver: resolver, authorizer: authorizer}
@@ -432,6 +503,8 @@ func TestChain1LocalProductAcceptance(t *testing.T) {
 	var draftReceipt record.Receipt
 	require.NoError(t, json.Unmarshal(draftRaw, &draftReceipt))
 	require.NotEmpty(t, draftReceipt.RecordID)
+	require.Equal(t, committedID, draftReceipt.RecordID)
+	require.Equal(t, committedHash, draftReceipt.InputHash)
 	require.True(t, draftReceipt.DiagnosticOnly)
 	status, replayRaw, err := chain1RawRequest(draftServer.Client(), http.MethodPost, draftServer.URL+"/api/listing/shein-records", "chain1-draft-save", draftBody, chain1Organization)
 	require.NoError(t, err)
@@ -441,7 +514,7 @@ func TestChain1LocalProductAcceptance(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, appliedVersion, stored.Input.SnapshotVersion)
 	require.Equal(t, storeID, stored.Input.StoreID)
-	require.Equal(t, inventory.Assets[0].URL, func() string {
+	require.Equal(t, sheinInventory.Assets[0].URL, func() string {
 		var payload map[string]any
 		require.NoError(t, json.Unmarshal(stored.Payload, &payload))
 		images := payload["images"].(map[string]any)
@@ -471,10 +544,10 @@ func TestChain1LocalProductAcceptance(t *testing.T) {
 		"product_source_publications":         2,
 		"product_source_publication_receipts": 2,
 		"product_snapshot_versions":           3,
-		"product_approval_receipts":           1,
-		"product_approved_assets":             1,
+		"product_approval_receipts":           2,
+		"product_approved_assets":             2,
 		"workbench_stores":                    1,
-		"saas_store_quota_allocations":        1,
+		"workbench_store_audit_logs":          1,
 		"image_agent_v2_runs":                 1,
 		"listing_shein_records":               1,
 		"listing_shein_record_operations":     1,
@@ -490,8 +563,8 @@ func TestChain1LocalProductAcceptance(t *testing.T) {
 	require.Positive(t, grants.workerCalls.Load())
 	require.Positive(t, grants.workerDenied.Load())
 	require.Positive(t, imagePorts.calls.Load())
-	fmt.Printf("CHAIN1_RECEIPT org=%s actor=%s product=%s version=%d publication=%s run=%s plan=1 digest=%s action=%s asset=%s store=%s record=%s diagnostic=%s\n",
-		chain1Organization, chain1Actor, chain1ProductKey, appliedVersion, exactProduct.PublicationID, runID, awaiting.ResultDigest, actionID, inventory.Assets[0].ID, storeID, draftReceipt.RecordID, draftReceipt.DiagnosticStatus)
+	fmt.Printf("CHAIN1_RECEIPT org=%s actor=%s product=%s version=%d publication=%s run=%s plan=1 digest=%s action=%s asset=%s store=%s record=%s diagnostic=%s shein_asset=%s\n",
+		chain1Organization, chain1Actor, chain1ProductKey, appliedVersion, exactProduct.PublicationID, runID, awaiting.ResultDigest, actionID, inventory.Assets[0].ID, storeID, draftReceipt.RecordID, draftReceipt.DiagnosticStatus, sheinInventory.Assets[0].ID)
 }
 
 func chain1Database(t *testing.T, dsn string) *gorm.DB {
@@ -709,6 +782,49 @@ type chain1ImageCatalog struct{ value imageagent.AssetCatalog }
 
 func (c chain1ImageCatalog) Resolve(context.Context, imageagent.AssetCatalogScope) (imageagent.AssetCatalog, error) {
 	return c.value, nil
+}
+
+// The controlled SRC-1 publication is the sole selectable item in this test.
+// Resolve its original evidence from the actor's real Review.Apply lineage.
+type chain1SourceSelection struct {
+	listing   *preparation.ContextAuthorizer
+	data      *collection.ContextAuthorizer
+	reviews   review.AppliedPublicationLookup
+	snapshots catalog.VersionedSnapshotReader
+	applied   catalog.PublishedSnapshot
+}
+
+func (s chain1SourceSelection) ReadSourceSelection(ctx context.Context, request productasset.SourceSelectionRequest) (productasset.SourceSelection, error) {
+	scope, err := s.listing.Authorize(ctx, preparation.PermissionManage)
+	if err != nil || scope.OrganizationID != s.applied.Identity.TenantID {
+		return productasset.SourceSelection{}, productasset.ErrSourceApprovalForbidden
+	}
+	read, err := s.listing.Authorize(ctx, preparation.PermissionRead)
+	if err != nil || read != scope {
+		return productasset.SourceSelection{}, productasset.ErrSourceApprovalForbidden
+	}
+	owner, err := s.data.Authorize(ctx, collection.PermissionRead)
+	if err != nil || owner != scope {
+		return productasset.SourceSelection{}, productasset.ErrSourceApprovalForbidden
+	}
+	lineage, err := review.ResolveAppliedSnapshot(ctx, review.Scope{Org: scope.OrganizationID, Actor: scope.ActorID}, s.applied, s.snapshots, s.reviews)
+	if err != nil || len(lineage.Applied) == 0 {
+		return productasset.SourceSelection{}, productasset.ErrApprovalConflict
+	}
+	original := lineage.Original
+	if request != (productasset.SourceSelectionRequest{
+		ItemID: original.PublicationID, OriginalPublicationID: original.PublicationID,
+		OriginalSnapshotVersion: original.Version, EffectiveCatalogVersion: s.applied.Version,
+		ApplyReceiptID: lineage.Applied[0].ProposalID, TargetPlatform: "shein",
+	}) {
+		return productasset.SourceSelection{}, productasset.ErrApprovalConflict
+	}
+	return productasset.SourceSelection{
+		TenantID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: scope.MemberID,
+		ItemID: request.ItemID, ProductKey: original.Identity.ProductKey, TargetPlatform: request.TargetPlatform,
+		OriginalPublicationID: original.PublicationID, OriginalSnapshotVersion: original.Version,
+		EffectiveCatalogVersion: s.applied.Version, ApplyReceiptID: request.ApplyReceiptID, Images: listingapp.SourceImages(original),
+	}, nil
 }
 
 func chain1ImageContext(t *testing.T, resolver *workbenchcontext.Resolver, verifier chain1TokenVerifier, authorizer *authz.ListingKitAuthorizer, permission string) (context.Context, error) {
