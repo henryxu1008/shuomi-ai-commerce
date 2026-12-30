@@ -243,6 +243,11 @@ jobs:
 
       - *test-fixture-docker-mirror
 
+      - name: Verify platform chat price locks and authorization at commit
+        env:
+          ISSUE1089_OWNED_POSTGRES: "1"
+        run: go test -race -tags integration ./internal/app/schema/productagentruntime -run '^TestPlatformChatPreflightRecognizesActualRuntimeRole$' -count=1 -v
+
       - name: Verify product policy adoption replay after a concurrent publication
         run: go test -race -tags integration ./internal/integration/persistence/product/review -run '^TestPolicyAdoptionConcurrentReplayPostgres$' -count=1 -v
 

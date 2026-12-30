@@ -5,6 +5,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -301,23 +303,28 @@ func testPriceOwnerFencing(t *testing.T, f prepareFixture, runtime *gorm.DB) {
 	// Writer wins first: original Store.Publish holds its FOR UPDATE while
 	// authorizing. A later contender must read the new ID, not its old
 	// start-of-statement snapshot. This is the case a plain SELECT misses.
+	publish := func(head, key string, authorize func(context.Context) error) (d.Revision, error) {
+		return writer.Publish(ctx, d.Command{
+			Scope: d.PlatformPricesScope(), ActorID: "platform-admin", Key: key, Fingerprint: key,
+			Input: d.Input{ExpectedRevision: head}, AuthorizeWrite: authorize,
+		}, func(_ d.CredentialReader, _ string) (d.Payload, error) {
+			return d.Payload{PlatformPrices: prior.Payload.PlatformPrices}, nil
+		})
+	}
 	locked := make(chan struct{})
 	proceed := make(chan struct{})
 	written := make(chan publication, 1)
-	snapshot := prior.Payload.PlatformPrices
+	// Only the lock notification is one-shot. The store checks authorization
+	// after taking the row lock and again immediately before commit.
+	notifyLocked := sync.OnceFunc(func() { close(locked) })
 	go func() {
-		r, e := writer.Publish(ctx, d.Command{Scope: d.PlatformPricesScope(), ActorID: "platform-admin",
-			Key: "verify-fence-writer-first", Fingerprint: "verify-fence-writer-first", Input: d.Input{ExpectedRevision: prior.ID},
-			AuthorizeWrite: func(ctx context.Context) error {
-				close(locked)
-				select {
-				case <-proceed:
-					return nil
-				case <-ctx.Done():
-					return ctx.Err()
-				}
-			}}, func(_ d.CredentialReader, _ string) (d.Payload, error) {
-			return d.Payload{PlatformPrices: snapshot}, nil
+		r, e := publish(prior.ID, "verify-fence-writer-first", func(ctx context.Context) error {
+			notifyLocked()
+			select {
+			case <-proceed:
+			case <-ctx.Done():
+			}
+			return ctx.Err()
 		})
 		written <- publication{r, e}
 	}()
@@ -350,4 +357,23 @@ func testPriceOwnerFencing(t *testing.T, f prepareFixture, runtime *gorm.DB) {
 	require.NoError(t, o.err)
 	require.NotEqual(t, prior.ID, o.value)
 	require.Equal(t, r.r.ID, o.value)
+
+	// Losing authorization after the lock check must roll back both the
+	// price head and the receipt, even with an otherwise valid publication.
+	const key = "verify-fence-revoked"
+	revoked := errors.New("price publication permission revoked")
+	checks := 0
+	_, err = publish(r.r.ID, key, func(context.Context) error {
+		checks++
+		if checks == 1 {
+			return nil
+		}
+		return revoked
+	})
+	require.ErrorIs(t, err, revoked)
+	current, err := svc.Current(ctx)
+	require.NoError(t, err)
+	require.Equal(t, r.r.ID, current.ID)
+	_, err = writer.Receipt(ctx, d.PlatformPricesScope(), key)
+	require.ErrorIs(t, err, d.ErrNotFound)
 }
