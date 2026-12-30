@@ -466,6 +466,14 @@ func (a *productAgentApplication) AuthorizeModelInvocation(ctx context.Context, 
 	if fact.Operation == aicapability.OperationAIWorkbenchChatPlan || fact.Operation == aicapability.OperationAIWorkbenchStoreRoute || fact.Operation == aicapability.OperationAIWorkbenchChatIntent || fact.Operation == aicapability.OperationAIWorkbenchSkillAuthoring || fact.Operation == aicapability.OperationAIWorkbenchProjectPlan || fact.Operation == aicapability.OperationAIWorkbenchChatImages {
 		i, err = a.freshChatIdentity(ctx)
 	} else if fact.Operation == aicapability.OperationProductImagePlanning {
+		if hold, ok := ctx.Value(imagePlanningHoldKey{}).(imagePlanningHold); ok || fact.ReserveBeforeSend {
+			if !ok || hold.owner != a || hold.check == nil || !hold.invocation.matches(fact) ||
+				!fact.ReserveBeforeSend || fact.SettlementVersion != aicapability.InvocationDirectSettlementV1 ||
+				fact.Outcome != aicapability.InvocationDispatched || hold.inputHash == "" || hold.inputHash != fact.InputHash {
+				return review.ErrForbidden
+			}
+			return hold.check(ctx)
+		}
 		if admission, ok := ctx.Value(platformImageInvocationKey{}).(platformImageInvocation); ok {
 			if !admission.matches(fact) {
 				return review.ErrForbidden

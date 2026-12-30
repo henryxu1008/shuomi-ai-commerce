@@ -165,3 +165,34 @@ func TestPublicImageTaskRecoveryStaysAvailableWithoutACurrentModel(t *testing.T)
 	require.NotContains(t, flags, "taskStartSupported")
 	require.NotContains(t, flags, "autonomousSupported")
 }
+
+func TestImagePlanningHoldRequiresOriginalDispatchAndLiveWorker(t *testing.T) {
+	agent := &productAgentApplication{}
+	scope := aiworkbench.Scope{OrganizationID: "org", ActorID: "actor"}
+	fact := aicapability.InvocationRecord{Operation: aicapability.OperationProductImagePlanning, BillingMode: aicapability.ModelPlatformPoints,
+		TenantID: scope.OrganizationID, UserID: scope.ActorID, MemberID: "member", BusinessTaskID: "task", InvocationID: "first",
+		InputHash: "quote", ReserveBeforeSend: true, Outcome: aicapability.InvocationDispatched, SettlementVersion: aicapability.InvocationDirectSettlementV1}
+	var revoked error
+	var checks int
+	ctx := context.WithValue(t.Context(), imagePlanningHoldKey{}, imagePlanningHold{owner: agent, inputHash: "quote",
+		invocation: platformImageInvocation{scope: scope, member: "member", task: "task", invocation: "first"},
+		check:      func(context.Context) error { checks++; return revoked }})
+	require.Error(t, agent.AuthorizeModelInvocation(t.Context(), fact))
+	require.Error(t, (&productAgentApplication{}).AuthorizeModelInvocation(ctx, fact))
+	for _, change := range []func(*aicapability.InvocationRecord){
+		func(f *aicapability.InvocationRecord) { f.InputHash = "changed" },
+		func(f *aicapability.InvocationRecord) { f.InvocationID = "retry" },
+		func(f *aicapability.InvocationRecord) { f.MemberID = "other" },
+		func(f *aicapability.InvocationRecord) { f.ReserveBeforeSend = false },
+		func(f *aicapability.InvocationRecord) { f.Outcome = aicapability.InvocationSucceeded },
+	} {
+		changed := fact
+		change(&changed)
+		require.Error(t, agent.AuthorizeModelInvocation(ctx, changed))
+	}
+	require.Zero(t, checks)
+	require.NoError(t, agent.AuthorizeModelInvocation(ctx, fact))
+	revoked = context.Canceled
+	require.ErrorIs(t, agent.AuthorizeModelInvocation(ctx, fact), revoked)
+	require.Equal(t, 2, checks)
+}

@@ -208,5 +208,11 @@ func (n goalNegativeFixture) unknown() {
 	require.NotEqual(t, msg, otherAck.UserMessageID)
 	require.NotEqual(t, "COMPLETE", otherAck.State)
 	require.Equal(t, 1, n.g.count())
-	require.Equal(t, after, n.balance())
+	// This distinct attempt takes and releases only its own hold before
+	// the shared account gate denies dispatch. The pending one is intact.
+	want := after
+	want.Reservations++
+	want.HoldEvents += 2
+	want.NonDirect += 2
+	require.Equal(t, want, n.balance())
 }

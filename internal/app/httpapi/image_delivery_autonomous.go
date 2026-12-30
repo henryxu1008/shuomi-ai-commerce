@@ -695,6 +695,13 @@ func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkben
 		}
 		return r.checkPlanning(gateCtx, task, intent, retry)
 	}
+	if input.DirectImagePlanning {
+		ctx = context.WithValue(ctx, imagePlanningHoldKey{}, imagePlanningHold{
+			owner: product, inputHash: quote.InputHash, check: check,
+			invocation: platformImageInvocation{scope: task.Scope, member: intent.MemberID,
+				task: task.ID, invocation: aiworkbench.ImagePlanningInvocationID(task.ID)},
+		})
+	}
 	executor := governed.Executor{Ledger: ledger, Resolve: r.app.imageTasks.plan.routes.Resolve, Admission: product.textAdmission,
 		BaseTransport: product.config.TextTransport, Logger: product.config.TextLogger,
 		Authorize:                    func(gateCtx context.Context, _ aicapability.TextInputIdentity) error { return check(gateCtx) },

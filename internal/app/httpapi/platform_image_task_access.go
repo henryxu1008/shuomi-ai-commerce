@@ -15,6 +15,16 @@ import (
 
 type platformImageInvocationKey struct{}
 
+// Only the worker which owns this dispatch can issue this check. The job
+// itself carries no browser credential and is not a grant to spend.
+type imagePlanningHoldKey struct{}
+type imagePlanningHold struct {
+	owner      *productAgentApplication
+	invocation platformImageInvocation
+	inputHash  string
+	check      func(context.Context) error
+}
+
 type platformImageInvocation struct {
 	scope                    aiworkbench.Scope
 	member, task, invocation string

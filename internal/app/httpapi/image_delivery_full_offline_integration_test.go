@@ -1030,8 +1030,8 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 	if !ready {
 		fact, factErr := ledger.ReadModelInvocation(ctx, organization, aiworkbench.ImagePlanningInvocationID(task.ID))
 		_, receiptErr := store.ReadImagePlanningReceipt(ctx, task)
-		t.Fatalf("run=%s vision=%d sends=%d lookups=%d invocation=%s/%s (%v) receipt=%v task=%s",
-			last, fixture.vision.Load(), fixture.sends.Load(), fixture.lookups.Load(), fact.Outcome, fact.ErrorCategory, factErr, receiptErr,
+		t.Fatalf("run=%s vision=%d sends=%d lookups=%d invocation=%s/%s/%s (%v) receipt=%v task=%s",
+			last, fixture.vision.Load(), fixture.sends.Load(), fixture.lookups.Load(), fact.Outcome, fact.ErrorCategory, fact.ErrorCode, factErr, receiptErr,
 			request(http.MethodGet, "/tasks/"+task.ID, deliveryRequestBody{}).Body.String())
 	}
 	// The accepted GRSai request must recover after its selected publication
