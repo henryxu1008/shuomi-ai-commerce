@@ -33,7 +33,7 @@ async function readPair(scope:SupplyScope,recordId:string,proposalId:string,sign
  return [record.value,review.value] as const;
 }
 
-type ListingReviewProps = {scope:SupplyScope;storeId:string;item:SupplyOperationItem;command:ListingCommandState;saved:number;permissions:readonly string[];roles:readonly string[];onApplied:(p:ProductTitleProposal,r:SupplyTarget)=>void};
+type ListingReviewProps = {scope:SupplyScope;storeId:string;item:SupplyOperationItem;command:ListingCommandState&{recoveryAllowed?:boolean};saved:number;permissions:readonly string[];roles:readonly string[];onApplied:(p:ProductTitleProposal,r:SupplyTarget)=>void};
 export function ListingReviewPanel(props: ListingReviewProps) {
  const {effectiveMemberId}=useWorkbenchContext();
  const {scope,roles,permissions,item}=props;
@@ -48,6 +48,7 @@ function ScopedReview({scope,storeId,item,command,saved,permissions,roles,onAppl
  const [recheck,setRecheck]=useState(false);
  const [notice,setNotice]=useState("");
  const [checking,setChecking]=useState(false);
+ const [missing,setMissing]=useState<string>();
  const lookup=useRef<AbortController|null>(null);
  useEffect(()=>()=>lookup.current?.abort(),[key,command.pending]);
  const blocked=loaded!==key||!!error||recheck||command.busy||!!command.pending||!command.ready||!draftId;
@@ -55,6 +56,7 @@ function ScopedReview({scope,storeId,item,command,saved,permissions,roles,onAppl
  const revoked=!!error?.denied||recheck&&(command.error==="NOT_FOUND"||command.error==="PERMISSION_DENIED");
  const draft=useReviewDraft(draftId,!blocked&&editable?proposal:undefined,scope.userId,permissions,revoked);
  const ready=!blocked&&!checking&&!draft.blocked&&draft.ready;
+ if(missing&&(blocked||!command.recoveryAllowed||!editable))setMissing(undefined);
  const {discard}=draft;
  useEffect(()=>{let live=true;const c=new AbortController();
   if(!item.recordId||!item.resultReference)return;
@@ -68,18 +70,25 @@ function ScopedReview({scope,storeId,item,command,saved,permissions,roles,onAppl
    else setRecheck(true);
  }
  async function verifyEdit(){
-   if(blocked||lookup.current||!draft.listing||!item.recordId||!item.resultReference)return;
+   if(blocked||!command.recoveryAllowed||lookup.current||!draft.listing||!item.recordId||!item.resultReference)return;
    const controller=new AbortController();
    const {signal}=controller;
    lookup.current=controller;
-   setChecking(true);setNotice("");
+   setChecking(true);setNotice("");setMissing(undefined);
    try{
      const receipt=await readProductReviewReceipt({...scope,...draft.listing,proposalId:item.resultReference,signal});
      if(signal.aborted)return;
-     if(!receipt.found){setNotice("暂未查到原回执，操作可能仍在处理。请稍后核实。");return}
      const [r,p]=await readPair(scope,item.recordId,item.resultReference,signal);
      if(signal.aborted)return;
      validateListingTitleReview(p,r,item,scope.userId,storeId);
+     if(!receipt.found){
+       if(!proposal||!sameReviewVersion(proposal,p)||!canRepeatReviewAction(p,"edit",permissions,scope.userId)){
+         setError({message:"提案修订已变化或编辑权限不可用，请刷新原提案。"});return;
+       }
+       setMissing(draft.listing.idempotencyKey);
+       setNotice("暂未查到原回执，操作可能仍在处理。可稍后再查，或按原编号重新提交。");
+       return;
+     }
      if(BigInt(p.revision)<=BigInt(draft.listing.input.expected_revision)){
        setNotice("已查到原回执，提案修订尚未更新。请稍后核实。");return;
      }
@@ -89,6 +98,14 @@ function ScopedReview({scope,storeId,item,command,saved,permissions,roles,onAppl
    }finally{
      lookup.current=null;setChecking(false);
    }
+ }
+ const retryable=!blocked&&!checking&&command.recoveryAllowed&&editable&&draft.listing&&
+   missing===draft.listing.idempotencyKey&&"title" in draft.listing.input?draft.listing:undefined;
+ async function retryEdit(){
+   if(!retryable||!binding)return;
+   setMissing(undefined);setNotice("");
+   const result=await command.execute("review-decision",{...binding,input:retryable.input},retryable.idempotencyKey);
+   if(result)discard();else setRecheck(true);
  }
  const binding=proposal&&record?{proposalId:proposal.proposal_id,sourceId:item.sourceId,recordId:record.id,productKey:proposal.input.product_key,baseVersion:proposal.input.base_version}:undefined;
  return <div className="space-y-4">{!item.recordId||!item.resultReference?<p role="alert">原操作缺少审核绑定</p>:recheck?<p role="status">
@@ -107,10 +124,14 @@ function ScopedReview({scope,storeId,item,command,saved,permissions,roles,onAppl
    }
  }}/>
  {!blocked&&draft.previous}
- {!blocked&&draft.listing&&<Button variant="outline" disabled={checking} onClick={()=>void verifyEdit()}>核实原刊登审核操作</Button>}
+ {!blocked&&command.recoveryAllowed&&draft.listing&&<Button variant="outline" disabled={checking} onClick={()=>void verifyEdit()}>核实原刊登审核操作</Button>}
  {!blocked&&notice&&<p role="status">{notice}</p>}
+ {retryable&&"title" in retryable.input&&<div className="space-y-2">
+  <p className="whitespace-pre-wrap break-words">原编辑标题为 {retryable.input.title}</p>
+  <Button onClick={()=>void retryEdit()}>重新提交原编辑</Button>
+ </div>}
  {command.pending&&!command.busy&&<p role="status">操作结果待核实，请关闭窗口后核实原操作。</p>}
  {ready&&<TitleReviewControls copyDraft={draft.copyDraft} key={`${proposal.proposal_id}:${proposal.revision}:${proposal.state}`} proposal={proposal} roles={roles} permissions={permissions} userId={scope.userId} pending={blocked} decide={(action,title)=>void submit("review-decision",{action,expected_revision:proposal.revision,...action==="edit"?{title}:{}},action==="edit")}
    apply={()=>void submit("review-apply",{expected_revision:proposal.revision})}/>}
- {proposal.state==="applied"&&record?<Button disabled={!ready} onClick={()=>onApplied(proposal,record)}>使用已应用标题，重新补全平台资料</Button>:null}</>}<Button variant="outline" disabled={command.busy||checking} onClick={()=>{setNotice("");setRecheck(false);setRefresh(n=>n+1)}}>刷新原提案</Button></div>;
+ {proposal.state==="applied"&&record?<Button disabled={!ready} onClick={()=>onApplied(proposal,record)}>使用已应用标题，重新补全平台资料</Button>:null}</>}<Button variant="outline" disabled={command.busy||checking} onClick={()=>{setNotice("");setMissing(undefined);setRecheck(false);setRefresh(n=>n+1)}}>刷新原提案</Button></div>;
 }

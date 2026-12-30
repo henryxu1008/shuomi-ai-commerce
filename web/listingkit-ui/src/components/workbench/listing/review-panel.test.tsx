@@ -9,12 +9,12 @@ import {useListingCommand,type ListingCommandState} from "./use-listing-command"
 
 const calls=vi.hoisted(()=>({member:"m1",read:vi.fn(),record:vi.fn(),submit:vi.fn(),claim:vi.fn(),receipt:vi.fn()}));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>({
- effectiveMemberId:calls.member,supplyIntentReady:true,permissions:["listingkit.admin.write"],
+ effectiveMemberId:calls.member,supplyIntentReady:true,permissions:["listingkit.admin.write","workbench.supply.read"],
  pendingSupplyIntent:loadSupplyIntent(),setPendingSupplyIntent:calls.claim,registerOrganizationSwitchGuard:()=>()=>{},
 })}));
 vi.mock("@/lib/api/product-title-review-client",async original=>({...await original<object>(),fetchProductTitleProposal:calls.read,readProductReviewReceipt:calls.receipt}));
 vi.mock("@/lib/api/supply-chain",async original=>({...await original<object>(),readSupplyRecord:calls.record,supplyCommand:calls.submit}));
-beforeEach(()=>{vi.clearAllMocks();calls.claim.mockImplementation(saveSupplyIntent);calls.member="m1";localStorage.clear();sessionStorage.clear()});
+beforeEach(()=>{vi.resetAllMocks();calls.claim.mockImplementation(saveSupplyIntent);calls.member="m1";localStorage.clear();sessionStorage.clear()});
 afterEach(()=>{cleanup();vi.restoreAllMocks();localStorage.clear();sessionStorage.clear()});
 
 it("retains the title draft while rereading a pinned listing review after a timeout",async()=>{
@@ -78,7 +78,8 @@ it("restores a closed listing only after verifying both bindings, hiding edits w
  expect(command.execute).not.toHaveBeenCalled();
 });
 
-it.each(["OUTCOME_UNKNOWN","PERMISSION_DENIED","REVISION_CONFLICT","UNSENT","MARK_FAILED","AUTHENTICATION_REQUIRED","IDENTITY_CONTEXT_CHANGED"])("protects the original edit after a listing request returns %s",async error=>{
+it.each(["RETRY","ADVANCED","OUTCOME_UNKNOWN","PERMISSION_DENIED","REVISION_CONFLICT","UNSENT","MARK_FAILED","AUTHENTICATION_REQUIRED","IDENTITY_CONTEXT_CHANGED"])("protects the original edit after a listing request returns %s",async scenario=>{
+ const error=["RETRY","ADVANCED"].includes(scenario)?"OUTCOME_UNKNOWN":scenario;
  const p=titleProposalFixture();
  const scope={organizationId:"one",userId:"owner"};
  const item={sourceId:"33333333-3333-4333-8333-333333333333",recordId:"22222222-2222-4222-8222-222222222222",recordRevision:1,status:"review" as const,resultReference:p.proposal_id};
@@ -130,8 +131,27 @@ it.each(["OUTCOME_UNKNOWN","PERMISSION_DENIED","REVISION_CONFLICT","UNSENT","MAR
      expect(screen.queryByRole("button",{name:"编辑标题"})).toBeNull();
      expect(calls.receipt).not.toHaveBeenCalled();
      calls.receipt.mockResolvedValueOnce({found:false}).mockResolvedValue({found:true});
+     if(scenario==="ADVANCED")calls.read.mockResolvedValueOnce({...p,revision:"2"});
      fireEvent.click(verify);
+     if(scenario==="ADVANCED"){
+       await screen.findByText(/修订已变化/);
+       expect(screen.queryByRole("button",{name:"重新提交原编辑"})).toBeNull();
+       expect(calls.submit).toHaveBeenCalledOnce();
+       return;
+     }
      await screen.findByText(/可能仍在处理/);
+     if(scenario==="RETRY"){
+       const retry=await screen.findByRole("button",{name:"重新提交原编辑"});
+       expect(calls.submit).toHaveBeenCalledOnce();
+       expect(screen.getByText(/My private edit/)).toBeVisible();
+       calls.submit.mockRejectedValueOnce(new SupplyAPIError("OUTCOME_UNKNOWN",503));
+       fireEvent.click(retry);
+       await screen.findByText(/请刷新原提案/);
+       expect(calls.submit).toHaveBeenCalledTimes(2);
+       expect(calls.submit.mock.calls[1][0]).toEqual(original);
+       expect(loadSupplyIntent()).toEqual(original);
+       return;
+     }
      expect(calls.receipt).toHaveBeenCalledWith(expect.objectContaining({...scope,proposalId:p.proposal_id,idempotencyKey:original!.key,
        input:{action:"edit",title:"My private edit",expected_revision:"1"}}));
      expect(screen.queryByRole("button",{name:"编辑标题"})).toBeNull();
