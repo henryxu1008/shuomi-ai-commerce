@@ -135,8 +135,16 @@ func (s *Service) ValidateCandidate(ctx context.Context, in CandidateInput) (rev
 }
 
 func (s *Service) create(ctx context.Context, key string, in CreateInput, supplied *CandidateInput) (View, bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, Timeout)
-	defer cancel()
+	attempted := false
+	view, err := withSourceRenewal(ctx, func(ctx context.Context) (View, error) {
+		v, ran, e := s.createOnce(ctx, key, in, supplied)
+		attempted = attempted || ran
+		return v, e
+	})
+	return view, attempted, err
+}
+
+func (s *Service) createOnce(ctx context.Context, key string, in CreateInput, supplied *CandidateInput) (View, bool, error) {
 	a, err := s.authorize(ctx, true, false)
 	if err != nil {
 		return View{}, false, err
@@ -404,8 +412,12 @@ func (s *Service) Apply(ctx context.Context, key, id string, in ApplyInput) (Vie
 	})
 }
 func (s *Service) change(ctx context.Context, key, id, kind string, input any, admin, sourceRead bool, mutate func(context.Context, Tx, *Record, Scope) error) (View, error) {
-	ctx, cancel := context.WithTimeout(ctx, Timeout)
-	defer cancel()
+	return withSourceRenewal(ctx, func(ctx context.Context) (View, error) {
+		return s.changeOnce(ctx, key, id, kind, input, admin, sourceRead, mutate)
+	})
+}
+
+func (s *Service) changeOnce(ctx context.Context, key, id, kind string, input any, admin, sourceRead bool, mutate func(context.Context, Tx, *Record, Scope) error) (View, error) {
 	a, err := s.authorize(ctx, true, admin)
 	if err != nil {
 		return View{}, err

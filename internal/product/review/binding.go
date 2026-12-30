@@ -27,7 +27,7 @@ func (s *Service) source(ctx context.Context, reader catalog.VersionedSnapshotRe
 	if len(transactionLookup) > 0 {
 		lookup = transactionLookup[0]
 	}
-	lineage, err := ResolveAppliedSource(ctx, scope, p, reader, sourceReader, lookup)
+	lineage, err := resolveAppliedSource(ctx, scope, p, reader, sourceReader, lookup, len(transactionLookup) > 0)
 	if err != nil {
 		return p, sourcing.SourceEnvelope{}, err
 	}

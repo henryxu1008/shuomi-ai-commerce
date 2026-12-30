@@ -29,6 +29,7 @@ func TestExecutionSourceProofIsSeparateBoundedAndPublicationQualified(t *testing
 	verified.now = func() time.Time { return now.Add(6 * time.Second) }
 	_, err = verified.Authorize(proved)
 	require.ErrorIs(t, err, ErrPublicationForbidden)
+	require.False(t, IsReadProofExpired(err))
 	_, err = verified.Authorize(context.WithoutCancel(proved))
 	require.ErrorIs(t, err, ErrPublicationForbidden)
 }
@@ -64,7 +65,9 @@ func TestPublicationReadProofBindsRequestIdentityAndDoubleExpiry(t *testing.T) {
 		{name: "cross actor", ctx: authidentity.WithAuthenticatedIdentity(proved, authidentity.AuthenticatedIdentity{TenantID: "org-a", EffectiveOrganizationID: "org-a", UserID: "actor-b", TokenExpiresAt: identity.TokenExpiresAt}), now: now.Add(time.Second), err: ErrPublicationForbidden},
 		{name: "cross organization", ctx: authidentity.WithAuthenticatedIdentity(proved, authidentity.AuthenticatedIdentity{TenantID: "org-b", EffectiveOrganizationID: "org-b", UserID: "actor-a", TokenExpiresAt: identity.TokenExpiresAt}), now: now.Add(time.Second), err: ErrPublicationForbidden},
 		{name: "changed token expiry", ctx: authidentity.WithAuthenticatedIdentity(proved, authidentity.AuthenticatedIdentity{TenantID: "org-a", EffectiveOrganizationID: "org-a", UserID: "actor-a", TokenExpiresAt: identity.TokenExpiresAt.Add(time.Second)}), now: now.Add(time.Second), err: ErrPublicationForbidden},
-		{name: "proof expired", ctx: proved, now: now.Add(publicationReadProofTTL + time.Nanosecond), err: ErrPublicationForbidden},
+		{name: "proof expired", ctx: proved, now: now.Add(publicationReadProofTTL), err: ErrPublicationForbidden},
+		{name: "different actor after expiry", ctx: authidentity.WithAuthenticatedIdentity(proved, authidentity.AuthenticatedIdentity{TenantID: "org-a", EffectiveOrganizationID: "org-a", UserID: "actor-b", TokenExpiresAt: identity.TokenExpiresAt}), now: now.Add(6 * time.Second), err: ErrPublicationForbidden},
+		{name: "request expired", ctx: proved, now: now.Add(30 * time.Second), err: ErrPublicationForbidden},
 		{name: "identity expired", ctx: proved, now: identity.TokenExpiresAt.Add(time.Nanosecond), err: ErrPublicationForbidden},
 	}
 	for _, test := range tests {
@@ -72,6 +75,7 @@ func TestPublicationReadProofBindsRequestIdentityAndDoubleExpiry(t *testing.T) {
 			verifier := &readProofAuthorizer{now: func() time.Time { return test.now }}
 			_, gotErr := verifier.Authorize(test.ctx)
 			require.ErrorIs(t, gotErr, test.err)
+			require.Equal(t, test.name == "proof expired", IsReadProofExpired(gotErr))
 		})
 	}
 
@@ -244,4 +248,23 @@ func TestContextAuthorizerUsesCurrentEnterpriseRolePolicy(t *testing.T) {
 	liveRoles = nil
 	_, err = authorizer.Authorize(ctx)
 	require.ErrorIs(t, err, ErrPublicationForbidden)
+}
+
+func TestSourceRenewalRequiresSameLiveRoles(t *testing.T) {
+	permissions, err := authz.NewListingKitAuthorizer(nil, nil)
+	require.NoError(t, err)
+	key := authz.EnterpriseRoleKey("org-a", 1)
+	permissions.SetRolePolicyReader(sourcingRolePolicies{key: {"acquisition"}})
+	roles := []string{key, "listingkit_admin"}
+	a, err := NewContextAuthorizer(liveRolesFunc(func(context.Context, string, string) ([]string, error) { return roles, nil }), permissions)
+	require.NoError(t, err)
+	request := publicationIdentityContext(authidentity.AuthenticatedIdentity{TenantID: "org-a", EffectiveOrganizationID: "org-a", UserID: "actor-a", Roles: []string{"listingkit_admin", key}, TokenExpiresAt: time.Now().Add(time.Minute)})
+	ctx := RequireSameReadRoles(request)
+	_, err = a.Authorize(ctx)
+	require.NoError(t, err)
+	roles = roles[:1] // still has product_sourcing.write, lost review admin
+	_, err = a.Authorize(ctx)
+	require.ErrorIs(t, err, ErrPublicationForbidden)
+	_, err = a.Authorize(request)
+	require.NoError(t, err)
 }

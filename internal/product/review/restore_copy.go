@@ -170,8 +170,12 @@ func (s *Service) restoreCopy(ctx context.Context, key string, src CopySource, c
 	if !src.Valid() || !validID(key) {
 		return "", ErrInvalid
 	}
-	ctx, cancel := context.WithTimeout(ctx, Timeout)
-	defer cancel()
+	return withSourceRenewal(ctx, func(ctx context.Context) (string, error) {
+		return s.restoreCopyOnce(ctx, key, src, current, lookupOnly)
+	})
+}
+
+func (s *Service) restoreCopyOnce(ctx context.Context, key string, src CopySource, current, lookupOnly bool) (string, error) {
 	a, err := s.authorize(ctx, true, false)
 	if err != nil {
 		return "", err

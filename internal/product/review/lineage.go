@@ -43,6 +43,10 @@ func ResolveAppliedSnapshot(ctx context.Context, scope Scope, published catalog.
 // ResolveAppliedSource follows real, policy-specific Apply receipts back to the
 // exact SRC-1 publication. It does not create a derived source receipt.
 func ResolveAppliedSource(ctx context.Context, scope Scope, published catalog.PublishedSnapshot, snapshots catalog.VersionedSnapshotReader, sources SourcePublicationReader, lookup AppliedPublicationLookup) (SourceLineage, error) {
+	return resolveAppliedSource(ctx, scope, published, snapshots, sources, lookup, false)
+}
+
+func resolveAppliedSource(ctx context.Context, scope Scope, published catalog.PublishedSnapshot, snapshots catalog.VersionedSnapshotReader, sources SourcePublicationReader, lookup AppliedPublicationLookup, inTransaction bool) (SourceLineage, error) {
 	var result SourceLineage
 	if sources == nil {
 		return result, ErrUnavailable
@@ -54,6 +58,9 @@ func ResolveAppliedSource(ctx context.Context, scope Scope, published catalog.Pu
 	current := lineage.Original
 	persisted, err := sources.Read(ctx, current.PublicationID)
 	if err != nil {
+		if inTransaction && sourcing.IsReadProofExpired(err) {
+			return result, errTransactionProofExpired
+		}
 		return result, mapSourceReadError(err)
 	}
 	r := persisted.Receipt

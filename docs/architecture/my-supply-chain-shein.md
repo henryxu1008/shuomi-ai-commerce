@@ -185,6 +185,8 @@ Title Apply 成功后核对 receipt 指向的 ProductVersion，再生成绑定�
 
 Review 请求和事务、Supply 有效版本读取共用这一 owner 核验；事务使用本 tx 的 lookup/reader，保留原私有 source proof、实时授权、五秒/deadline 和最终 Catalog CAS。SRC1 对派生版本使用独立 projection，分别表达请求的 effective reference、原始 source projection 和真实 Review lineage，同步 tool 版本/schema，不伪造 effective PersistedPublication 或改变 SourceReceipt/hash。canonical inspection 仍读取 effective 版本，Review lineage 不能替代原始 canonical evidence gate。两轮真实 Apply、断链、错 owner、非标题改动与 stale CAS 收敛为 IMPLEMENTATION_TEST。
 
+2026-12-30（#2554）人工审核等待期间，只有事务内来源读取明确判定五秒证明自身到期，且身份、组织、令牌和请求时限仍有效，才允许在任何写入前退出事务、释放锁及技能执行门后，用同一身份和原操作在原总期限内再核验一次。重新读取实时权限，角色变化即停止，并重查幂等回执、当前版本、会话可见性、执行策略和来源。一般拒绝、后台执行证明、保存或提交失败及结果不明均不得触发此流程。创建路径保留已尝试事务的事实。长对话逐条验证消息和命令，单次历史检查中仅完整相同的有效商品选择可共用商品复核结果，禁止跨检查复用。
+
 ### 7.5 首次重构的资料固定
 
 2026-10-09 窄增量独立检查确认 **IMPLEMENTATION_READY**，属于冻结 §6/7.2 的实现补齐：Optimize 无 target 时保存 pending/null record；固定成员事务先于 Temporal。worker Begin 后用既有 Target.CreateForExecution 及固定 item command `/adapt` 生成不可变资料，刷新五秒 execution proof 后在同 DB 事务一次性 pin record/revision。事务锁定原 running item，核对原 owner、source、store、preparation、当前 target head；相同 pin 可重放，其他 pin 冲突。付费调用前必须完成 pin，后续 Optimize/Finish 只消费固定 record/revision。创建后崩溃以原 key 恢复；漂移继续被 live IAM/member、head、rules 与 quote 检查拒绝。Upload 无 target 仍为 missing。无新增状态、表、事实 owner 或恢复平台；首次无资料、pin冲突、撤权与稳定重试使用实现测试收敛。

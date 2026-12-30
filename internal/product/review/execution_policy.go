@@ -157,12 +157,30 @@ func (p *PolicyAdoptionService) Adopt(ctx context.Context, key string, in Policy
 	if p == nil || !validID(in.ProposalID) || in.ExpectedRevision == 0 || !in.Execution.Valid() {
 		return View{}, denied, ErrInvalid
 	}
-	ctx, cancel := context.WithTimeout(ctx, Timeout)
-	defer cancel()
+	var original CandidateExecutionScope
+	var decision agent.ExecutionPolicyDecision
+	v, err := withSourceRenewal(ctx, func(ctx context.Context) (View, error) {
+		var e error
+		var view View
+		view, decision, e = p.adoptOnce(ctx, key, in, &original)
+		if e == errTransactionProofExpired {
+			decision = denied
+		}
+		return view, e
+	})
+	return v, decision, err
+}
+
+func (p *PolicyAdoptionService) adoptOnce(ctx context.Context, key string, in PolicyAdoptionCommand, original *CandidateExecutionScope) (View, agent.ExecutionPolicyDecision, error) {
+	denied := agent.ExecutionPolicyDecision{Outcome: agent.PolicyDeny, Reason: "owner_validation_failed"}
 	identity, err := p.scope(ctx)
 	if err != nil || !ValidKey(identity.OrganizationID) || !ValidKey(identity.ActorID) || !ValidKey(identity.MemberID) {
 		return View{}, denied, ErrForbidden
 	}
+	if original.ActorID != "" && identity != *original {
+		return View{}, denied, ErrForbidden
+	}
+	*original = identity
 	scope := Scope{Org: identity.OrganizationID, Actor: identity.ActorID}
 	op, err := operation(scope, key, "policy-adopt", in.ProposalID, in)
 	if err != nil {
