@@ -706,8 +706,11 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 					}
 				}
 			}
-			if direct || paidBailian || dynamicPurpose || resolved.fixedMiniPurposes && operation == aicapability.OperationAIWorkbenchChatPlan {
-				// Carry only this operation’s spending bounds to the reader.
+			// Carry limits only to consumers that already use them. Fixed native
+			// content and store choices require an empty budget on their signed
+			// route. Their full quote has already been checked above.
+			if advisory || paidBailian || dynamicPurpose || resolved.fixedMiniPurposes && operation == aicapability.OperationAIWorkbenchChatPlan ||
+				bailianResponses && operation == aicapability.OperationProductContentDecision && def.Text.TextCapacity.UsesEstimate() {
 				if q.TextPurposeSpendLimits == nil {
 					q.TextPurposeSpendLimits = make(map[string]aicapability.TextPurposeSpendLimits)
 				}

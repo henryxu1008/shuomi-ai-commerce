@@ -198,7 +198,10 @@ func TestSharedTextAdmissionRequiresAnImplementedOfficialUsageMapper(t *testing.
 			require.NoError(t, err)
 			require.True(t, q.Ready, q.Reason)
 			require.Equal(t, q.Price, q.TextProfiles[op].OfficialTariff)
-			require.EqualValues(t, 20_000, q.TextPurposeSpendLimits[op].MaximumMicropoints)
+			require.Zero(t, q.TextPurposeSpendLimits[op], "a fixed quote must not be granted a dynamic budget")
+			points, err := q.Price.ReserveTextMicropoints(p.MaximumPromptTokens, p.MaximumCompletionTokens)
+			require.NoError(t, err)
+			require.EqualValues(t, 20_000, points)
 		})
 	}
 }
@@ -227,6 +230,27 @@ func TestChatAndContentUseOneEnterpriseTextBindingAndPrice(t *testing.T) {
 	require.Equal(t, plan.OfficialTariff, content.OfficialTariff)
 	require.Equal(t, plan.ConnectionID, content.ConnectionID)
 	require.Equal(t, plan.CredentialVersion, content.CredentialVersion)
+	t.Run("fixed native content keeps its signed route", func(t *testing.T) {
+		op := string(aicapability.OperationProductContentDecision)
+		require.Zero(t, q.TextPurposeSpendLimits[op])
+		row := catalog.definitions[d.Scope{OrganizationID: "org", Capability: op}]
+		fixed := row[ref.ID]
+		defer func() { row[ref.ID] = fixed }()
+		configured := fixed
+		configured.MaximumMicropoints = 20_000
+		row[ref.ID] = configured
+		approved, err := shared.QualifyModel(t.Context(), "org", d.ModelCategoryText, ref)
+		require.NoError(t, err)
+		require.True(t, approved.Ready, approved.Reason)
+		require.Zero(t, approved.TextPurposeSpendLimits[op])
+		require.Equal(t, content, approved.TextProfiles[op])
+		configured.MaximumMicropoints--
+		row[ref.ID] = configured
+		rejected, err := shared.QualifyModel(t.Context(), "org", d.ModelCategoryText, ref)
+		require.NoError(t, err)
+		require.False(t, rejected.Ready)
+		require.Equal(t, "POINT_BUDGET_EXCEEDED", rejected.Reason)
+	})
 	t.Run("independent title", func(t *testing.T) {
 		title := defs[0]
 		tp := *title.Text
