@@ -105,9 +105,14 @@ export function useReviewDraft(id: string, data: ProductTitleProposal | undefine
       editors.delete(id);
     }
     if (!binding || !data || editor?.binding === binding) return;
-    const next = openEditor(id,data,binding,editors.get(id));
-    if (next.active?.draft.sent && !submitted.current) submitted.current = next.active;
-    publish(next);
+    let current = true;
+    queueMicrotask(() => {
+      if (!current) return;
+      const next = openEditor(id,data,binding,editors.get(id));
+      if (next.active?.draft.sent && !submitted.current) submitted.current = next.active;
+      publish(next);
+    });
+    return () => { current = false; };
   },[binding,clear,data,editor?.binding,editors,id,publish]);
 
   const ready = !binding || editor?.binding === binding;
