@@ -330,7 +330,7 @@ func (s *Service) FindAgentTaskReviewState(ctx context.Context, runID string) (s
 	scope := Scope{Org: identity.EffectiveOrganizationID, Actor: identity.UserID}
 	record, found, err := s.findAgentReview(ctx, scope, runID)
 	if err != nil || !found {
-		return "", found, err
+		return "", found, taskReviewReadError(err)
 	}
 	return record.State, true, nil
 }

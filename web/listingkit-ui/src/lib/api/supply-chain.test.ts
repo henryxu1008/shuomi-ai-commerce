@@ -172,3 +172,9 @@ it("recovers a plan continuation by its original read key without another start 
  expect(fetcher.mock.calls[1][0]).toMatch(new RegExp(`upload-plans/${other}/commands/${id}$`));expect(fetcher.mock.calls[1][1].method).toBe("GET");
  fetcher.mockResolvedValue(reply({planId:id,operationIds:[id],replayed:true}));await expect(readSupplyCommand(pending)).rejects.toMatchObject({code:"DEPENDENCY_UNAVAILABLE"});
 });
+
+it.each(["NOT_FOUND","IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED","ORGANIZATION_SELECTION_REQUIRED"])("preserves explicit review access loss %s without treating it as a version conflict", async code=>{
+ const absent=code==="NOT_FOUND";
+ vi.stubGlobal("fetch",vi.fn().mockImplementation(()=>Promise.resolve(new Response(JSON.stringify(absent?{error:"not_found"}:{code,message:"changed",requestId:"",fieldErrors:[],outcome:"not_sent"}),{status:absent?404:409,headers:{"Content-Type":"application/json"}}))));
+ await expect(supplyCommand(originalReview())).rejects.toMatchObject({code});
+});

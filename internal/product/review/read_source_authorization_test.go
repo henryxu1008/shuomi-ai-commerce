@@ -102,3 +102,31 @@ func TestReviewReadEntrypointsOnlyRecoverKnownAccessReadsOnce(t *testing.T) {
 		})
 	}
 }
+
+type unavailableReviewPolicy struct{ calls int }
+
+func (p *unavailableReviewPolicy) RoleModules(context.Context, string, []string) (map[string][]string, error) {
+	p.calls++
+	return nil, authz.ErrRolePolicyUnavailable
+}
+func TestReviewRolePolicyErrorReachesTaskReaderWithoutRetry(t *testing.T) {
+	record := contentRecordFixture(t)
+	auth, err := authz.NewListingKitAuthorizer(nil, nil)
+	require.NoError(t, err)
+	policy := &unavailableReviewPolicy{}
+	auth.SetRolePolicyReader(policy)
+	store := &protectedViewStore{record: record}
+	service := &Service{store: store, auth: auth}
+	ctx := authidentity.WithAuthenticatedIdentity(context.Background(), authidentity.AuthenticatedIdentity{
+		UserID: record.Owner, TenantID: record.Org, EffectiveOrganizationID: record.Org,
+		Roles: []string{authz.EnterpriseRoleKey(record.Org, 1)}, TokenExpiresAt: time.Now().Add(time.Minute),
+	})
+	_, _, err = service.FindAgentReview(ctx, record.Execution.RunID)
+	require.Equal(t, ErrAccessCheckFailed, err)
+	_, _, err = service.FindAgentTaskReviewMetadata(ctx, record.Execution.RunID)
+	require.Equal(t, ErrAccessCheckFailed, err)
+	_, _, err = service.FindAgentTaskReviewState(ctx, record.Execution.RunID)
+	require.Equal(t, ErrAccessCheckFailed, err)
+	require.Equal(t, 3, policy.calls)
+	require.Zero(t, store.reads)
+}

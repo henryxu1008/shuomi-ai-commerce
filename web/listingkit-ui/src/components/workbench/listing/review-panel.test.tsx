@@ -92,3 +92,29 @@ it("blocks actions and hides the draft when the listing citation lookup cannot v
  expect(await screen.findByDisplayValue("My private edit")).toBeVisible();
  expect(command.execute).not.toHaveBeenCalled();
 });
+
+it.each(["source", "citation"])("gives a definitive denial priority over a simultaneous temporary failure on %s",async origin=>{
+ const p=titleProposalFixture();
+ const command={ready:true,execute:vi.fn()} as unknown as ListingCommandState;
+ calls.read.mockResolvedValue({...p,knowledge:{status:"available",originAgentRunId:p.proposal_id,citations:[]}});
+ calls.record.mockResolvedValue({id:"record",revision:1,source:{id:"source",source:{productKey:p.input.product_key}},
+   effectiveVersion:p.input.base_version,merchant:{store_id:"store"}});
+ render(<ListingReviewPanel scope={{organizationId:"one",userId:"owner"}} storeId="store"
+   item={{sourceId:"source",recordId:"record",recordRevision:1,status:"review",resultReference:p.proposal_id}}
+   roles={[]} permissions={["listingkit.admin.write"]} command={command} saved={0} onApplied={vi.fn()}/>);
+ fireEvent.click(await screen.findByRole("button",{name:"编辑标题"}));
+ fireEvent.change(screen.getByRole("textbox"),{target:{value:"Lost access"}});
+ if(origin==="source"){
+   calls.record.mockImplementationOnce(async()=>{await Promise.resolve();throw new SupplyAPIError("PERMISSION_DENIED",403)});
+   calls.read.mockRejectedValueOnce(new ProductTitleReviewError(503,"unavailable",{error:"unavailable"},"rejected"));
+ }else{
+   calls.record.mockRejectedValueOnce(new SupplyAPIError("DEPENDENCY_UNAVAILABLE",503));
+   calls.read.mockImplementationOnce(async()=>{await Promise.resolve();throw new ProductTitleReviewError(404,"not_found",{error:"not_found"},"rejected")});
+ }
+ fireEvent.click(screen.getByRole("button",{name:origin==="source"?"刷新原提案":"查看知识出处"}));
+ expect(await screen.findByRole("alert")).not.toHaveTextContent("暂不可用");
+ fireEvent.click(screen.getByRole("button",{name:"刷新原提案"}));
+ await screen.findByText("Original title");
+ expect(screen.queryByDisplayValue("Lost access")).toBeNull();
+ expect(command.execute).not.toHaveBeenCalled();
+});

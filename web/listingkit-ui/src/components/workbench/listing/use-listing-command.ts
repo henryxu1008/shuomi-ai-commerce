@@ -160,7 +160,9 @@ export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,inte
  }
  function execute(route:SupplyIntent["route"],command:unknown,preparedKey?:string,lookupOnly?:true){
   if(pending||active.current||!context.supplyIntentReady)return;
-  const reviewMemberId=route==="review-decision"||route==="review-apply"?context.effectiveMemberId:undefined;
+  const reviewing=route==="review-decision"||route==="review-apply";
+  const reviewMemberId=reviewing?context.effectiveMemberId:undefined;
+  if(reviewing&&!reviewMemberId){setError("IDENTITY_CONTEXT_CHANGED");return}
   const intent=parseSupplyIntent(JSON.stringify({...scope,key:preparedKey??crypto.randomUUID(),route,command,lookupOnly,reviewMemberId}));
   if(!intent){setError("INVALID_REQUEST");return}return dispatch(intent,false);
  }

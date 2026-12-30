@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
 )
@@ -30,6 +31,8 @@ func roleReadError(ctx context.Context, err error) error {
 		return ctx.Err()
 	}
 	switch err {
+	case authz.ErrRolePolicyReadFailed:
+		return ErrAccessCheckFailed
 	case context.Canceled, context.DeadlineExceeded:
 		return err
 	default:

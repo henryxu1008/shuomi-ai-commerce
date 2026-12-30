@@ -499,3 +499,14 @@ it("cannot repeat a stored review missing its original member after receipt abse
  expect(f.write).not.toHaveBeenCalled();
  expect(loadSupplyIntent()).not.toBeNull();
 });
+
+it("does not start an unbound product review when the member is missing",async()=>{
+ const {pending}=startReview();
+ sessionStorage.clear();f.context.pendingSupplyIntent=null;
+ f.context.effectiveMemberId=undefined;
+ const {result}=renderHook(()=>useListingCommand(actor,f.saved));
+ await act(async()=>{await result.current.execute("review-decision",pending.command,pending.key)});
+ expect(f.write).not.toHaveBeenCalled();
+ expect(loadSupplyIntent()).toBeNull();
+ expect(result.current.error).toEqual("IDENTITY_CONTEXT_CHANGED");
+});
