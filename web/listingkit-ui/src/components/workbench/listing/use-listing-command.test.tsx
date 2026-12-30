@@ -510,3 +510,33 @@ it("does not start an unbound product review when the member is missing",async()
  expect(loadSupplyIntent()).toBeNull();
  expect(result.current.error).toEqual("IDENTITY_CONTEXT_CHANGED");
 });
+
+it.each(["cleared","other-command","other-member"])("limits the next bulk review to the successful original release (%s)",async variant=>{
+ const {pending,proposal}=startReview();
+ sessionStorage.clear();f.context.pendingSupplyIntent=null;
+ const hold=Promise.withResolvers<typeof proposal>();
+ f.write.mockReturnValueOnce(hold.promise).mockResolvedValueOnce(proposal);
+ const panel=renderHook(()=>useListingCommand(actor,f.saved));
+ const execute=panel.result.current.execute;
+ let first:ReturnType<typeof execute>;
+ act(()=>{first=execute("review-decision",pending.command,pending.key)});
+ panel.rerender();
+ expect(panel.result.current.pending).toEqual(pending);
+ if(variant==="other-member"){
+  f.context.effectiveMemberId="different";
+  panel.rerender();
+ }
+ await act(async()=>{
+  hold.resolve(proposal);
+  const response=await first;
+  if(variant==="other-command"){
+   const competing={...pending,key:importIds.batch};
+   expect(saveSupplyIntent(competing)).toBe(true);
+  }
+  // The bulk panel continues inside the same promise, before React commits
+  // the provider's pending=null render.
+  if(response)await execute("review-decision",{...pending.command as object,proposalId:importIds.batch},importIds.source);
+ });
+ expect(f.write).toHaveBeenCalledTimes(variant==="cleared"?2:1);
+ expect(loadSupplyIntent()?.key).toBe(variant==="cleared"?undefined:variant==="other-command"?importIds.batch:pending.key);
+});

@@ -108,6 +108,12 @@ export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,inte
     result=proposal;
    }
    if(!context.setPendingSupplyIntent(null,intent)){setError("BROWSER_STORAGE_UNAVAILABLE");return}
+   // A confirmed bulk action can advance before React commits the cleared
+   // slot. Reflect only this successful compare-and-clear, never another
+   // member's state. The next item must still claim the same storage slot.
+   if(intent.route==="review-decision" && !verify && latest.current.scope===recoveryScope && latest.current.pending===intent){
+    latest.current={scope:recoveryScope,pending:null};
+   }
    saved.current(result,intent);
    return result;
   }catch(failure){
