@@ -116,7 +116,8 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
     {retryOriginalTask && <Button variant="outline" onClick={verifyOriginalTask}>重新读取原任务</Button>}
     <ProposalSession key={sessionReview.id} proposalId={sessionReview.id} userId={scope.userId} organizationId={scope.organizationId}
       scope={JSON.stringify([scope, authorizationKey])} roles={roles} permissions={permissions}
-      interactionLocked={recheckingHistory || taskUnverified} recoveryOnly={recoveryOnly}
+      interactionLocked={recheckingHistory || taskUnverified} recoveryOnly={recoveryOnly || recheckingHistory}
+      suspended={recheckingHistory && !heldReview}
       onLocked={setSessionLocked} onDenied={noop} onChanged={updated=>{
         if(anchor.summary || updated.state==="applied" && updated.policy==="product-content-review-v1" &&
           updated.content.selection.description)refreshHistory();

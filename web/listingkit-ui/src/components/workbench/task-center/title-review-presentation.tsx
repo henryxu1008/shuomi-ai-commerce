@@ -16,7 +16,8 @@ export function TitleComparison({ before, after, originalTitle }: { before: stri
   </section>;
 }
 
-export function TitleEditor({ title, pending, onSave, onCancel }: {
+export function TitleEditor({ title, pending, onChange, onSave, onCancel }: {
+  onChange?: (title: string) => void;
   title: string; pending: boolean; onSave: (title: string) => void; onCancel: () => void;
 }) {
   const [text, setText] = useState(title);
@@ -25,7 +26,7 @@ export function TitleEditor({ title, pending, onSave, onCancel }: {
   useEffect(() => { input.current?.focus(); }, []);
   return <form className={styles.comparison} onSubmit={(event) => { event.preventDefault(); if (!pending) onSave(text); }}>
     <label htmlFor={id}>编辑标题</label>
-    <Textarea ref={input} id={id} value={text} disabled={pending} onChange={(event) => setText(event.target.value)} aria-describedby={`${id}-hint`} />
+    <Textarea ref={input} id={id} value={text} disabled={pending} onChange={(event) => { setText(event.target.value); onChange?.(event.target.value); }} aria-describedby={`${id}-hint`} />
     <p id={`${id}-hint`}>保存后旧批准失效，需重新审核接受，再单独应用。标题最多 4096 UTF-8 字节。</p>
     <div className={styles.actions}><Button type="submit" disabled={pending}>保存为待审核提案</Button><Button variant="outline" disabled={pending} onClick={onCancel}>取消编辑</Button></div>
   </form>;

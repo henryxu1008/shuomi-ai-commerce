@@ -341,3 +341,30 @@ it("distinguishes review acceptance from choosing to use the copy",async()=>{
  fireEvent.click(screen.getByRole("checkbox",{name:"确认目标语言图片文案"}));
  expect(screen.getByText(/将用于本次勾选的 1 项图片任务/)).toBeVisible();
 });
+
+it("retains an unsent translation edit during a temporary review outage",async()=>{
+ render(<ImageTextCopy {...base} onChange={vi.fn()}/>);await read();
+ fireEvent.click(screen.getByRole("button",{name:"编辑内容"}));
+ fireEvent.change(screen.getByDisplayValue("Fabric storage box"),{target:{value:"My pending title"}});
+ f.read.mockRejectedValueOnce(new ProductTitleReviewError(503,"unavailable",{error:"unavailable"},"rejected"));
+ fireEvent.click(screen.getByRole("button",{name:"读取审核译文"}));
+ await screen.findByText(/审核记录暂不可读/);
+ expect(screen.queryByDisplayValue("My pending title")).toBeNull();
+ fireEvent.click(screen.getByRole("button",{name:"读取审核译文"}));
+ expect(await screen.findByDisplayValue("My pending title")).toBeVisible();
+ expect(f.decide).not.toHaveBeenCalled();
+});
+
+it("keeps a rejected image translation edit private until the same review is readable again",async()=>{
+ render(<ImageTextCopy {...base} onChange={vi.fn()}/>);await read();
+ fireEvent.click(screen.getByRole("button",{name:"编辑内容"}));
+ fireEvent.change(screen.getByDisplayValue("Fabric storage box"),{target:{value:"My rejected title"}});
+ f.decide.mockRejectedValueOnce(new ProductTitleReviewError(409,"operation_conflict",{error:"operation_conflict"},"rejected"));
+ fireEvent.click(screen.getByRole("button",{name:"保存为待审核提案"}));
+ await screen.findByText(/请重新读取审核译文/);
+ expect(screen.queryByDisplayValue("My rejected title")).toBeNull();
+ expect(localStorage.getItem(storage+":review")).toBeNull();
+ fireEvent.click(screen.getByRole("button",{name:"读取审核译文"}));
+ expect(await screen.findByDisplayValue("My rejected title")).toBeVisible();
+ expect(f.decide).toHaveBeenCalledOnce();
+});

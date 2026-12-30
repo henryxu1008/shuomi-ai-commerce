@@ -4,6 +4,7 @@ import {decideProductTitleProposal, fetchProductTitleProposal, ProductTitleRevie
 import {productTitleDecisionSchema, productTitleIDSchema, type ProductContentProposal, type ProductTitleDecisionInput, type ProductTitleProposal} from "@/lib/api/product-title-review";
 import type {ImageSetScope} from "@/lib/api/product-image-set";
 import type {ImageSetRun} from "@/lib/contracts/product-image-set";
+import {inaccessible} from "../task-center/review-draft";
 import {needsDescriptionRewrite} from "../task-center/content-review-presentation";
 
 type ReviewContext = {
@@ -61,6 +62,7 @@ export function useImageTextReview(context: ReviewContext) {
   const [view, setView] = useState<{raw: string | null; proposal: ProductTitleProposal}>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [lostAccess,setLostAccess] = useState(false);
   const current = useRef<ReviewContext | null>(context);
   useLayoutEffect(() => {
     current.current = context;
@@ -100,7 +102,7 @@ export function useImageTextReview(context: ReviewContext) {
   }
   async function read() {
     if (busy || blocked || !productTitleIDSchema.safeParse(id).success) return;
-    setBusy(true); setNotice(""); setView(undefined);
+    setBusy(true); setNotice(""); setView(undefined); setLostAccess(false);
     try {
       const p = await fetchReview(id,raw);
       if (pending && raw && BigInt(p.revision) > BigInt(pending.body.expected_revision)) {
@@ -121,11 +123,12 @@ export function useImageTextReview(context: ReviewContext) {
       }
       setDraft(id);
       localStorage.setItem(storage+":proposal",id);
-    } catch {
+    } catch (error) {
+      setLostAccess(inaccessible(error));
       setNotice("审核记录暂不可读，请保留原编号核实当前身份、企业与权限。");
     } finally { setBusy(false); }
   }
-  async function submit(body?: ProductTitleDecisionInput) {
+  async function submit(body?: ProductTitleDecisionInput, committed?: () => void) {
     if (busy || !proposal || blocked || !navigator.locks) return;
     const command = pending ?? commandSchema.safeParse({key:crypto.randomUUID(), proposalId:id, body}).data;
     if (!command || !permitted(context,proposal,command)) return;
@@ -154,16 +157,18 @@ export function useImageTextReview(context: ReviewContext) {
         if (receipt.proposal_id !== id || !matchesSource(receipt,context) ||
             BigInt(receipt.revision) <= BigInt(command.body.expected_revision)) throw Error("尚未取得原回执");
         archive(command,encoded);
+        committed?.();
         setDraft(id);
         const p = await fetchReview(id,null);
         setView({raw:null,proposal:p});
       });
-    } catch {
+    } catch (error) {
+      setLostAccess(inaccessible(error));
       setNotice(readLocal(key) !== null ? "审核结果待核实，请核实原操作，不要生成新译文。" : "请重新读取审核译文，核对原编号与当前权限。");
     } finally { setBusy(false); }
   }
   const writable = typeof navigator !== "undefined" && !!navigator.locks && context.permissions.includes("local_agent.write");
   const retryable = writable && !!pending && !!proposal && permitted(context,proposal,pending);
-  return {writable, id, select, raw, pending, blocked, notice, busy, read, submit, proposal, retryable,
+  return {writable, id, select, raw, pending, blocked, notice, busy, read, submit, proposal, retryable, inaccessible:lostAccess,
     matches: !!proposal && matchesSource(proposal,context) && !proposal.apply_receipt};
 }

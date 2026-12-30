@@ -57,8 +57,8 @@ type ReviewControlProps = {
 export function TitleReviewControls(props: ReviewControlProps) {
   return props.proposal.policy === "product-content-review-v1" ? <ContentReviewControls {...props} proposal={props.proposal} /> : <TitleOnlyReviewControls {...props} />;
 }
-function TitleOnlyReviewControls({ proposal, permissions, userId, pending, decide, apply }: ReviewControlProps) {
-  const [mode, setMode] = useState<"view" | "edit" | "confirm">("view");
+function TitleOnlyReviewControls({ proposal, permissions, userId, pending, decide, apply, copyDraft }: ReviewControlProps) {
+  const [mode, setMode] = useState<"view" | "edit" | "confirm">(copyDraft?.values ? "edit" : "view");
   // Current effective-org role hints only; every write is authorized again by Go.
   const admin = permissions.includes("listingkit.admin.write");
   const editor = admin || (permissions.includes("local_agent.write") && proposal.owner === userId);
@@ -67,7 +67,9 @@ function TitleOnlyReviewControls({ proposal, permissions, userId, pending, decid
   if(proposal.execution_mode?.mode==="read_only")return <p role="status">本次为只读权限，已保存建议，不能编辑、接受或采用。</p>;
   return <section className={styles.controls} aria-label="人工审核操作"><h3>等待你确认</h3>
     <p>{admin ? "接受仅表示批准此修订，之后仍需单独应用。操作时将重新校验权限。" : "仅当前企业具备读写权限的管理员可最终接受、拒绝和应用。"}</p>
-    {mode === "edit" ? <TitleEditor title={proposal.after} pending={pending} onCancel={() => setMode("view")} onSave={(title) => decide("edit", title)} /> : <div className={styles.actions}>
+    {mode === "edit" && editor ? <TitleEditor title={copyDraft?.values?.title ?? proposal.after} pending={pending}
+      onChange={title => copyDraft?.update({title})} onCancel={() => {copyDraft?.update(); setMode("view");}}
+      onSave={(title) => decide("edit", title)} /> : <div className={styles.actions}>
       {admin && proposal.state === "pending" ? <Button disabled={pending} onClick={() => decide("accept")}>接受提案</Button> : null}
       {editor ? <Button variant="outline" disabled={pending} onClick={() => setMode("edit")}>编辑标题</Button> : null}
       {admin ? <Button variant="outline" disabled={pending} onClick={() => decide("reject")}>拒绝提案</Button> : null}
