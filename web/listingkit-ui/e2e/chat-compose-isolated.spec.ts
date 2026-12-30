@@ -499,9 +499,15 @@ test("retains the input through the original create retry without dispatching a 
   await expect(page.getByText("工作背景：合成店铺")).toBeVisible();
   await page.goto("/workbench/ai/chat/new");
   await expect(page.getByLabel("需求")).toBeEnabled();
-  const top=(await page.getByLabel("需求").boundingBox())!.y;
-  await page.getByLabel("需求").fill("【合成测试】请整理商品描述");
-  expect(Math.abs((await page.getByLabel("需求").boundingBox())!.y-top)).toBeLessThan(2);
+  // The page translates 6px on entry. Compare typing against its settled position.
+  const composer=page.getByLabel("需求");
+  await page.locator(".console-page").filter({has:composer}).evaluate(async element=>{
+    const entry=element.getAnimations().filter(a=>a instanceof CSSAnimation&&a.animationName==="console-page-enter");
+    await Promise.all(entry.map(a=>a.finished));
+  });
+  const top=(await composer.boundingBox())!.y;
+  await composer.fill("【合成测试】请整理商品描述");
+  expect(Math.abs((await composer.boundingBox())!.y-top)).toBeLessThan(2);
   expect(await page.evaluate(() => (window as unknown as {voiceFixture:{starts:number}}).voiceFixture.starts)).toBe(0);
   await page.getByRole("button",{name:"开始语音输入"}).click();
   await page.evaluate(() => {
