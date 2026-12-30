@@ -31,7 +31,8 @@ async function read(){fireEvent.change(screen.getByRole("combobox",{name:"图片
 it("freezes only an exact accepted Review reference after explicit human confirmation, with no product Apply",async()=>{
  const changed=vi.fn();const view=render(<ImageTextCopy {...base} onChange={changed}/>);await read();
  expect(screen.getByText("目标语言：英语（en）")).toBeVisible();
- expect(screen.queryByRole("button",{name:/应用到商品|采用到商品/})).toBeNull();
+ await reviewControl("编辑内容");
+ expect(screen.queryByRole("button",{name:/^(应用|采用)到(标准)?商品$/})).toBeNull();
  expect(f.decide).not.toHaveBeenCalled();
  fireEvent.click(await reviewControl("确认目标语言图片文案"));
  expect(changed).toHaveBeenLastCalledWith({mode:"reviewed",review:{proposalId:p.proposal_id,revision:"2"},taskIds:["detail"]});
@@ -58,7 +59,9 @@ it("confirms a text-task subset while keeping the main picture text-free",async(
 });
 it("keeps ordinary member review permissions and allows explicit text-free images",async()=>{
  f.context.permissions=["local_agent.write"];f.read.mockResolvedValue(proposal("pending"));const changed=vi.fn();render(<ImageTextCopy {...base} onChange={changed}/>);await read();
+ await reviewControl("编辑内容");
  expect(screen.queryByRole("button",{name:"接受提案"})).toBeNull();
+ expect(screen.queryByRole("button",{name:"拒绝提案"})).toBeNull();
  expect(screen.getByText(/须由已有审核权限的成员接受/)).toBeVisible();
  fireEvent.change(screen.getByRole("combobox",{name:"图片文字方式"}),{target:{value:"none"}});
  expect(changed).toHaveBeenLastCalledWith({mode:"none"});expect(f.decide).not.toHaveBeenCalled();
