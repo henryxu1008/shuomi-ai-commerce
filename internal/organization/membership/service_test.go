@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
@@ -53,22 +54,24 @@ func (d *directoryStub) Read(_ context.Context, organization, id string) (Member
 }
 
 func TestTokenExpiryDuringDirectoryReadDiscardsResult(t *testing.T) {
-	a, _ := authz.NewListingKitAuthorizer(nil, nil)
-	for _, detail := range []bool{false, true} {
-		expires := time.Now().Add(10 * time.Millisecond)
-		ctx := authidentity.WithAuthenticatedIdentity(context.Background(), authidentity.AuthenticatedIdentity{UserID: "actor", EffectiveOrganizationID: "effective-b", Roles: []string{"listingkit_admin"}, TokenExpiresAt: expires, OrganizationGrants: []authidentity.OrganizationGrant{{ProjectID: "project", OrganizationID: "effective-b", Roles: []string{"listingkit_admin"}}}})
-		d := &directoryStub{page: Page{Total: 1, Items: []Member{{ID: "member", UserID: "user", OrganizationID: "effective-b", ProjectID: "project"}}}, onRead: func() { time.Sleep(time.Until(expires) + time.Millisecond) }}
-		s := testService(d, a, "project")
-		var err error
-		if detail {
-			_, err = s.Read(ctx, "member")
-		} else {
-			_, err = s.List(ctx, PageRequest{Limit: 20})
+	synctest.Test(t, func(t *testing.T) {
+		a, _ := authz.NewListingKitAuthorizer(nil, nil)
+		for _, detail := range []bool{false, true} {
+			expires := time.Now().Add(10 * time.Millisecond)
+			ctx := authidentity.WithAuthenticatedIdentity(context.Background(), authidentity.AuthenticatedIdentity{UserID: "actor", EffectiveOrganizationID: "effective-b", Roles: []string{"listingkit_admin"}, TokenExpiresAt: expires, OrganizationGrants: []authidentity.OrganizationGrant{{ProjectID: "project", OrganizationID: "effective-b", Roles: []string{"listingkit_admin"}}}})
+			d := &directoryStub{page: Page{Total: 1, Items: []Member{{ID: "member", UserID: "user", OrganizationID: "effective-b", ProjectID: "project"}}}, onRead: func() { time.Sleep(time.Until(expires) + time.Millisecond) }}
+			s := testService(d, a, "project")
+			var err error
+			if detail {
+				_, err = s.Read(ctx, "member")
+			} else {
+				_, err = s.List(ctx, PageRequest{Limit: 20})
+			}
+			if err != ErrAuthentication || d.calls != 1 {
+				t.Fatalf("expected one directory read and a rejected response: detail=%v calls=%d err=%v", detail, d.calls, err)
+			}
 		}
-		if err != ErrAuthentication {
-			t.Fatalf("expired response returned: detail=%v err=%v", detail, err)
-		}
-	}
+	})
 }
 
 func TestReadMemberRejectsRemovedAndCrossOrganization(t *testing.T) {
