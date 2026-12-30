@@ -109,6 +109,35 @@ export type CopyDraft = {
   update: (values?: Record<string,string>, scope?: string) => void;
 };
 
+// Recovery uses the same field projection and list positions as an interactive edit.
+export function contentEdit(values:ContentValue[], scope:string, edits:Record<string,string>, targets?:CopyTargets) {
+  const item=values.find(v=>v.field==="selling_points");
+  const points=item&&listItems(item);
+  const options=points?.map((_,i)=>`point-${i+1}`)??[];
+  const index=options.indexOf(scope);
+  const inputs=values.flatMap(v=>{
+    if(targets&&v===item&&points){
+      return (targets.positions??[]).map(pos=>({id:"point-"+pos,label:"第 "+pos+" 条卖点",text:points[pos-1],list:false}));
+    }
+    if(index>=0)return v===item&&points?[{id:scope,label:`第 ${index+1} 条卖点`,text:points[index],list:false}]:[];
+    if(scope!=="all"&&v.field!==scope)return [];
+    return [{id:v.field,label:contentValueLabels[v.field],text:listItems(v)?.join("\n")??v.value,list:listField(v.field)}];
+  });
+  const candidate=values.map(v=>{
+    if(targets&&v===item&&points){
+      return {...v,value:JSON.stringify(points.map((text,i)=>edits["point-"+(i+1)]??text))};
+    }
+    if(index>=0){
+      if(v!==item||!points||edits[scope]===undefined)return v;
+      return {...v,value:JSON.stringify(points.map((text,i)=>i===index?edits[scope]:text))};
+    }
+    const text=edits[v.field];
+    if(text===undefined||scope!=="all"&&scope!==v.field)return v;
+    return {...v,value:listField(v.field)?JSON.stringify(text.split("\n")):text};
+  });
+  return {item,points,options,index,inputs,candidate};
+}
+
 export function ContentEditor({ values, position, targets, copyDraft, pending, onSave, onCancel, history }: {
   history?:ProductContentProposal["content"];
   copyDraft?:CopyDraft;
@@ -122,18 +151,7 @@ export function ContentEditor({ values, position, targets, copyDraft, pending, o
     else setLocalEdits(values);
   }
   const [failure,setFailure]=useState("");
-  const item=values.find(v=>v.field==="selling_points");
-  const points=item&&listItems(item);
-  const options=points?.map((_,i)=>`point-${i+1}`)??[];
-  const index=options.indexOf(scope);
-  const inputs=values.flatMap(v=>{
-    if(targets&&v===item&&points){
-      return (targets.positions??[]).map(pos=>({id:"point-"+pos,label:"第 "+pos+" 条卖点",text:points[pos-1],list:false}));
-    }
-    if(index>=0)return v===item&&points?[{id:scope,label:`第 ${index+1} 条卖点`,text:points[index],list:false}]:[];
-    if(scope!=="all"&&v.field!==scope)return [];
-    return [{id:v.field,label:contentValueLabels[v.field],text:listItems(v)?.join("\n")??v.value,list:listField(v.field)}];
-  });
+  const {item,points,options,index,inputs,candidate}=contentEdit(values,scope,edits,targets);
   function priorDraft(prior?:ContentValue[]){
     if(!prior||!history)return;
     const draft:Record<string,string>={};
@@ -162,18 +180,6 @@ export function ContentEditor({ values, position, targets, copyDraft, pending, o
   const productDraft=priorDraft(history?.before);
   const lastEdit=history?.decisions?.findLast(d=>d.action==="edit");
   const previousEdit=priorDraft(lastEdit?.before);
-  const candidate=values.map(v=>{
-    if(targets&&v===item&&points){
-      return {...v,value:JSON.stringify(points.map((text,i)=>edits["point-"+(i+1)]??text))};
-    }
-    if(index>=0){
-      if(v!==item||!points||edits[scope]===undefined)return v;
-      return {...v,value:JSON.stringify(points.map((text,i)=>i===index?edits[scope]:text))};
-    }
-    const text=edits[v.field];
-    if(text===undefined||scope!=="all"&&scope!==v.field)return v;
-    return {...v,value:listField(v.field)?JSON.stringify(text.split("\n")):text};
-  });
   const changed=candidate.some((v,i)=>v.value!==values[i].value);
   return <form className={styles.comparison} onSubmit={e=>{
     e.preventDefault(); if(pending||!changed)return;

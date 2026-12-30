@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { canRepeatReviewAction, contentValueLabels, ValueDisplay } from "./content-review-presentation";
 import { readProductReviewReceipt, applyProductTitleProposal, decideProductTitleProposal, fetchProductTitleProposal, ProductTitleReviewError } from "@/lib/api/product-title-review-client";
 import { ConsoleState } from "../console/console-page";
-import { inaccessible, reviewAccessDenied as denied, reviewTarget, sameReviewVersion, useReviewDraft } from "./review-draft";
+import { reviewDraftRevoked, reviewAccessDenied as denied, reviewDraftIdentity, reviewTarget, sameReviewVersion, useReviewDraft } from "./review-draft";
 import { TitleReviewControls, TitleReviewDetail } from "./title-review-detail";
 import type { ContentValue, ProductContentProposal, ProductTitleProposal } from "@/lib/api/product-title-review";
 import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
@@ -58,8 +58,7 @@ type ProposalSessionProps = {
 
 export function ProposalSession(props: ProposalSessionProps) {
   const { effectiveMemberId } = useWorkbenchContext();
-  const authority = JSON.stringify([props.userId, props.organizationId, effectiveMemberId, props.proposalId,
-    [...props.roles].sort(), [...props.permissions].sort()]);
+  const authority = reviewDraftIdentity(props.userId,props.organizationId,effectiveMemberId,props.proposalId,props.roles,props.permissions);
   return <AuthorizedReview key={authority} {...props} authority={authority} />;
 }
 
@@ -86,8 +85,14 @@ function AuthorizedReview({ authority, proposalId, organizationId, scope, userId
   useEffect(() => { if (query.isError && denied(query.error)) onDenied(query.error); }, [query.isError, query.error, onDenied]);
   const data = query.data?.proposal_id === proposalId && (!acceptsProposal || acceptsProposal(query.data)) ? query.data : undefined;
   const reviewed = !suspended && !recoveryOnly && !interactionLocked && query.isSuccess && query.fetchStatus === "idle";
-  const {copyDraft, previous, discard} = useReviewDraft(authority, reviewed ? data : undefined, userId, permissions,
-    inaccessible(query.error) || inaccessible(writeError) || inaccessible(accessError) || reviewed && !data);
+  const {copyDraft, previous, discard, ready, blocked, original, markSent, unsent} = useReviewDraft(authority, reviewed && query.isFetchedAfterMount ? data : undefined, userId, permissions,
+    [query.error,writeError,accessError,citationProblem?.error].some(reviewDraftRevoked));
+  useLayoutEffect(() => {
+    if (!original || !data || pending || operation || writing.current) return;
+    setOperation({kind:"decision",target:reviewTarget(data),product:data.input,originalState:data.state,
+      request:{userId,organizationId,proposalId,...original}});
+    onLocked(true);
+  },[original,data,pending,operation,userId,organizationId,proposalId,onLocked]);
   function reread() {
     if (writing.current) return;
     setAccessError(undefined); setCheck(undefined); setCitationProblem(undefined);
@@ -127,7 +132,7 @@ function AuthorizedReview({ authority, proposalId, organizationId, scope, userId
       // A newer revision also closes this intent. The original expected
       // revision can no longer be applied, regardless of who advanced it.
       setAdvanced(!receipt.found);
-      if (receipt.found) discard();
+      discard();
       setOperation(undefined); setWriteError(undefined); setCheck(undefined);
       onLocked(false); onChanged(current.data);
     } catch (error) {
@@ -141,6 +146,8 @@ function AuthorizedReview({ authority, proposalId, organizationId, scope, userId
   }
   async function submit(intent: Intent) {
     if (writing.current || interactionLocked || (operation && (operation !== intent || !retry))) return;
+    const editing = intent.kind === "decision" && intent.request.input.action === "edit";
+    if (editing && !uncertain && !markSent({key:intent.request.idempotencyKey})) return;
     writing.current = true; setAdvanced(false); setCheck(undefined); setPending(true); onLocked(true); setWriteError(undefined);
     const controller = new AbortController(); abort.current = controller;
     try {
@@ -149,13 +156,14 @@ function AuthorizedReview({ authority, proposalId, organizationId, scope, userId
       // A same-key retry can return an earlier committed revision.
       const current = uncertain && latestScope.current === scope ? (await query.refetch({throwOnError:true})).data : next;
       if (!mounted.current) return;
-      setOperation(undefined); discard(); onLocked(false);
+      setOperation(undefined); if (editing) discard(); onLocked(false);
       if (latestScope.current !== scope) { setRead((old) => old + 1); return; }
       if (!uncertain) queryClient.setQueryData(queryKey, next);
       if (current && (!acceptsProposal || acceptsProposal(current))) onChanged(current);
     } catch (error) {
       if (!mounted.current) return;
       if (denied(error)) {
+        if (editing && !uncertain && error instanceof ProductTitleReviewError && error.outcome !== "unknown") unsent();
         if (!uncertain && error instanceof ProductTitleReviewError && error.status === 403 && ["permission_denied", "PERMISSION_DENIED"].includes(error.code)) {
           onLocked(false);setWriteError(error);void query.refetch();return;
         }
@@ -166,6 +174,7 @@ function AuthorizedReview({ authority, proposalId, organizationId, scope, userId
       const rejectedConflict = error instanceof ProductTitleReviewError && error.outcome === "rejected" &&
         (error.code === "stale_product_version" || error.code === "operation_conflict");
       const unknown = (uncertain && !rejectedConflict) || !(error instanceof ProductTitleReviewError) || error.outcome === "unknown";
+      if (editing && !unknown) unsent();
       setOperation(unknown ? intent : undefined); setWriteError(error); onLocked(unknown);
     } finally { if (mounted.current) { writing.current = false; setPending(false); } }
   }
@@ -205,7 +214,7 @@ function AuthorizedReview({ authority, proposalId, organizationId, scope, userId
       : data ? <>
         {!uncertain && previous}
         {writeError && !uncertain ? <ReviewError error={writeError} content={data.policy==="product-content-review-v1"} /> : null}
-        {!uncertain ? <TitleReviewControls key={`${data.revision}:${read}`} copyDraft={copyDraft} proposal={data} roles={roles} permissions={permissions} userId={userId} pending={pending || interactionLocked} decide={decide} apply={apply} /> : null}
+        {!uncertain && reviewed && query.isFetchedAfterMount && ready && !blocked && !denied(writeError) ? <TitleReviewControls key={JSON.stringify([reviewTarget(data),data.input.base_version,data.revision,data.state,read])} copyDraft={copyDraft} proposal={data} roles={roles} permissions={permissions} userId={userId} pending={pending || interactionLocked} decide={decide} apply={apply} /> : null}
         <TitleReviewDetail key={JSON.stringify([scope,proposalId,data.revision])} proposal={data} readCitations={async signal => {
           try {
             const fresh = await fetchProductTitleProposal({ userId, organizationId, proposalId, signal });
@@ -214,7 +223,6 @@ function AuthorizedReview({ authority, proposalId, organizationId, scope, userId
             setCitationProblem({});
           } catch (error) {
             if (signal.aborted || !mounted.current || latestScope.current !== scope) return;
-            if (inaccessible(error)) discard();
             if (denied(error)) { setAccessError(error); onDenied(error); }
             else setCitationProblem({error});
           }

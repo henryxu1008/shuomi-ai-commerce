@@ -9,6 +9,8 @@ import type {ProductTitleProposal} from "@/lib/api/product-title-review";
 import {canRepeatReviewAction} from "../task-center/content-review-presentation";
 import { loadSupplyIntent, parseSupplyIntent } from "@/lib/api/supply-intent";
 
+type ReviewEdit = {sent:(key:string)=>boolean;rejected:()=>void};
+
 function accessLost(failure:unknown){
  return failure instanceof SupplyAPIError&&(failure.status===401||failure.status===403||
   failure.code==="IDENTITY_CONTEXT_CHANGED"||failure.code==="ORGANIZATION_CONTEXT_CHANGED");
@@ -74,7 +76,7 @@ export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,inte
   }catch{if(alive.current)setError("DEPENDENCY_UNAVAILABLE")}
   finally{active.current=false;if(alive.current)setBusy(false)}
  }
- async function dispatch(intent:SupplyIntent,verify:boolean){
+ async function dispatch(intent:SupplyIntent,verify:boolean,edit?:ReviewEdit){
   if(foreign||intent.reviewMemberId!==undefined&&intent.reviewMemberId!==context.effectiveMemberId||!alive.current||active.current||intent.userId!==scope.userId||intent.organizationId!==scope.organizationId)return;
   if(requiresDraftPurpose(intent)&&!verify)return;
   if(latest.current.scope!==recoveryScope||latest.current.pending!==pending||pending&&(!recoveryAllowed||pending!==intent))return;
@@ -89,6 +91,12 @@ export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,inte
    // selected by the user; an unresolved command is never automatically sent.
    const readIntent=requiresDraftPurpose(intent)?{...intent,draftKind:scope.draftKind}:intent;
    const verifyingReview=verify && !!review;
+   if(edit&&!edit.sent(intent.key)){
+    // This exact unsent command owns the slot. Never release a replacement.
+    context.setPendingSupplyIntent(null,intent);
+    setError("BROWSER_STORAGE_UNAVAILABLE");
+    return;
+   }
    let result=await(verify&&!repeatOnly?readSupplyCommand(readIntent,controller.signal):supplyCommand(intent,controller.signal));
    if(!alive.current||controller.signal.aborted)return;
    if(denied)context.setDeniedSupplyIntent(null);
@@ -159,18 +167,18 @@ export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,inte
     originalsChanged.current?.(intent);
    }else if(!verify && failure instanceof SupplyAPIError && failure.status>=400 && failure.status<500 && code!=="OUTCOME_UNKNOWN" &&
     (!pending||failure.status===409&&(code==="REVISION_CONFLICT"||intent.route==="shein-shelf-confirm"&&code==="NOT_READY"))){
-    context.setPendingSupplyIntent(null,intent);
+    if(context.setPendingSupplyIntent(null,intent))edit?.rejected();
    }
    setError(code);
   }finally{active.current=false;if(abort.current===controller)abort.current=null;if(alive.current)setBusy(false)}
  }
- function execute(route:SupplyIntent["route"],command:unknown,preparedKey?:string,lookupOnly?:true){
+ function execute(route:SupplyIntent["route"],command:unknown,preparedKey?:string,lookupOnly?:true,edit?:ReviewEdit){
   if(pending||active.current||!context.supplyIntentReady)return;
   const reviewing=route==="review-decision"||route==="review-apply";
   const reviewMemberId=reviewing?context.effectiveMemberId:undefined;
   if(reviewing&&!reviewMemberId){setError("IDENTITY_CONTEXT_CHANGED");return}
   const intent=parseSupplyIntent(JSON.stringify({...scope,key:preparedKey??crypto.randomUUID(),route,command,lookupOnly,reviewMemberId}));
-  if(!intent){setError("INVALID_REQUEST");return}return dispatch(intent,false);
+  if(!intent){setError("INVALID_REQUEST");return}return dispatch(intent,false,edit);
  }
  const canRetry=!denied&&!!sameRequest&&!!pending&&recoveryAllowed&&!foreign&&!pending.lookupOnly&&!requiresDraftPurpose(pending)&&!repeatOnly&&
   (review?retryReview:retryAllowed&&error==="NOT_FOUND");

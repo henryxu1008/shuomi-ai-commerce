@@ -220,8 +220,13 @@ it.each([
           view.rerender(conversationPage());
           await waitFor(()=>expect(screen.getByRole("button",{name:"查看商品建议"})).toBeEnabled());
           fireEvent.click(screen.getByRole("button",{name:"查看商品建议"}));
-          await screen.findByRole("button",{name:"编辑标题"});
-          expect(screen.queryByDisplayValue("还没有提交的标题")).toBeNull();
+          if (next === member) {
+            expect(await screen.findByDisplayValue("还没有提交的标题")).toBeVisible();
+            fireEvent.click(screen.getByRole("button",{name:"取消编辑"}));
+          } else {
+            await screen.findByRole("button",{name:"编辑标题"});
+            expect(screen.queryByDisplayValue("还没有提交的标题")).toBeNull();
+          }
         }
       }
       if (notice) {
@@ -1521,7 +1526,7 @@ beforeEach(() => {
     throw new AIWorkbenchError("OUTCOME_UNKNOWN");
   });
 });
-afterEach(() => { cleanup(); client.clear(); sessionStorage.clear(); fixture.search = new URLSearchParams(); });
+afterEach(() => { cleanup(); client.clear(); sessionStorage.clear(); localStorage.clear(); fixture.search = new URLSearchParams(); });
 it("opens the Chat composer directly and preserves the draft when expanding it", async () => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   fixture.request.mockResolvedValue(scopeOptions);
@@ -5102,7 +5107,8 @@ it.each(["continue","previous","restore","restore unknown","restore unknown deni
         const focus=async()=>{await act(async()=>{window.dispatchEvent(new Event("focus"))})};
         await unfocus();
         expect(screen.queryByDisplayValue(draft)).toBeNull();
-        expect(JSON.stringify([sessionStorage,localStorage])).not.toContain(draft);
+        expect(JSON.stringify(sessionStorage)).not.toContain(draft);
+        expect(JSON.stringify(localStorage)).toContain(draft);
         if(scenario==="draft revision changes")child.revision="2";
         await focus();
         if(scenario==="draft after blur"){

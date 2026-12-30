@@ -12,9 +12,9 @@ import type {ImageTextSelection,ImageSetRun} from "@/lib/contracts/product-image
 import type {ImageSetScope} from "@/lib/api/product-image-set";
 import {useImageTextReview} from "./use-image-text-review";
 import {type ProductTitleDecisionInput,type ContentValue} from "@/lib/api/product-title-review";
-import {useReviewDraft} from "../task-center/review-draft";
+import {reviewDraftIdentity,useReviewDraft} from "../task-center/review-draft";
 import {TitleReviewControls} from "../task-center/title-review-detail";
-import {ContentChanges,ContentComparison} from "../task-center/content-review-presentation";
+import {canRepeatReviewAction,ContentChanges,ContentComparison} from "../task-center/content-review-presentation";
 import {isAcquisitionUUID} from "@/lib/contracts/product-acquisition";
 
 export const imageTextLanguageNames:Record<string,string>={en:"英语",zh:"中文",es:"西班牙语",fr:"法语",de:"德语",ja:"日语"};
@@ -43,14 +43,16 @@ function ScopedCopy(props:Props&{storage:string}){
  const context=useWorkbenchContext();
  const review=useImageTextReview({storage,scope,source,language,disabled,permissions:context.permissions,memberId:context.effectiveMemberId});
  const {proposal,id:proposalId,pending,matches}=review;
- const draft=useReviewDraft(JSON.stringify([storage,proposalId]),matches&&!review.raw?proposal:undefined,scope.userId,
-   context.permissions,review.inaccessible||!!proposal&&!matches);
+ const reviewing=review.raw!==null;
+ const draftId=reviewDraftIdentity(scope.userId,scope.organizationId,context.effectiveMemberId,proposalId,context.roles,context.permissions);
+ const verified=matches&&review.writable&&!reviewing&&!review.busy&&!disabled;
+ const editable=verified&&proposal&&canRepeatReviewAction(proposal,"edit",context.permissions,scope.userId);
+ const draft=useReviewDraft(draftId,editable?proposal:undefined,scope.userId,context.permissions,review.inaccessible);
  const originalRaw=useRef<string|null>(null);
  const [mode,setMode]=useState<"none"|"reviewed">(props.initialMode??"none"),[expanded,setExpanded]=useState(false),[ready,setReady]=useState(false);
  const [original,setOriginal]=useState<Original>(),[ownSource,setOwnSource]=useState<OwnSourceSelection>();
  const [starting,setBusy]=useState(false),[error,setError]=useState("");
  const busy=starting||review.busy;
- const reviewing=review.raw!==null;
  const [textTasks,setTextTasks]=useState(taskIds);
  const selectedTextTasks=textTasks.filter(id=>taskIds.includes(id));
  const [confirmedTasks,setConfirmed]=useState<string|null>(null);
@@ -67,13 +69,13 @@ function ScopedCopy(props:Props&{storage:string}){
  // eslint-disable-next-line react-hooks/exhaustive-deps
  },[storage]);
  useEffect(()=>{
-  if(!reviewing)return;
+  if(!reviewing&&!draft.blocked)return;
   let active=true;
-  queueMicrotask(()=>{if(active){setMode("reviewed");setConfirmed(null);onChange(null)}});
+  queueMicrotask(()=>{if(active){if(reviewing)setMode("reviewed");setConfirmed(null);onChange(null)}});
   return()=>{active=false};
  // Invalidate confirmation once for each changed command, not on parent renders.
  // eslint-disable-next-line react-hooks/exhaustive-deps
- },[reviewing,review.raw]);
+ },[reviewing,review.raw,draft.blocked]);
  function invalidate(){
   setError("");setConfirmed(null);onChange(null);
  }
@@ -117,7 +119,7 @@ function ScopedCopy(props:Props&{storage:string}){
  const edit=pending&&"content" in pending.body&&review.retryable?pending.body.content:undefined;
  const lines=proposal?.policy==="product-content-review-v1"?imageTextLines(edit??proposal.content.after):[];
  const imageTranslation={storageKey:storage+":request",language,original,persist:remember,reset:resetRejectedRequest,onReview};
- const usable=matches&&proposal?.state==="accepted"&&lines.length>0&&lines.every(line=>[...line].length<=32)&&!reviewing;
+ const usable=matches&&proposal?.state==="accepted"&&lines.length>0&&lines.every(line=>[...line].length<=32)&&!reviewing&&draft.ready&&!draft.blocked;
  function confirm(value:boolean){setConfirmed(value?taskKey:null);onChange(value&&usable&&proposal&&selectedTextTasks.length?{mode:"reviewed",review:{proposalId:proposal.proposal_id,revision:proposal.revision},taskIds:selectedTextTasks}:null)}
  return <section aria-label="图片文字语言" className="space-y-4 rounded-xl border border-border p-4">
   <h3 className="font-semibold">目标语言：{imageTextLanguageNames[language]??language}（{language}）</h3>
@@ -130,13 +132,13 @@ function ScopedCopy(props:Props&{storage:string}){
    {expanded&&!reviewing&&!disabled&&(scope.kind==="acquisition"||ownSource)&&<ProductAgentPanel enabled operationId={scope.kind==="supply"?ownItemId!:scope.contextId} productKey={source.ProductID} catalogVersion={source.EffectiveVersion} ownSource={ownSource} imageTranslation={imageTranslation}/>}
    <div className="flex flex-wrap items-end gap-2">
     <label className="block min-w-0 text-sm">文案审核编号<Input aria-label="文案审核编号" value={proposalId} disabled={busy||reviewing||disabled} onChange={e=>{review.select(e.target.value);invalidate()}}/></label>
-    <Button variant="outline" disabled={busy||review.blocked||!isAcquisitionUUID(proposalId)} onClick={()=>{invalidate();void review.read(draft.discard)}}>读取审核译文</Button>
+    <Button variant="outline" disabled={busy||review.blocked||!isAcquisitionUUID(proposalId)} onClick={()=>{invalidate();void review.read(draft.imageCommitted)}}>读取审核译文</Button>
    </div>
    {review.blocked&&<p role="alert">原审核记录暂不可读，已暂停提交。请核对原成员身份和浏览器存储权限。</p>}
    {pending&&<div className="space-y-2 wrap-anywhere">
     <p role="status">原操作 · {({accept:"接受",reject:"拒绝",edit:"编辑"})[pending.body.action]}译文 · 审核 {pending.proposalId} · 修订 {pending.body.expected_revision}</p>
     <p>核实只查询原操作回执和当前审核内容，不会再次提交。未看到变更也可能已经受理。</p>
-    <Button disabled={busy} variant="outline" onClick={()=>{invalidate();void review.read(draft.discard)}}>核实原审核操作</Button>
+    <Button disabled={busy} variant="outline" onClick={()=>{invalidate();void review.read(draft.imageCommitted)}}>核实原审核操作</Button>
    </div>}
    {review.notice&&<p role="status">{review.notice}</p>}
    {proposal?.policy==="product-content-review-v1"&&<>
@@ -145,7 +147,11 @@ function ScopedCopy(props:Props&{storage:string}){
     {edit&&<ContentChanges before={proposal.content.after} after={edit}/>}
     {!review.writable&&matches&&<p role="status">当前只能读取审核译文。提交前请核对审核权限和浏览器是否支持安全提交。</p>}
     {draft.previous}
-    {!reviewing&&review.writable&&matches&&<TitleReviewControls copyDraft={draft.copyDraft} key={proposal.proposal_id+":"+proposal.revision} proposal={proposal} roles={context.roles} permissions={context.permissions} userId={scope.userId} pending={busy||disabled} allowApply={false} apply={()=>{}} decide={(action,title,content:ContentValue[]|undefined)=>{const body:ProductTitleDecisionInput=action==="edit"?{action,expected_revision:proposal.revision,content:content??[]}:{action,expected_revision:proposal.revision};invalidate();void review.submit(body,draft.discard)}}/>}
+    {verified&&draft.ready&&!draft.blocked&&<TitleReviewControls copyDraft={draft.copyDraft} key={proposal.proposal_id+":"+proposal.revision} proposal={proposal} roles={context.roles} permissions={context.permissions} userId={scope.userId} pending={busy||disabled} allowApply={false} apply={()=>{}} decide={(action,title,content:ContentValue[]|undefined)=>{
+      const body:ProductTitleDecisionInput=action==="edit"?{action,expected_revision:proposal.revision,content:content??[]}:{action,expected_revision:proposal.revision};
+      const edit=action==="edit"?{sent:(image:string)=>draft.markSent({image}),rejected:draft.unsent}:undefined;
+      invalidate();void review.submit(body,draft.imageCommitted,edit);
+    }}/>}
     {!context.permissions.includes("listingkit.admin.write")&&proposal.state==="pending"&&<p>译文须由已有审核权限的成员接受后才能用于图片；本次不改变成员权限。</p>}
     {!matches&&<p role="alert">审核来源、目标语言或人工模式与本次模板不一致，不能带入图片。</p>}
     {lines.some(line=>[...line].length>32)&&<p role="alert">图片文案每条最多32个字符，请在审核中编辑并重新接受；不会截断或换回原文。</p>}
@@ -157,7 +163,7 @@ function ScopedCopy(props:Props&{storage:string}){
        proposal.state==="rejected"?<p>这份译文已被拒绝。请读取其他已接受的译文，或选择不加文字。</p>:
        usable&&confirmed&&selectedTextTasks.length>0?<p>已确认使用这份文案，将用于本次勾选的 {selectedTextTasks.length} 项图片任务。</p>:null}
     </section>
-    {pending&&review.retryable&&<Button disabled={busy} onClick={()=>{invalidate();void review.submit(undefined,draft.discard)}}>{retryLabels[pending.body.action]}</Button>}
+    {pending&&review.retryable&&<Button disabled={busy} onClick={()=>{invalidate();void review.submit(undefined,draft.imageCommitted)}}>{retryLabels[pending.body.action]}</Button>}
     <label className="flex items-start gap-2 text-sm"><input type="checkbox" aria-label="确认目标语言图片文案" checked={confirmed} disabled={!usable||busy||disabled||selectedTextTasks.length===0} onChange={e=>confirm(e.target.checked)}/>已核对目标语言、商品事实与单位，确认使用这些文案</label>
    </>}
   </>}
