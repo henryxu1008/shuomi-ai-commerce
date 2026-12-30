@@ -3,8 +3,9 @@ import { productTitleDecisionSchema, type ProductTitleProposal } from "@/lib/api
 import { contentEdit } from "./content-review-presentation";
 
 export function reviewDraftIdentity(user: string, org: string, member: string | null | undefined, proposal: string,
-  roles: readonly string[], permissions: readonly string[]) {
-  return JSON.stringify([user, org, member, proposal, [...roles].sort(), [...permissions].sort()]);
+  roles: readonly string[] | undefined, permissions: readonly string[]) {
+  // A partially initialized workbench must never match an authorized empty role set.
+  return JSON.stringify([user, org, member, proposal, roles && [...roles].sort(), [...permissions].sort()]);
 }
 
 export function reviewTarget(data: ProductTitleProposal) {
@@ -26,7 +27,7 @@ export type Entry = { draft: Draft; key?: string; failed?: boolean; restored?: b
 
 function prefix(identity: string) {
   const ids = JSON.parse(identity);
-  if (!ids.slice(0,4).every((id: unknown) => typeof id === "string" && id.trim())) throw Error("Incomplete identity");
+  if (!Array.isArray(ids[4]) || !ids.slice(0,4).every((id: unknown) => typeof id === "string" && id.trim())) throw Error("Incomplete identity");
   return "listingkit.review-draft.v1:" + identity + ":";
 }
 

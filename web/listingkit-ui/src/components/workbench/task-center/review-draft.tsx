@@ -12,8 +12,6 @@ export const reviewAccessDenied = (error: unknown) => error instanceof ProductTi
     ["IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED","ORGANIZATION_SELECTION_REQUIRED"].includes(error.code));
 export const reviewDraftRevoked = (error: unknown) => error instanceof ProductTitleReviewError &&
   (error.status === 403 || error.status === 404);
-export const inaccessible = (error: unknown) => reviewAccessDenied(error) ||
-  error instanceof ProductTitleReviewError && error.status === 404;
 
 export function reviewReadProblem(error: unknown) {
   if (error instanceof ProductTitleReviewError) {
