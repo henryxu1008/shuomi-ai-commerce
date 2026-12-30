@@ -304,6 +304,12 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
  await expect(page.getByAltText(sku+" 配图")).toHaveAttribute("src",selectedPhoto!);
  await expect(receipt).toBeInViewport();
  await snap("receipt");
+ // Stop polling before detaching the routes. A signed receipt GET may still
+ // be in flight after the status is visible. Drain it with assertions intact.
+ await page.goto("about:blank");
+ await page.unrouteAll({behavior:"wait"});
+ expect([...receipts]).toEqual([[message,previous]]);
+ expect(checks).toHaveLength(continuous?0:2);
  expect(previous).toBeTruthy();expect(attempts).toBe(1);expect(claims).toBe(continuous?3:1);
  if(continuous)expect({saves,adoptions,bindings,attempts}).toEqual({saves:1,adoptions:1,bindings:1,attempts:1});
  if(firstConfirm)expect({saves,adoptions,bindings,attempts,planPreviews})
