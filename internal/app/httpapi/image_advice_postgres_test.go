@@ -44,6 +44,10 @@ func testTitlePreviousRegistrationReadOnly(t *testing.T, a *productAgentApplicat
 	modeRaw := mustMaterialsJSON(t, mode)
 	mode.Digest = collection.Digest(mode)
 	require.NoError(t, db.Table("agent_configuration.execution_mode_snapshots").Where("id=?", mode.ID).Updates(map[string]any{"definition_version": "v1.0.0", "payload": modeRaw, "digest": mode.Digest}).Error)
+	// V1 predates the unified ADK runtime. Combining a historical title
+	// registration with a V2-only runtime is not a valid historical record.
+	require.Equal(t, agent.RuntimeADKV2, snapshot.Request.RuntimeVersion)
+	snapshot.Request.RuntimeVersion = ""
 	snapshot.AgentVersion = "v1.0.0"
 	snapshot.Request.PromptVersion = "product-title-agent-v1"
 	snapshot.Request.ModeSnapshotRef = mode.Ref()
@@ -53,6 +57,10 @@ func testTitlePreviousRegistrationReadOnly(t *testing.T, a *productAgentApplicat
 	require.NoError(t, db.Table("agent_configuration.start_snapshots").Where("id=?", snapshot.ID).Updates(map[string]any{"agent_version": "v1.0.0", "payload": snapshotRaw, "digest": snapshot.Digest}).Error)
 	run.State.Request = snapshot.Request
 	run.State.Request.ConfigurationSnapshotRef = agent.ConfigurationSnapshotRef{Kind: agentconfig.SnapshotKind, ID: snapshot.ID, Digest: snapshot.Digest}
+	retained, err := a.configuration.LoadSnapshot(ctx, scope, run.State.Request.ConfigurationSnapshotRef)
+	require.NoError(t, err)
+	require.Empty(t, retained.Request.RuntimeVersion)
+	require.Equal(t, snapshot.AgentVersion, retained.AgentVersion)
 	raw := mustMaterialsJSON(t, run)
 	require.NoError(t, db.Table("product_agent_runs").Where("run_id=?", run.State.RunID).Update("payload", raw).Error)
 	beforeCalls := calls.Load()

@@ -1184,9 +1184,14 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
     await page.getByRole("dialog").getByRole("button",{name:"确认应用"}).click();
     await expect(card.getByRole("button",{name:"继续改组合文案"})).toBeVisible();
     await card.getByRole("button",{name:"收起商品建议"}).click();
+    // A history recheck replaces the summary. Reacquire it for the screenshot
+    // without ever replaying the decision, application or collapse.
+    await expect(async()=>{
+      await status.scrollIntoViewIfNeeded({timeout:2_000});
+      await expect(status).toBeInViewport({timeout:2_000});
+    }).toPass({timeout:10_000});
     await expect(status.getByText("已应用",{exact:true})).toBeVisible();
     await expect(status.getByText("Edelstahlflasche mit 600 ml.")).toBeVisible();
-    await status.scrollIntoViewIfNeeded();
     await page.screenshot({path:testInfo.outputPath("summary.png")});
     if(previous){
       await page.getByRole("button",{name:"查看版本 1 → 2 的差异"}).click();

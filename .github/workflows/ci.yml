@@ -309,7 +309,9 @@ jobs:
       - name: Exercise task history and diagnostic permissions through the isolated BFF
         if: matrix.suite == 'diagnostic'
         working-directory: web/listingkit-ui
-        run: node scripts/shein-diagnostic-fixture.mjs --ci-browser
+        run: |
+          pnpm build
+          node scripts/shein-diagnostic-fixture.mjs --ci-browser
 
       - name: Discover and check isolated tests with the race detector
         if: matrix.suite != 'diagnostic'

@@ -2,7 +2,7 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdtemp, readFile, readdir, writeFile, access, rm } from "node:fs/promises";
+import { cp, mkdtemp, readFile, readdir, writeFile, access, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,12 +18,12 @@ const web = webArg < 0 ? sourceWeb : resolve(process.argv[webArg + 1]);
 const serve = process.argv.includes("--serve");
 const ciBrowser = process.argv.includes("--ci-browser");
 assert.ok(!ciBrowser || !serve, "--serve and --ci-browser are mutually exclusive");
-// Next dev loads dotenv files independently of the child process environment.
+// Next loads dotenv files independently of the child process environment.
 // A second, clean UI checkout is supported when the developer has local settings.
 for (const root of new Set(ciBrowser ? [web, sourceWeb] : [web])) {
   const entries = await readdir(root);
-  assert.ok(!entries.some((name) => /^\.env(?:\.development)?(?:\.local)?$/i.test(name)),
-    "Run this fixture in a clean checkout without Next development dotenv files");
+  assert.ok(!entries.some((name) => /^\.env(?:\.(?:development|production|test))?(?:\.local)?$/i.test(name)),
+    "Run this fixture in a clean checkout without Next dotenv files");
 }
 const childEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
   /^(?:PATH|TEMP|TMP|TMPDIR|HOME|USERPROFILE|SYSTEMROOT|WINDIR|LOCALAPPDATA|APPDATA|COMSPEC|PATHEXT|PROGRAMFILES|SYSTEMDRIVE|PROGRAMDATA|XDG_CACHE_HOME|LANG|LC_ALL|TZ|CI|PLAYWRIGHT_BROWSERS_PATH)$/i.test(name)));
@@ -134,9 +134,18 @@ try {
   // session is shared with another port, application or real identity.
   const namespace = createHash("sha256").update(JSON.stringify([origin, issuer, client])).digest("hex").slice(0, 32);
   const sessionCookie = `shuomi.${namespace}.session-token`;
-  next = start(process.execPath, [join(web, "node_modules/next/dist/bin/next"), "dev", "--hostname", "127.0.0.1", "--port", String(port)], "next.log", {
+  // Use the shipped server for CI. Dev hot reload and Strict Mode remounts
+  // can cancel an in-flight read between the response headers and its body.
+  if (ciBrowser) {
+    for (const name of ["public", ".next/static"]) {
+      await cp(join(web, name), join(web, ".next/standalone", name), { recursive: true });
+    }
+  }
+  const nextArgs = ciBrowser ? [join(web, ".next/standalone/server.js")]
+    : [join(web, "node_modules/next/dist/bin/next"), "dev", "--hostname", "127.0.0.1", "--port", String(port)];
+  next = start(process.execPath, nextArgs, "next.log", {
     cwd: web,
-    env: { ...childEnv, NODE_ENV: "development", NEXT_TELEMETRY_DISABLED: "1",
+    env: { ...childEnv, NODE_ENV: ciBrowser ? "production" : "development", HOSTNAME: "127.0.0.1", PORT: String(port), NEXT_TELEMETRY_DISABLED: "1",
       AUTH_SECRET: secret, AUTH_URL: origin, LISTINGKIT_PUBLIC_BASE_URL: origin,
       ZITADEL_ISSUER_URL: issuer, ZITADEL_CLIENT_ID: client, ZITADEL_CLIENT_SECRET: "",
       SHEIN_RECORDS_API_ORIGIN: seed.goOrigin, LISTINGKIT_SERVICE_API_BASE: `${seed.contextOrigin}/api/v1` },

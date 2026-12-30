@@ -227,8 +227,15 @@ for(const manual of [false,true])test(`creates a skill in Chat with ${manual?"ma
  });
  await page.setViewportSize(manual?{width:390,height:844}:{width:1440,height:1000});
  await page.goto("/workbench/ai/chat/new");
- const store=(await page.getByRole("button",{name:"选择店铺",exact:true}).boundingBox())!,skillButton=page.getByRole("button",{name:"选择技能",exact:true}),skill=(await skillButton.boundingBox())!;
- expect(skill.x).toBeGreaterThanOrEqual(store.x+store.width);expect(Math.abs(skill.y-store.y)).toBeLessThan(1);
+ const storeButton=page.getByRole("button",{name:"选择店铺",exact:true});
+ const skillButton=page.getByRole("button",{name:"选择技能",exact:true});
+ await expect(storeButton).toBeVisible();
+ await expect(skillButton).toBeVisible();
+ // Measure both controls in one frame once the toolbar has settled.
+ await expect.poll(async () => storeButton.evaluate((store, skill) => {
+  const left=store.getBoundingClientRect(),right=skill.getBoundingClientRect();
+  return right.left>=left.right && Math.abs(right.top-left.top)<1;
+ },await skillButton.elementHandle())).toBe(true);
  if(manual){
   await skillButton.click();
   const drawer=page.getByRole("dialog",{name:"选择技能"});

@@ -30,7 +30,8 @@ Issue #327 在同一显式应用和 fixture 增加 `GET /api/listing/shein-recor
 # 自动联调、Go 回归、退出验证和清理
 node web/listingkit-ui/scripts/shein-diagnostic-fixture.mjs
 
-# 浏览器 CI 读取当次临时清单并在结束时自动核验和清理
+# 在独立、无本地配置且未运行开发服务器的工作区构建。CI 使用正式构建的服务，仅读取当次合成身份清单。
+pnpm --dir web/listingkit-ui build
 node web/listingkit-ui/scripts/shein-diagnostic-fixture.mjs --ci-browser
 
 # 供 #324 浏览器使用，保留进程最长约 30 分钟
